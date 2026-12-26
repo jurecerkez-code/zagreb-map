@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Screenshots the map at three views (home, near at 400 m over Trg bana Jelačića, far at 20 km) in the foto theme by
-// day, and measures each picture's luminance (mean and std-dev, Rec. 709 on the sRGB bytes) into a JSON file.
+// day, then home again as the page opens, in the real look, and measures each picture's luminance (mean and std-dev, Rec. 709 on the sRGB bytes) into a JSON file.
 //   node scripts/shots.mjs [url] --out shots.json            # shots to ./shots/, numbers to shots.json
 //   node scripts/shots.mjs [url] --baseline                  # the baseline: e2e/__screenshots__/ + baseline.json
 import { chromium } from 'playwright';
@@ -26,7 +26,7 @@ page.on('console', m => { if (m.type() === 'warning' || m.type() === 'error') co
 page.on('pageerror', e => console.log('[capture-pageerror]', e.message));
 // The tram layer draws live vehicles whose positions differ between runs; the picture gate measures the renderer's
 // own light, so it asks for the same city with the trams switched off.
-await page.goto(`${url}?theme=foto&sunmode=day&date=2026-06-21&veg=1&tram=0&quality=0`);
+await page.goto(`${url}?theme=foto&sunmode=day&date=2026-06-21&month=6&veg=1&tram=0&quality=0`);
 await page.waitForFunction(() => document.getElementById('loading')?.hidden, null, { timeout: 180000 });
 // The Foto colour pack is loaded after the reveal, and uFoto stays 0 until it lands. On a slow runner the first
 // screenshot used to catch the period-colour fallback and the next view the real texture, which read as a tone
@@ -51,6 +51,7 @@ const views = [
   ['home', () => window.__dbg.goHome(), 6000],
   ['near', () => window.__dbg.flyTo(0, 0, null, 400), 9000],
   ['far', () => { window.__dbg.goHome(); window.__dbg.viewAt(20000); }, 6000],
+  ['real', () => { document.querySelector('.modes [data-real]').click(); window.__dbg.goHome(); }, 25000],
 ];
 const result = {};
 const lum = async file => {

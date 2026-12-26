@@ -192,7 +192,7 @@ export function aboutHtml(config, T, howto = '') {
     ${h3('about.acc.title', 'accuracy')}
     ${(src.estimate || 0) > 0 ? accBlock() : P('about.acc.none')}
     ${h3('about.limits.title', 'limits')}
-    <ul>${['standing', ...(has ? ['snapshot'] : []), 'one', ...(has && a.gamla?.oldTown ? ['gamla'] : []), ...(has && (src.estimate || 0) > 0 ? ['new'] : []), 'height', 'colour', 'private',
+    <ul>${['standing', ...(has ? ['snapshot'] : []), 'one', ...(has && a.gamla?.oldTown ? ['gamla'] : []), ...(has && (src.estimate || 0) > 0 ? ['new'] : []), 'height', 'real', 'colour', 'life', 'private',
       ...(config.terrain ? [config.terrain.relief === 1 ? 'terrain' : 'terrain.scaled'] : []),
       ...(config.features?.ferries ? ['boats'] : [])]
       .map(i => `<li>${T(`about.limits.${i}`, k)}</li>`).join('')}</ul>
@@ -211,6 +211,7 @@ export function aboutHtml(config, T, howto = '') {
     ${h3('about.sources.title', 'sources')}
     <ul id="about-data">${sources}
       <li>${esc(T('about.sources.wikipedia'))}</li><li>${esc(T('about.sources.commons'))}</li>
+      <li>${esc(T('about.sources.people'))}</li>
       <li>${esc(T('about.sources.readers', { n: T.num(a.readers || 0) }))}</li></ul>
     <p>${esc(T('about.sources.odbl'))}</p>
     ${h3('about.thanks.title', 'thanks')}

@@ -8,11 +8,13 @@ An interactive 3D map of Zagreb: buildings, streets, terrain and trams. Built fr
 
 ## Use it
 
-- Move through **1200 to 2026** on the timeline, with **six construction-period classes**. Unknown stays explicitly unknown.
+- The map opens **as it is**: facades, roofs from the city's model, shadows, trees by season, rain and snow.
+- **Ride a tram** as a passenger. Pick one that is at a stop now, look out at the real streets, and switch a radio on. The tram follows ZET's live positions; without them it follows the timetable, and the screen says so.
+- **By year**: move through **1200 to 2026** on the timeline, with **six construction-period classes**. Unknown stays explicitly unknown.
 - Click a building for its recorded year or period, source, height, floors and available address details.
 - Search streets, addresses, districts and known buildings.
 - Switch between English and Croatian, or use `?lang=en` and `?lang=hr`.
-- Open history scenes and monuments, follow live trams, and download a postcard.
+- Watch the city grow, open history scenes and monuments, follow live trams, and download a postcard.
 - Move with drag, turn with Ctrl-drag or right-drag, zoom with the wheel or `+` and `−`, and use arrow keys to pan.
 
 No account or application server is required for normal map use. The viewer is `web/` plus data packs. No frontend build step or bundler is needed.
@@ -34,6 +36,20 @@ The checked-in build is `web/data/v20261110-roofs2/`: the whole city with 3,824 
 A period is not an exact construction year. Where reliable records are absent, the building is marked **Unknown** instead of inventing one. The city does not record exact construction years for most buildings.
 
 Heights come from the city's 3D model and OSM attributes. The project uses real roof geometry rather than estimating every building as a box of a single height.
+
+## What is real and what is typical
+
+Footprints, heights and roofs are measured, and roof colours come from the City's orthophoto. No facade is photographed: each building gets walls and windows typical of its age and size, and about a hundred have their colour from a photo. Shop signs name a trade, never a business. Trees in woods and gardens fill what the map and the photo show as green. People and cars are simulated. Trams are real while ZET's live feed answers.
+
+## The models
+
+The tram, the facades, the people and the cars are built by scripts in [`blender/`](blender/), with no hand-made step. They run on Blender's Python module (`pip install bpy`), for example:
+
+```bash
+python blender/tmk2200.py --out web/models --ao 1024 --samples 64
+```
+
+The people come from MakeHuman's CC0 data.
 
 ## Run the current build locally
 

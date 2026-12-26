@@ -197,3 +197,15 @@
   attribution: World Settlement Footprint Evolution, DLR, CC BY 4.0 (modified; settlement years sampled per building)
   modified: true
   status: confirmed
+
+# The people on the streets and in the trams (blender/people.py), not a dataset of the city: bodies, clothes and hair.
+- id: makehuman
+  url: https://www.npmjs.com/package/ara3d-data/v/1.4.0
+  publisher: MakeHuman (Data Collection AB, Joel Palmius, Jonas Hauquier; suits by Margaret Toigo)
+  product: MakeHuman base mesh, targets and proxies, as packed by ara3d-data 1.4.0
+  dataset: MakeHuman assets
+  licence: CC0-1.0
+  licence_url: https://creativecommons.org/publicdomain/zero/1.0/
+  attribution: MakeHuman base mesh, clothes and hair, CC0 (modified; eight typical passers-by, none a real person)
+  modified: true
+  status: confirmed
