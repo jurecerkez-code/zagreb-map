@@ -14,6 +14,7 @@ import { latLonToLocal, localToLatLon } from './sweref.js';
 import { makeT, legacy, pickLang } from './i18n.js';
 import { plaquesByGid, plaqueSection } from './plaque.js';
 import { makeFacts } from './facts.js';
+import { makeArmsRoof } from './arms-roof.js';
 import { sunFor, sunVector, sunIsNight } from './sun.js';
 import { archaeologySection } from './archaeology.js';
 import { photoSlides, photoFigure } from './photos.js';
@@ -1240,10 +1241,11 @@ const FRAG = /* glsl */`
       vec2 wallPx = vec2(fwidth(wallAt), fwidth(vRel)) + 1e-5;
       if (uReal > 0.0) {
         vec3 eye = vEye, r;
-        if (roof > 0.5) {
+        // A dome's flank and a mansard are roof too, however steep: only what a wall was hung for, or stands upright, is wall.
+        if (roof > 0.5 || (vWall.x == 0.0 && n.y > 0.12)) {
           vec4 photo = uFoto > 0.5 ? texelFetch(uRoof, ivec2(int(vGid) % 512, int(vGid) / 512), 0) : vec4(0.0);
           if (uFoto > 0.5 && uClipOn > 0.5) { vec4 ph = orthoAt(vWorld.xz); photo = mix(photo, vec4(ph.rgb, 1.0), ph.a); }
-          r = realRoof(photo.rgb, photo.a > 0.0, vWorld, n, vGid, d, sunlit, wallPx);
+          r = realRoof(photo.rgb, photo.a > 0.0, vWorld, n, vGid, vWall.w, d, sunlit, wallPx);
           r *= 1.0 - 0.35 * uWet;
           if (uSnow > 0.0) r = mix(r, vec3(0.86, 0.89, 0.94) * realLight(n, sunlit, 1.0), uSnow * smoothstep(0.55, 0.85, n.y) * mix(0.55, 1.0, drift(vWorld.xz)));
         } else {
@@ -1882,7 +1884,7 @@ const WATER_VERT = /* glsl */`
 // rain on it, and a river that mirrors the sky.
 const GROUND_GLSL = /* glsl */`
   vec3 realGround(vec3 c, vec3 p, vec3 n, float vis, float d) {
-    float green = smoothstep(0.0, 0.05, c.g - max(c.r, c.b));
+    float green = max(turfHere, smoothstep(0.0, 0.05, c.g - max(c.r, c.b)));
     float near = 1.0 - smoothstep(40.0, 420.0, d), close = 1.0 - smoothstep(8.0, 60.0, d);
     float patchy = wNoise(p.xz / 9.0) * 0.6 + wNoise(p.xz / 2.3) * 0.4;
     c *= mix(1.0, mix(0.84, 1.14, patchy), near);
@@ -1969,7 +1971,12 @@ const TERRAIN_FRAG = /* glsl */`
         } else if (uReal > 0.0 && uVegOn > 0.5) {
           // The photograph's means are blocks wide and a square's lawn drowns in them: near the eye the mapped green tells.
           vec4 vg = texture(uVegTex, ((vWorld.xz - uVegOrigin) / uVegCell + 0.5) / uVegN);
-          c = mix(c, mix(vec3(dot(vg.rgb, vec3(0.2126, 0.7152, 0.0722))), vg.rgb, 0.62) * 0.40, vg.a * uReal * (1.0 - smoothstep(700.0, 2200.0, length(eye))));
+          // A town's grass: worn and dry in patches, never one green.
+          float worn = 0.45 * wNoise(vWorld.xz / 23.0) + 0.35 * wNoise(vWorld.xz / 5.3 + 3.0) + 0.20 * wNoise(vWorld.xz / 1.1);
+          vec3 turf = mix(vec3(0.044, 0.064, 0.020), vec3(0.098, 0.099, 0.046), smoothstep(0.25, 0.80, worn));
+          turf *= clamp(dot(vg.rgb, vec3(0.2126, 0.7152, 0.0722)) / 0.27, 0.55, 1.15);
+          turfHere = vg.a * uReal * (1.0 - smoothstep(700.0, 2200.0, length(eye)));
+          c = mix(c, turf, turfHere);
         }
         vec3 nG = normalize(vNormal);
         float lit = sunShadow(vWorld, nG);
@@ -4765,7 +4772,7 @@ scene.add(sky.mesh);
 // Plaster, stone and glass under the light over Zagreb now, or the colours of the periods: uReal dissolves between the
 // two. The facades' atlas (200 KB) is fetched the first time it is asked for.
 const REAL_KEY = 'zagreb-real';
-let realWant = 0, facadesAsked = false;
+let realWant = 0, facadesAsked = false, armsRoof = null;
 const realOn = () => realWant === 1;
 function setReal(on, { remember = true, now = false } = {}) {
   realWant = on ? 1 : 0;
@@ -4776,6 +4783,7 @@ function setReal(on, { remember = true, now = false } = {}) {
     getJson('models/wall-kinds.json').then(k => {
       seenLooks = readLooks(k);
       dressTiles();
+      armsRoof = makeArmsRoof({ THREE, uniforms, glazed: k.glazed }); scene.add(armsRoof.mesh);
     }).catch(optional('The looks'));
   }
   if (now || calm.matches) uniforms.uReal.value = realWant;
@@ -5073,6 +5081,7 @@ function drawScene() {
   sky.step(camera, uniforms.uNight.value > 0.5, renderer.toneMappingExposure);
   layCarpet();
   castShadows();
+  armsRoof?.step(camera);
   // From a seat the city wears no pins: the marks, names and years of the map step aside for the draw alone.
   const marks = ride ? [labelGroup, plaqueGroup, facts?.group, metroLayer?.group, roofYears?.group].filter(g => g?.visible) : [];
   for (const g of marks) g.visible = false;

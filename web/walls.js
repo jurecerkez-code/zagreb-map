@@ -53,8 +53,9 @@ export const PLASTER = [
 // What the map knows of a building's look beyond its year (pipeline/s19_wall_kinds.py), written among its attributes
 // (float 3 is the gid, web/worker.js): KIND 0 a house, 1 plain stone, 2 a church, 3 a palace
 // (a public house: windows on the street, no shops), 4 a shed or a kiosk, plus ten for each type a photograph
-// shows (10 is STYLES[0]), plus a hundred for each half metre a storey is known to stand high; PAINT the plaster's own colour from that photograph, as 1 + 0xrrggbb, or 0.
-export const KIND_FLOAT = 10, PAINT_FLOAT = 11;
+// shows (10 is STYLES[0]), plus a hundred for each half metre a storey is known to stand high, plus COPPER for a roof
+// the photograph shows green; PAINT the plaster's own colour from that photograph, as 1 + 0xrrggbb, or 0.
+export const KIND_FLOAT = 10, PAINT_FLOAT = 11, COPPER = 10000;
 export function markLooks(attr, nB, looks, floats = 12) {
   let n = 0;
   for (let b = 0; b < nB; b++) {
@@ -71,16 +72,17 @@ export function markStoreys(attr, nB, floorsOf, floats = 12) {
   let n = 0;
   for (let b = 0; b < nB; b++) {
     const k = b * floats + KIND_FLOAT;
-    if (attr[k] >= 100) continue;                            // a photograph said it better
+    if (attr[k] % COPPER >= 100) continue;                            // a photograph said it better
     const f = floorsOf(attr[b * floats + 3]), h = f && f.floors > 0 ? f.height / f.floors : 0;
     if (h >= STOREY[0] && h <= STOREY[1]) { attr[k] += 100 * Math.round(h * 2); n++; }
   }
   return n;
 }
 // The file as a map from a building to its two floats.
-export function readLooks({ church = [], seen = [] }) {
+export function readLooks({ church = [], seen = [], copper = [] }) {
   const m = new Map(church.map(g => [g, { kind: 2, paint: 0 }]));
   for (const [g, hex, style, kind, storey = 0] of seen) m.set(g, { kind: kind + (style >= 0 ? 10 * (style + 1) : 0) + 100 * Math.round(storey * 2), paint: hex ? 1 + parseInt(hex, 16) : 0 });
+  for (const g of copper) { const l = m.get(g) ?? { kind: 0, paint: 0 }; m.set(g, { ...l, kind: l.kind + COPPER }); }
   return m;
 }
 
@@ -178,6 +180,7 @@ export const WALLS_GLSL = /* glsl */`
   // foot: where the street meets the wall at this point, metres from the building's own ground.
   // look: KIND and PAINT, above.
   vec3 realWall(float along, float len, float rel, float foot, float top, float gid, float style, vec2 look, vec3 n, vec3 v, float vis, vec2 px) {
+    look.x = mod(look.x, ${f(COPPER)});
     float storey = floor(look.x / 100.0) * 0.5, type = mod(look.x, 100.0), kind = mod(type, 10.0);
     bool palace = kind > 2.5 && kind < 3.5, shed = kind > 3.5;
     if (kind > 2.5) kind = 0.0;
@@ -211,8 +214,10 @@ export const WALLS_GLSL = /* glsl */`
     int layer = colRand < S.w ? L.y : L.x;
     if (st == 4) layer = seed2 < 0.42 ? L.y : L.x;           // a curtain wall is the whole house or none of it
     if (ground) {
-      float door = floor(seed2 * nB);
-      layer = abs(cell.x - door) < 0.5 && len > 7.0 ? L.w : palace ? L.x : L.z;
+      // A palace is entered in the middle of a wall or two, a house wherever its passage falls.
+      float door = palace ? floor(nB * 0.5) : floor(seed2 * nB);
+      bool opens = !palace || h11(floor(len * 10.0 + 0.5) * 0.731 + mod(gid, 997.0)) < 0.45;
+      layer = abs(cell.x - door) < 0.5 && len > 7.0 && opens ? L.w : palace ? L.x : L.z;
     }
     // A return or a garden wall is plaster and nothing else; so is a foot the slope has laid bare, in stone.
     bool bare = rel < base, blank = len < 1.7 || top < 2.2 || bare || kind > 0.5 || shed;
@@ -351,7 +356,7 @@ export const WALLS_GLSL = /* glsl */`
   }
 
   // A roof: its photographed mean colour where the city has one, with its own courses near the eye.
-  vec3 realRoof(vec3 base, bool photo, vec3 p, vec3 n, float gid, float d, float vis, vec2 px) {
+  vec3 realRoof(vec3 base, bool photo, vec3 p, vec3 n, float gid, float look, float d, float vis, vec2 px) {
     float pitched = 1.0 - smoothstep(0.93, 0.985, n.y);
     vec3 clay = mix(vec3(0.36, 0.135, 0.075), vec3(0.47, 0.20, 0.115), h11(gid + 5.0));
     vec3 felt = vec3(0.23, 0.225, 0.215) * (0.75 + 0.5 * h11(gid + 9.0));
@@ -360,7 +365,13 @@ export const WALLS_GLSL = /* glsl */`
     vec3 own = max(vec3(0.0), mix(vec3(lum), base * vec3(1.06, 0.97, 0.90), 1.0 + 0.9 * smoothstep(1.05, 1.5, base.r / max(base.b, 0.01))));
     vec3 c = photo ? own : mix(felt, clay, pitched);
     float near = 1.0 - smoothstep(60.0, 260.0, d);
-    if (near > 0.0) {
+    if (look >= ${f(COPPER)}) {
+      // Copper gone green, in sheets with standing seams that run down the slope, streaked by the rain.
+      vec2 down = n.xz / max(length(n.xz), 1e-3);
+      float across = dot(p.xz, vec2(-down.y, down.x)), seam = abs(fract(across / 0.6) - 0.5);
+      c = mix(vec3(0.22, 0.32, 0.235), vec3(0.35, 0.455, 0.345), wNoise(vec2(across * 1.7, p.y * 0.25)));
+      c *= mix(1.0, 0.72 + 0.28 * smoothstep(0.0, 0.06, 0.5 - seam), near * pitched);
+    } else if (near > 0.0) {
       vec2 down = n.xz / max(length(n.xz), 1e-3);
       float row = dot(p.xz, down) / max(n.y, 0.3) / 0.34, colm = dot(p.xz, vec2(-down.y, down.x)) / 0.22;
       float tile = h21(vec2(floor(colm + 0.5 * mod(floor(row), 2.0)), floor(row)));

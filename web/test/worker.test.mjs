@@ -123,3 +123,55 @@ test('a laser tower is a second part of its building, not another building', () 
   // the culling box reaches the spire's tip
   assert.equal(m.top, 900);
 });
+
+// One building with a real roof, 20 x 10 m, its parts all on that outline: a ridge along the middle from x = 0 to 200,
+// eaves at 60 dm, ridge at 90.
+const pitched = (extra, heights = [9]) => {
+  const outline = [[0, 0], [200, 0], [200, 100], [0, 100]], n = heights.length;
+  const rxz = [0, 0, 200, 0, 200, 100, 0, 100, 0, 50, 200, 50], ry = [60, 60, 60, 60, 90, 90];
+  const rtri = [0, 1, 5, 0, 5, 4, 4, 5, 2, 4, 2, 3];
+  return {
+    v: 2, nB: 1, origin: [0, 0], gid: Uint32Array.of(9), year: Int16Array.of(1880), yflag: Uint8Array.of(0),
+    period: Uint8Array.of(4), floors: Uint8Array.of(2), ground: Int16Array.of(0), lay0: Uint32Array.of(0), lay1: Uint32Array.of(0),
+    partStart: Uint32Array.of(0, n), height: Float32Array.from(heights),
+    ringStart: Uint32Array.from({ length: n + 1 }, (_, i) => i), vertStart: Uint32Array.from({ length: n + 1 }, (_, i) => 4 * i),
+    hole: new Uint8Array(n), xz: Int16Array.from(heights.flatMap(() => outline.flat())),
+    roofs: [{ rxz: [...rxz, ...extra.rxz], ry: [...ry, ...extra.ry], rtri: [...rtri, ...extra.rtri] }],
+  };
+};
+const LID = { rxz: [0, 0, 200, 0, 200, 100, 0, 100], ry: [120, 120, 120, 120], rtri: [6, 7, 8, 6, 8, 9] };
+const NONE = { rxz: [], ry: [], rtri: [] };
+const drawnTop = m => Math.max(...[...m.idx].map(i => m.pos[3 * i + 1]));
+
+test('a flat plate hanging over a pitched roof is not drawn, nor a wall up to it', () => {
+  // The city model's fault over the Academy's palace and some 400 others: the whole footprint once more, flat, at full height
+  const with_ = build(pitched(LID, [12])), without = build(pitched(NONE, [12]));
+  assert.equal(drawnTop(with_), 90);
+  assert.equal(with_.idx.length, without.idx.length);
+  assert.equal(plan(with_), 200 * 100);
+});
+
+test('a flat roof with a small sloping one on it keeps its flat part', () => {
+  const t = pitched(NONE);
+  t.roofs = [{ rxz: [0, 0, 200, 0, 200, 100, 0, 100, 10, 10, 30, 10, 20, 30], ry: [90, 90, 90, 90, 60, 60, 80], rtri: [0, 1, 2, 0, 2, 3, 4, 5, 6] }];
+  assert.equal(drawnTop(build(t)), 90);
+});
+
+test('parts that repeat one outline stand one wall there, not one each', () => {
+  const one = build(pitched(NONE, [9])), five = build(pitched(NONE, [9, 9, 9, 9, 9]));
+  assert.equal(five.idx.length, one.idx.length);
+});
+
+test('a kiosk the pipeline cut out at 8 m where the model has it already is not drawn twice', () => {
+  const t = pitched(NONE), square = (a, b, s) => [[a, b], [a + s, b], [a + s, b + s], [a, b + s]].flat();
+  const two = (own, cut) => ({
+    ...t, v: 1, roofs: undefined, nB: 2, gid: Uint32Array.of(1, 2), year: Int16Array.of(0, 0), yflag: Uint8Array.of(0, 0), period: Uint8Array.of(0, 0),
+    floors: Uint8Array.of(1, 1), ground: Int16Array.of(0, 0), lay0: Uint32Array.of(0, 0), lay1: Uint32Array.of(0, 0), partStart: Uint32Array.of(0, 1, 2),
+    height: Float32Array.of(own, cut), ringStart: Uint32Array.of(0, 1, 2), vertStart: Uint32Array.of(0, 4, 8), hole: Uint8Array.of(0, 0),
+    xz: Int16Array.from([...square(0, 0, 70), ...square(2, 2, 72)]),
+  });
+  assert.equal(drawnTop(build(two(3, 8))), 30);
+  assert.equal(drawnTop(build(two(3, 8.4))), 84);
+  const apart = two(3, 8); apart.xz = Int16Array.from([...square(0, 0, 70), ...square(200, 0, 72)]);
+  assert.equal(drawnTop(build(apart)), 80);
+});

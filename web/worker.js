@@ -36,15 +36,21 @@ export function build(t) {
   return buildV1(t);
 }
 
-// Building b's footprint in square metres, all its parts together, from its rings in decimetres.
-function footprint(t, b) {
+// Part p's footprint in square metres, from its rings in decimetres.
+function partArea(t, p) {
   let sum = 0;
-  for (let r = t.ringStart[t.partStart[b]]; r < t.ringStart[t.partStart[b + 1]]; r++) {
+  for (let r = t.ringStart[p]; r < t.ringStart[p + 1]; r++) {
     let a = 0;
     for (let i = t.vertStart[r], e = t.vertStart[r + 1], j = e - 1; i < e; j = i++) a += t.xz[2 * j] * t.xz[2 * i + 1] - t.xz[2 * i] * t.xz[2 * j + 1];
     sum += (t.hole[r] ? -1 : 1) * Math.abs(a) / 200;
   }
   return sum;
+}
+// Building b's: its largest part, for the others are towers and storeys that stand on it.
+function footprint(t, b) {
+  let most = 0;
+  for (let p = t.partStart[b]; p < t.partStart[b + 1]; p++) most = Math.max(most, partArea(t, p));
+  return most;
 }
 // The kind of wall the real look gives a building (float 10, web/walls.js KIND): 1 for what is too small to have
 // windows, a statue's plinth; 4 for a shed, a garage or a kiosk. The rest is told by lists that arrive later.
@@ -53,6 +59,41 @@ const kindOf = (t, b) => {
   const m2 = footprint(t, b);
   return m2 < PLAIN_M2 ? 1 : m2 < SHED_M2 && t.height[t.partStart[b]] < SHED_TOP ? 4 : 0;
 };
+
+// The pipeline cuts a kiosk out of a city block's outline and gives it 8 m (pipeline/zagreb_city.py), but the model may
+// hold that kiosk already, at its own height: then the cut is a blank box round it, on Ban Jelacic Square among others.
+// The buildings of this tile that are such a cut are not drawn.
+const CUT_TOP = 8, CUT_M2 = 400;
+export function doubled(t) {
+  const box = b => {
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+    const r = t.ringStart[t.partStart[b]];
+    for (let i = t.vertStart[r]; i < t.vertStart[r + 1]; i++) { x0 = Math.min(x0, t.xz[2 * i]); x1 = Math.max(x1, t.xz[2 * i]); z0 = Math.min(z0, t.xz[2 * i + 1]); z1 = Math.max(z1, t.xz[2 * i + 1]); }
+    return [x0, x1, z0, z1, t.vertStart[r], t.vertStart[r + 1]];
+  };
+  const inside = ([x0, x1, z0, z1, a, e], x, z) => {
+    if (x < x0 || x > x1 || z < z0 || z > z1) return false;
+    let q = false;
+    for (let i = a, j = e - 1; i < e; j = i++) {
+      const xi = t.xz[2 * i], zi = t.xz[2 * i + 1], xj = t.xz[2 * j], zj = t.xz[2 * j + 1];
+      if ((zi > z) !== (zj > z) && x < (xj - xi) * (z - zi) / (zj - zi) + xi) q = !q;
+    }
+    return q;
+  };
+  const cut = new Set();
+  let boxes = null;
+  for (let b = 0; b < t.nB; b++) {
+    if (Math.abs(t.height[t.partStart[b]] - CUT_TOP) > 0.005 || footprint(t, b) > CUT_M2) continue;
+    boxes ??= Array.from({ length: t.nB }, (_, o) => box(o));
+    const me = boxes[b], pts = [];
+    for (let i = 0; i < 36; i++) {
+      const x = me[0] + (i % 6 + 0.5) / 6 * (me[1] - me[0]), z = me[2] + (Math.floor(i / 6) + 0.5) / 6 * (me[3] - me[2]);
+      if (inside(me, x, z)) pts.push([x, z]);
+    }
+    if (pts.length && boxes.some((o, k) => k !== b && !cut.has(k) && pts.filter(([x, z]) => inside(o, x, z)).length > 0.6 * pts.length)) cut.add(b);
+  }
+  return cut;
+}
 
 function writeAttrs(t, pos, bld, idx, top) {
   const attr = new Float32Array(t.nB * ATTR_FLOATS);
@@ -75,7 +116,9 @@ function buildV1(t) {
   }
   const pos = new Int16Array(nVert * 3), bld = new Uint16Array(nVert), idx = new Uint32Array(nIdx), wall = new Int16Array(nVert);
   let v = 0, k = 0;
+  const twice = doubled(t);
   for (let b = 0; b < t.nB; b++) {
+    if (twice.has(b)) continue;
     // Every part of building b (its footprint, then any laser tower) gets bld = b: one building to the shader,
     // the picker and the highlight
     for (let p = t.partStart[b]; p < t.partStart[b + 1]; p++) {
@@ -128,6 +171,23 @@ function buildV1(t) {
 const climbs = (p, a, b, c) => (p[3 * b + 2] - p[3 * a + 2]) * (p[3 * c] - p[3 * a])
   - (p[3 * b] - p[3 * a]) * (p[3 * c + 2] - p[3 * a + 2]) >= 0;
 
+// The city's model gives some buildings, St Mark's and the Academy's palace among them, a second roof: one flat plate
+// over the whole footprint, hanging above the pitched roof that is really there or cutting through it. Its triangles go
+// when sloping ones cover half the footprint as well. `foot`: the footprint in m2.
+export function withoutLid(roof, foot) {
+  const { rxz, ry, rtri } = roof, flat = new Map(), tri = [];
+  let sloping = 0;
+  for (let i = 0; i < rtri.length; i += 3) {
+    const [a, b, c] = [rtri[i], rtri[i + 1], rtri[i + 2]];
+    const area = Math.abs((rxz[2 * b] - rxz[2 * a]) * (rxz[2 * c + 1] - rxz[2 * a + 1]) - (rxz[2 * c] - rxz[2 * a]) * (rxz[2 * b + 1] - rxz[2 * a + 1])) / 200;
+    if (ry[a] === ry[b] && ry[b] === ry[c]) flat.set(ry[a], (flat.get(ry[a]) ?? 0) + area); else sloping += area;
+  }
+  const lid = [...flat].find(([, area]) => area >= 0.8 * foot)?.[0];
+  if (lid === undefined || sloping < 0.5 * foot) return roof;
+  for (let i = 0; i < rtri.length; i += 3) if (!(ry[rtri[i]] === lid && ry[rtri[i + 1]] === lid && ry[rtri[i + 2]] === lid)) tri.push(rtri[i], rtri[i + 1], rtri[i + 2]);
+  return { rxz, ry, rtri: tri };
+}
+
 // The rim of a building's real roof, [ax, ay, az, cx, cy, cz] an edge, turned so that a wall hung from one (a and c at
 // its foot, then c and a on top) faces out. With every triangle turned to face up, two roof planes that meet run along
 // their shared edge in opposite directions and cancel; an edge left over has roof on one side only. A closed shell (a
@@ -154,35 +214,60 @@ function roofRim({ rxz, ry, rtri }) {
 }
 
 // The height a footprint's wall reaches: the lowest rim that runs along it (within 4 dm of its middle), never above the
-// building's own height; with no rim over it, that height.
+// building's own height; with no rim over it, null.
 function eaveOver(rim, ax, az, cx, cz, roof) {
   const mx = (ax + cx) / 2, mz = (az + cz) / 2;
-  let eave = roof;
+  let eave = null;
   for (const [px, py, pz, qx, qy, qz] of rim) {
     const dx = qx - px, dz = qz - pz, len = dx * dx + dz * dz;
     if (!len) continue;
     const t = ((mx - px) * dx + (mz - pz) * dz) / len;
     if (t < -0.02 || t > 1.02) continue;
     if (Math.abs((mx - px) * dz - (mz - pz) * dx) > 4 * Math.sqrt(len)) continue;
-    eave = Math.min(eave, Math.max(py, qy) > roof + 3 ? roof : Math.min(py, qy));
+    eave = Math.min(eave ?? roof, Math.max(py, qy) > roof + 3 ? roof : Math.min(py, qy));
   }
-  return Math.max(eave, Math.min(roof, 10));
+  return eave === null ? null : Math.max(eave, Math.min(roof, 10));
 }
 
 // Issue #32: a v2 building carries its real LoD2 roof triangles. The near mesh keeps the walls and puts those
 // triangles on top; the flat roof is kept only for the far LOD, where a pitched roof is below a pixel. The near
 // index also fills the gable ends: every roof edge that lies on the boundary (used by one triangle) and climbs
 // gets one vertical triangle down to its lower end, so a gable end is closed rather than open to the sky.
+// Does the roof cover the point (x, z)?
+function roofed({ rxz, rtri }, x, z) {
+  const side = (a, b) => (rxz[2 * b] - rxz[2 * a]) * (z - rxz[2 * a + 1]) - (rxz[2 * b + 1] - rxz[2 * a + 1]) * (x - rxz[2 * a]);
+  for (let i = 0; i < rtri.length; i += 3) {
+    const p = side(rtri[i], rtri[i + 1]), q = side(rtri[i + 1], rtri[i + 2]), r = side(rtri[i + 2], rtri[i]);
+    if ((p > 0 && q > 0 && r > 0) || (p < 0 && q < 0 && r < 0)) return true;
+  }
+  return false;
+}
+
+const SLIVER = 3;           // decimetres
+
+// Does a wall already drawn run along the edge from a to c (within 4 dm of its middle) and reach `top`?
+function walled(walls, ax, az, cx, cz, top) {
+  const mx = (ax + cx) / 2, mz = (az + cz) / 2;
+  for (const [px, pz, qx, qz, high] of walls) {
+    if (high < top) continue;
+    const dx = qx - px, dz = qz - pz, len = dx * dx + dz * dz;
+    if (!len) continue;
+    const s = ((mx - px) * dx + (mz - pz) * dz) / len;
+    if (s > -0.02 && s < 1.02 && Math.abs((mx - px) * dz - (mz - pz) * dx) <= 4 * Math.sqrt(len)) return true;
+  }
+  return false;
+}
+
 function buildV2(t) {
   let v1Verts = 0, v1Idx = 0, extraVerts = 0, extraIdx = 0;
-  const rims = [];
+  const rims = [], roofs = [];
   for (let r = 0; r < t.hole.length; r++) {
     const n = t.vertStart[r + 1] - t.vertStart[r];
     v1Verts += n * 5; v1Idx += n * 9 + 6;
   }
   for (let b = 0; b < t.nB; b++) {
-    const r = t.roofs[b];
-    if (!r) continue;
+    if (!t.roofs[b]) continue;
+    const r = roofs[b] = withoutLid(t.roofs[b], footprint(t, b));
     extraVerts += r.rxz.length / 2;
     extraIdx += r.rtri.length;
     rims[b] = roofRim(r);
@@ -192,8 +277,11 @@ function buildV2(t) {
   const wall = new Int16Array(v1Verts + extraVerts);
   const idx = new Uint32Array(v1Idx + extraIdx), flatIdx = new Uint32Array(v1Idx);
   let v = 0, k = 0, fk = 0;
+  const twice = doubled(t);
   for (let b = 0; b < t.nB; b++) {
-    const real = t.roofs[b], rim = rims[b];
+    if (twice.has(b)) continue;
+    const real = roofs[b], rim = rims[b];
+    const walls = [], stands = new Map();          // walls of this building drawn already: parts often repeat the whole outline
     for (let p = t.partStart[b]; p < t.partStart[b + 1]; p++) {
       const roof = Math.round(t.height[p] * 10);
       const r0 = t.ringStart[p], r1 = t.ringStart[p + 1];
@@ -207,14 +295,24 @@ function buildV2(t) {
           const ax = t.xz[2 * a], az = t.xz[2 * a + 1], cx = t.xz[2 * c], cz = t.xz[2 * c + 1];
           // The wall ends at its own eave: the building's one height is its roof's mean, and a wall drawn up to it
           // stood a metre proud of a pitched roof's edge.
-          const eave = rim ? eaveOver(rim, ax, az, cx, cz, roof) : roof;
+          const found = rim ? eaveOver(rim, ax, az, cx, cz, roof) : roof, eave = found ?? roof;
           pos.set([ax, 0, az, cx, 0, cz, cx, eave, cz, ax, eave, az], v * 3);
           const L = wallLength(ax, az, cx, cz);
           wall.set([-L, L, L, -L], v);
           bld.fill(b, v, v + 4);
-          idx.set([v, v + 1, v + 2, v, v + 2, v + 3], k);
+          const key = `${ax},${az},${cx},${cz}`;
+          // A part inside the outline whose wall no rim runs along stands under the roof: St Mark's nave would come
+          // through its own roof as a box. And one that repeats the outline adds nothing to the wall already there.
+          const under = p > t.partStart[b] && found === null
+            && (walled(walls, ax, az, cx, cz, -Infinity) || roofed(real, (ax + cx) / 2, (az + cz) / 2));
+          if (!under && !(stands.get(key) >= eave)) {
+            stands.set(key, eave);
+            if (rim) walls.push([ax, az, cx, cz, eave]);
+            idx.set([v, v + 1, v + 2, v, v + 2, v + 3], k);
+            k += 6;
+          }
           flatIdx.set([v, v + 1, v + 2, v, v + 2, v + 3], fk);
-          v += 4; k += 6; fk += 6;
+          v += 4; fk += 6;
           ring.push(new Vector2(ax, az));
         }
         if (!t.hole[r]) shapes.push({ contour: ring, holes: [] });
@@ -247,6 +345,7 @@ function buildV2(t) {
     const body = Math.round(t.height[t.partStart[b]] * 10);
     for (const [ax, ay, az, cx, cy, cz] of rim) {
       if (Math.max(ay, cy) > body + 3) {
+        if (walled(walls, ax, az, cx, cz, Math.min(ay, cy) - 3)) continue;      // a part's own wall reaches it
         // A rim above the walls: a tower's storeys over a lower roof, a gable, a raised eave. A wall hangs from it to
         // the height the footprint's walls reach; without it the upper roof floated over the street.
         pos.set([ax, Math.min(ay, body), az, cx, Math.min(cy, body), cz, cx, cy, cz, ax, ay, az], v * 3);
@@ -255,8 +354,9 @@ function buildV2(t) {
         bld.fill(b, v, v + 4);
         idx.set([v, v + 1, v + 2, v, v + 2, v + 3], k);
         v += 4; k += 6;
-      } else if (ay !== cy) {
+      } else if (Math.abs(ay - cy) >= SLIVER) {
         // Below them a rim that climbs is a gable's end: one triangle down to its lower end, seen from either side.
+        // Under a hand's height it is no gable but the slope of a gutter, and the wall's own top hides it.
         const up = ay > cy;
         pos.set([ax, ay, az, cx, cy, cz, up ? ax : cx, Math.min(ay, cy), up ? az : cz], v * 3);
         bld.fill(b, v, v + 3);

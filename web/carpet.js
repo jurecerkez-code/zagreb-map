@@ -129,6 +129,7 @@ export const carpetUniforms = THREE => ({ uCar: { value: null }, uCarAt: { value
 
 // Whether a fragment of the map's own ribbons lies under the carpet, and must give way to it.
 export const UNDER_CARPET_GLSL = /* glsl */`
+  float turfHere = 0.0;   // how much of this point the city maps as grass, for the real look (app.js main)
   uniform vec3 uCarAt;      // the window's centre x, z and its half-width
   uniform float uCarOn;
   bool underCarpet(vec2 p) { vec2 e = abs(p - uCarAt.xy); return uCarOn > 0.5 && max(e.x, e.y) < uCarAt.z * 0.985; }
@@ -146,7 +147,7 @@ export const STREET_GLSL = /* glsl */`
     float track = (1.0 - T.b) * ${RANGE.rail.toFixed(1)}, paint = (T.a - 0.5) * ${RANGE.paint.toFixed(1)};
     float fR = clamp(fwidth(road), 0.004, 0.5), fW = clamp(fwidth(walk), 0.004, 0.5), fT = clamp(fwidth(track), 0.003, 1.0), fP = clamp(fwidth(paint), 0.004, 0.5);
     float close = 1.0 - smoothstep(6.0, 45.0, d), mid = 1.0 - smoothstep(40.0, 260.0, d);
-    float green = smoothstep(0.0, 0.05, c.g - max(c.r, c.b));
+    float green = max(turfHere, smoothstep(0.0, 0.05, c.g - max(c.r, c.b)));
     float grit = wHash(floor(p.xz * 42.0)), blot = wNoise(p.xz / 3.1), wide = wNoise(p.xz / 14.0);
     // Bare town ground beside a pavement is paved too, up to the walls; grass stays grass.
     walk += mix(5.0, 13.0, 1.0 - smoothstep(1500.0, 2600.0, length(p.xz))) * (1.0 - green);
