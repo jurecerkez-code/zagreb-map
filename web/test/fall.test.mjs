@@ -1,0 +1,81 @@
+// The growth film in the real look: how a building falls (web/fall.js), the film's clock, path and names (web/film.js).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
+import { falling, waved, townMap, FALL_GLSL, LANDS, FALL_S, WAVE_S, TOWN } from '../fall.js';
+import { paceYear, paceTime, pathAt, landsAt } from '../film.js';
+import { FILM_NAMES } from '../film-names.js';
+import { LIVES } from '../dust.js';
+import { readAttrs } from '../tile.js';
+
+test('a building falls ever faster, stops on the ground and settles at its own height', () => {
+  for (const seed of [0, 0.4, 1]) {
+    let was = Infinity, pace = 0;
+    for (let s = 0; s < LANDS; s += 0.01) {
+      const [up, tall] = falling(s, seed);
+      assert.ok(up < was && up >= 0 && tall === 1, `${seed} ${s}: ${up}`);
+      if (was < Infinity) { assert.ok(was - up > pace, 'faster all the way down'); pace = was - up; }
+      was = up;
+    }
+    assert.ok(falling(LANDS - 1e-9, seed)[0] < 1e-3, 'no jump as it lands');
+    for (let s = LANDS; s <= 1; s += 0.01) { const [up, tall] = falling(s, seed); assert.equal(up, 0); assert.ok(tall > 0.85 && tall < 1.06, `${tall}`); }
+    assert.ok(Math.abs(falling(1, seed)[1] - 1) < 1e-9);
+  }
+  assert.ok(FALL_GLSL.includes(LANDS.toFixed(4)) && FALL_GLSL.includes(FALL_S.toFixed(4)), 'the shader has the same numbers');
+});
+
+test('the last wave has every building down, and its dust laid, before it ends', () => {
+  assert.ok(waved(0, 0, 0) <= 0, 'nobody is down before it starts');
+  const last = waved(1e6, 1, 1);
+  assert.ok(last >= 1, `the furthest building is at ${last}`);
+  assert.ok((last - LANDS) * FALL_S / LIVES > 0.5, 'and most of the dust it raised is gone');
+  assert.ok(waved(0, 0, 0.3) > waved(1500, 0, 0.3), 'it runs outwards');
+  assert.ok(WAVE_S < 6);
+});
+
+test('the film’s clock runs one way, and a paused year finds its place in it again', () => {
+  let was = 0;
+  for (let t = 0; t <= 1.0001; t += 0.005) {
+    const y = paceYear(t);
+    assert.ok(y >= was, `${t}`); was = y;
+    assert.ok(Math.abs(paceYear(paceTime(y)) - y) < 1e-6, `${y}`);
+  }
+  assert.equal(paceYear(0), 1200); assert.equal(paceYear(1), 2026); assert.equal(paceYear(1, 2025), 2025);
+  assert.ok(paceTime(1945) - paceTime(1850) > 0.4, 'the century of the Lower Town has most of the film');
+});
+
+test('the camera glides: no jump and no jolt at any stop', () => {
+  for (const k of ['x', 'z', 'dist', 'az', 'el']) {
+    const v = [], n = 2000;
+    for (let i = 0; i <= n; i++) v.push(pathAt(i / n)[k]);
+    const d = v.slice(1).map((a, i) => a - v[i]), span = Math.max(...v) - Math.min(...v);
+    for (let i = 1; i < d.length; i++) assert.ok(Math.abs(d[i] - d[i - 1]) < span / n * 0.2, `${k} at ${i / n}`);
+  }
+  for (let t = 0; t <= 1; t += 0.02) { const p = pathAt(t); assert.ok(p.el > 22 && p.el < 35 && p.dist > 450 && p.dist < 1600, JSON.stringify(p)); }
+});
+
+test('land turns to town where the first dated building lands, in its year', () => {
+  const m = townMap([[0, 0, 1900], [10, 10, 1500], [1000, -500, 2026]], 1200, 2026), { n, cell } = TOWN;
+  const at = (x, z) => m[Math.floor(z / cell + n / 2) * n + Math.floor(x / cell + n / 2)];
+  assert.equal(at(0, 0), Math.round(300 / 826 * 250), 'the older of two neighbours counts');
+  assert.equal(at(1000, -500), 250);
+  assert.equal(at(300, 300), 255, 'no dated building near: open land until the last wave');
+});
+
+test('every name in the film is a building of the data, with a known year and a card of its own', () => {
+  const root = new URL('../data/', import.meta.url), { version } = JSON.parse(readFileSync(new URL('current.json', root))), dir = new URL(`${version}/`, root);
+  const config = JSON.parse(readFileSync(new URL(readdirSync(dir).find(f => f === 'zagreb.json'), dir)));
+  const b = gunzipSync(readFileSync(new URL('attrs.bin.gz', dir))), view = new DataView(b.buffer, b.byteOffset, b.byteLength), cards = {};
+  for (const [gid, names] of Object.entries(FILM_NAMES)) {
+    const a = readAttrs(view, +gid, config.attrStride), nn = String(gid % 64).padStart(2, '0');
+    assert.ok(a.year >= 1200 && a.year <= 2026 && a.yflag !== 7, `${names[0]}: ${a.year}`);
+    cards[nn] ??= JSON.parse(readFileSync(new URL(`cards/${nn}.json`, dir)));
+    assert.ok(cards[nn][gid]?.name, `${names[0]} has a card`);
+    assert.equal(names.length, 2);
+  }
+});
+
+test('a building is named as it touches the ground', () => {
+  assert.equal(landsAt(1895, 10), 1894 + 10 * LANDS);
+});

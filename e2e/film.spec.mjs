@@ -214,5 +214,5 @@ test('a natural arrival really renders the completed undated-building rise', asy
   await expect.poll(() => page.evaluate(() => {
     const d = window.arrivalDraws.at(-1);
     return d && !d.playing && d.after > d.before && d.unknown;
-  }), { timeout: 5_000 }).toBe(1);
+  }), { timeout: 15_000 }).toBe(1);   // the last wave takes 4.6 s (web/fall.js WAVE_S)
 });

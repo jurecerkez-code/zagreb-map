@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { easeShown, prefAfterClick, unknownShown } from '../unknown.js';
+import { easeShown, prefAfterClick, unknownShown, UNKNOWN_IN_S } from '../unknown.js';
+import { WAVE_S } from '../fall.js';
 
 const app = readFileSync(new URL('../app.js', import.meta.url), 'utf8');
 const source = (startMarker, endMarker) => {
@@ -21,9 +22,10 @@ const rateSource = source('  const fast = now < dirtyUntil', '  updateLods();');
 // observational seam: reaching uShowUnknown = 1 in cheap steps after the last due frame does not satisfy these tests.
 function unknownDrawLifecycle({ playing = true, pref = 'auto', shown = 0 } = {}) {
   const env = {
-    uniforms: { uYearFrom: { value: 1199 }, uYear: { value: 2026 }, uShowUnknown: { value: shown }, uReal: { value: 0 } },
+    uniforms: { uYearFrom: { value: 1199 }, uYear: { value: 2026 }, uShowUnknown: { value: shown }, uReal: { value: 0 },
+      uLast: { value: { x: 0, z: 0, set(x, y, z) { this.x = x; this.y = y; this.z = z; } } } },
     config: { yearMin: 1200, yearMax: 2026, tiles: [0] }, maskTarget: [true],
-    calm: { matches: false }, easeShown, prefAfterClick, unknownShown,
+    calm: { matches: false }, easeShown, prefAfterClick, unknownShown, UNKNOWN_IN_S, WAVE_S, controls: { target: { x: 5, z: -7 } },
     filmNote: { hidden: true, textContent: '' }, T: id => id,
     store: {}, writePref() {}, syncUnknownSwitch() {}, drawHist() {},
     clearTimeout() {}, setTimeout() { return 1; },
@@ -33,7 +35,7 @@ function unknownDrawLifecycle({ playing = true, pref = 'auto', shown = 0 } = {})
     draws: [],
   };
   const factory = new Function('env', `
-    const { uniforms, config, maskTarget, calm, easeShown, prefAfterClick, unknownShown, filmNote, T, store, writePref,
+    const { uniforms, config, maskTarget, calm, easeShown, prefAfterClick, unknownShown, UNKNOWN_IN_S, WAVE_S, controls, filmNote, T, store, writePref,
       syncUnknownSwitch, drawHist, clearTimeout, setTimeout, postcard, camera, trams, ride, quality,
       stepHoverTips, realWant, life, mapRevealed, loaded, frameMs, draws } = env;
     let playing = ${playing}, unknownPref = ${JSON.stringify(pref)}, unknownSolo = false, unknownWas = null;
@@ -76,7 +78,11 @@ function unknownDrawLifecycle({ playing = true, pref = 'auto', shown = 0 } = {})
 
 test('a natural film arrival draws the final undated rise, not only its offscreen uniform', () => {
   const film = unknownDrawLifecycle();
-  film.run(3000);
+  film.run(1000 + WAVE_S * 500);
+  assert.equal(film.uniforms.uLast.value.z, 1, 'the last wave runs');
+  assert.ok(Math.abs(film.uniforms.uShowUnknown.value - 0.5) < 0.02, 'half its time, half the wave');
+  film.run(WAVE_S * 500 + 1000);
+  assert.equal(film.uniforms.uLast.value.z, 0, 'and is over once everything stands');
   const last = film.draws.at(-1);
   assert.equal(film.uniforms.uShowUnknown.value, 1, 'cheap steps settle the value even after the map idles');
   assert.equal(last.playing, false, 'the film completed naturally');

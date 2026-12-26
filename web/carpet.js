@@ -139,7 +139,7 @@ export const UNDER_CARPET_GLSL = /* glsl */`
 // granite kerbs. The square's own slabs: metres, and the angle they are laid at.
 export const GRANITE_R = 420, SLAB = [1.05, 0.62];
 
-// Needs REAL_GLSL, WEATHER_GLSL (wNoise, wHash, drift, uWet, uSnow) and UNDER_CARPET_GLSL.
+// Needs REAL_GLSL, WEATHER_GLSL (wNoise, wHash, drift, uWet, uSnow), MEADOW_GLSL (web/fall.js) and UNDER_CARPET_GLSL.
 // uSt: the baked materials (pipeline/s20_street_materials.py): four layers of colour with roughness in alpha (granite,
 // asphalt, grass, dirt) and four of relief.
 export const STREET_GLSL = /* glsl */`
@@ -250,15 +250,18 @@ export const STREET_GLSL = /* glsl */`
     // Paint, worn by the wheels down to the stones.
     float white = smoothstep(-fP, fP, paint) * onRoad * smoothstep(0.9, 1.3, track) * (0.70 + 0.30 * smoothstep(0.25, 0.55, blot)) * (1.0 - 0.55 * smoothstep(0.50, 0.72, grime));
     s.c = mix(s.c, vec3(0.60, 0.59, 0.55) * (0.82 + 0.18 * grime), white * (1.0 - 0.5 * near * smoothstep(0.10, 0.02, s.c.r)));
+    float wild = meadowAt(p.xz);                          // the film: a country road where the town has not come yet
+    s.c = mix(s.c, trodden(s.c), max(onRoad, onWalk));
+    if (wild > 0.0) s = Stuff(mix(s.c, vec3(0.200, 0.160, 0.112) * (0.80 + 0.45 * grime), wild * max(onRoad, onWalk)), s.g, mix(s.rough, 0.96, wild));
     // The kerb: a hand of granite, a rounded edge towards the road and a joint every metre and a bit.
-    float kerb = smoothstep(-0.24 - fR, -0.24 + fR, road) * (1.0 - onRoad) * onWalk;
+    float kerb = smoothstep(-0.24 - fR, -0.24 + fR, road) * (1.0 - onRoad) * onWalk * (1.0 - wild);
     if (kerb > 0.0) {
       vec3 g = uStOn > 0.5 ? stuffAt(p.xz, 1.6, 0, 0.4, dx, dy).c * 1.12 : vec3(0.40, 0.395, 0.38);
       s.c = mix(s.c, mix(vec3(0.40, 0.395, 0.38), g, near) * mix(0.70, 1.0, smoothstep(-0.005, -0.05, road)) * (0.82 + 0.3 * grime), kerb);
       s.rough = mix(s.rough, 0.6, kerb);
     }
     // The track: concrete between and beside the rails, a flangeway, and steel polished by the wheels.
-    float bed = smoothstep(0.98 + fT, 0.98 - fT, track);
+    float bed = smoothstep(0.98 + fT, 0.98 - fT, track) * step(wild, 0.5);
     if (bed > 0.0) {
       Stuff m = Stuff(vec3(0.10), vec2(0.0), 0.9);
       if (uStOn > 0.5) m = stuffAt(p.xz, 2.1, 1, 0.87, dx, dy);
