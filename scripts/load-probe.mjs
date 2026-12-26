@@ -9,20 +9,23 @@ const base = process.env.PROBE_BASE || 'http://127.0.0.1:8684/';
 const DEADLINE_MS = Number(process.env.PROBE_DEADLINE_MS) || 600_000;
 const browser = await chromium.launch({ headless: true });
 const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
-const errors = [], missing = [], rejected = [];
+const errors = [], missing = [], rejected = [], optional404 = [];
+// Optional by design on a plain file server, as in scripts/perf.mjs: without the live proxy the trams follow the
+// timetable, without the build stamp the card is not drawn. Every other 404 still fails the probe.
+const optional = url => !!url && ['rt', 'build.json'].includes(new URL(url, base).pathname.split('/').pop());
 const started = Date.now();
 const page = await context.newPage();
 const cdp = await context.newCDPSession(page);
 await cdp.send('Network.enable');
 await cdp.send('Network.emulateNetworkConditions', NETWORK_4MBIT);
 page.on('pageerror', e => errors.push(e.message));
-page.on('console', m => { if (m.type() === 'error' || m.text().startsWith('THREE.')) errors.push(m.text()); });
-page.on('response', r => { if (r.status() >= 400) missing.push({ status: r.status(), url: r.url() }); });
+page.on('console', m => { if ((m.type() === 'error' && !optional(m.location().url)) || m.text().startsWith('THREE.')) errors.push(m.text()); });
+page.on('response', r => { if (r.status() >= 400) (r.status() === 404 && optional(r.url()) ? optional404 : missing).push({ status: r.status(), url: r.url() }); });
 page.on('requestfailed', r => rejected.push({ url: r.url(), reason: r.failure()?.errorText }));
 page.on('requestfinished', async r => {
   try { r.__response = await r.response(); } catch { /* already closed */ }
 });
-const result = { base, network: '4 Mbit/s CDP', phases: {}, errors, missing, rejected };
+const result = { base, network: '4 Mbit/s CDP', phases: {}, errors, missing, rejected, optional404 };
 let phase = 'launch';
 const deadline = setTimeout(() => {
   result.fatal = `probe did not finish within ${DEADLINE_MS} ms (stuck in "${phase}")`;
