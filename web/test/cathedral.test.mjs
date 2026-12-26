@@ -14,7 +14,7 @@ const kinds = m => new Set(m.kind);
 
 for (const [name, unit, triangles, bytes, tall] of [
   ['cathedral', undefined, 26000, 260e3, 103.5], ['cathedral-near', undefined, 110000, 1100e3, 103.5],
-  ['maria', 0.0005, 9000, 80e3, COLUMN.tall], ['maria-near', 0.0005, 70000, 600e3, COLUMN.tall]]) {
+  ['maria', 0.0005, 9000, 80e3, COLUMN.tall], ['maria-near', 0.0005, 76000, 640e3, COLUMN.tall]]) {
   test(`${name}: whole, as tall as it should be, and within its budget`, () => {
     const m = mesh(name, unit);
     assert.ok(file(name).length < bytes, `${file(name).length} bytes`);

@@ -30,6 +30,9 @@ from people import Data  # noqa: E402
 from trg import Mesh, from_mesh, limb, modify, spline  # noqa: E402
 
 
+ROUND = 184                       # corners round a gown
+
+
 def slices(p, zs):
     """The trunk's own middle and half-measures at some heights, the arms left out."""
     v = p.v[(p.arm < 0.35) & (p.region < 200)]
@@ -52,12 +55,12 @@ def gown(p, seed, belt, neck, hem=0.0, full=0.36, folds=0.10, bow=0.0):
     for t in (0.35, 0.7, 1.0):
         z = zs[-1] * (1 - t) + hem * t
         k.append((z, x * (1 - t) + 0.02 * t, y * (1 - t), k[7][3] * (1 - t) + full * 0.80 * t, k[7][4] * (1 - t) + full * t, folds * (1 + 0.5 * t)))
-    rows = profile(k, 84)
-    m = tube(rows, 132, seed, ((5, .5), (8, .9), (13, 1.0), (19, .8), (27, .5)), sway=bow, clear=p.v[(p.arm < 0.35) & (p.region < 200) & (p.v[:, 2] < belt - 0.1)])
+    rows = profile(k, 112)
+    m = tube(rows, ROUND, seed, ((5, .5), (8, .8), (13, 1.0), (19, .9), (29, .7), (41, .4)), sway=bow, clear=p.v[(p.arm < 0.35) & (p.region < 200) & (p.v[:, 2] < belt - 0.1)])
     pins = np.zeros(len(m.v))
     for i, r in enumerate(rows):
         if i < 1 or abs(r[0] - belt) < 0.012:
-            pins[i * 132:(i + 1) * 132] = 1
+            pins[i * ROUND:(i + 1) * ROUND] = 1
     return m, pins
 
 
@@ -148,8 +151,8 @@ def wing(p, side, spread=0.42, seed=2):
 def robed(d, name, spec, pose, seed, belt=1.13, full=0.30, wings=True, extra=None, hood=False, over=True):
     p = Posed(d, spec, pose)
     trunk, floor = collider(from_mesh(p.part(p.arm < 0.5), "trunk")), collider(from_mesh(slab(1.5, -0.02), "floor"))
-    m, pins = gown(p, seed, belt=belt, neck=p.at["neck"].z - (0.045 if hood else 0.02), full=full, folds=0.16)
-    robe = fall(m, pins, "gown", frames=40)
+    m, pins = gown(p, seed, belt=belt, neck=p.at["neck"].z - (0.045 if hood else 0.02), full=full, folds=0.20)
+    robe = fall(m, pins, "gown", frames=40, bend=0.12, shrink=-0.10, gap=0.003)
     bpy.data.objects.remove(trunk)
     robe = collider(robe)
     hair, *_ = strands(p, long=0.08 if hood else 0.13, seed=seed)
@@ -163,25 +166,25 @@ def robed(d, name, spec, pose, seed, belt=1.13, full=0.30, wings=True, extra=Non
                 (c[0] - 0.03, c[1] * 0.7, c[2] - 0.10, 80, 0.125, 0.115, 0.13, 0.5), (-0.02, 0, z("arm.L") + 0.055, 88, 0.19, 0.12, 0.19, 0.4),
                 (0.0, 0, z("arm.L") - 0.08, 90, 0.29, 0.17, 0.20, 0.7), (0.0, 0, z("fore.L"), 90, 0.36, 0.19, 0.17, 0.9),
                 (0.0, 0, z("hand.L"), 90, 0.38, 0.21, 0.16, 1.0), (0.0, 0, 0.62, 90, 0.35, 0.23, 0.10, 1.2), (0.0, 0, 0.20, 90, 0.33, 0.24, 0.02, 1.3)]
-        cloak, _ = shawl(rows, 96, 84, seed + 8, 0.14)
+        cloak, _ = shawl(rows, 124, 104, seed + 8, 0.17, ((2, .4), (3.5, .9), (5.5, 1.0), (8, .8), (12, .5)))
         pins = np.zeros(len(cloak.v))
-        pins[:192][np.tile(np.abs(np.linspace(-1, 1, 96)) < 0.66, 2)] = 1
-        parts.append(thick(fall(cloak, pins, "mantle", frames=36, bend=0.2), 0.013))
+        pins[:248][np.tile(np.abs(np.linspace(-1, 1, 124)) < 0.66, 2)] = 1
+        parts.append(thick(fall(cloak, pins, "mantle", frames=36, bend=0.10, shrink=-0.08, gap=0.003), 0.013))
     elif over:                                                   # the tunic's upper half falls over the girdle as far as the hips
         s = slices(p, [z("neck") - 0.03, z("arm.L") - 0.02, belt + 0.06, belt - 0.08, belt - 0.26])
-        rows = profile([(h, x, y, a + e, b + e, f) for h, (x, y, a, b), e, f in zip((z("neck") - 0.03, z("arm.L") - 0.02, belt + 0.06, belt - 0.08, belt - 0.26), s, (0.02, 0.035, 0.05, 0.07, 0.10), (0.05, 0.10, 0.16, 0.20, 0.24), strict=True)], 34)
-        m = tube(rows, 120, seed + 4, ((4, .6), (7, 1.0), (11, .9), (17, .5)))
+        rows = profile([(h, x, y, a + e, b + e, f) for h, (x, y, a, b), e, f in zip((z("neck") - 0.03, z("arm.L") - 0.02, belt + 0.06, belt - 0.08, belt - 0.26), s, (0.02, 0.035, 0.05, 0.07, 0.10), (0.05, 0.10, 0.16, 0.20, 0.24), strict=True)], 44)
+        m = tube(rows, 160, seed + 4, ((4, .6), (7, 1.0), (11, .9), (17, .5)))
         pins = np.zeros(len(m.v))
-        pins[:240] = 1
-        parts.append(thick(fall(m, pins, "tunic", frames=30, bend=0.2), 0.013))
+        pins[:320] = 1
+        parts.append(thick(fall(m, pins, "tunic", frames=30, bend=0.10, shrink=-0.10, gap=0.003), 0.013))
     for o in (whole, floor, arms):
         bpy.data.objects.remove(o)
-    parts += [solid(robe, 132), from_mesh(p.part(p.region < 200), "body"), from_mesh(hair, "hair"), from_mesh(sleeves(p, seed=seed), "sleeves"), from_mesh(cord(p, belt), "cord")]
+    parts += [solid(robe, ROUND), from_mesh(p.part(p.region < 200), "body"), from_mesh(hair, "hair"), from_mesh(sleeves(p, seed=seed), "sleeves"), from_mesh(cord(p, belt), "cord")]
     if wings:
         parts += [from_mesh(wing(p, s), "wing") for s in (-1, 1)]
     if extra:
         parts.append(from_mesh(extra(p), "extra"))
-    return pour(parts, name, 0.007, 3, 60000)
+    return pour(parts, name, 0.0062, 1, 80000)
 
 
 def mary(d):
@@ -376,7 +379,7 @@ def basin():
     n = 96 if FINE else 24
     wide = lambda q: min(1.0, 0.972 / max(0.5, math.cos((q + EIGHTH / 2) % (2 * EIGHTH) - EIGHTH / 2 - EIGHTH)))  # noqa: E731  flat between the arms, round before them
     ring = lambda r, z: [(r * wide(q) * math.cos(q), r * wide(q) * math.sin(q), z) for q in (math.tau * j / n for j in range(n))]  # noqa: E731
-    put(MARBLE).grid([ring(r, z) for r, z in ((4.30, 0.50), (4.30, 0.56), (4.24, 0.60), (4.26, 0.63), *((4.18 + 0.17 * math.cos(q), 0.735 + 0.095 * math.sin(q)) for q in np.linspace(-0.9, 3.6, 9 if FINE else 4)), (4.00, 0.55), (4.00, 0.45))], cap=False)
+    put(MARBLE).grid([ring(r, z) for r, z in ((4.30, 0.50), (4.30, 0.60), (4.305, 0.655), *((4.18 + 0.17 * math.cos(q), 0.735 + 0.095 * math.sin(q)) for q in np.linspace(-0.7, 3.6, 9 if FINE else 4)), (4.00, 0.55), (4.00, 0.45))], cap=False)
     put(WATER).grid([ring(4.02, 0.63), ring(2.6, 0.63), ring(0.8, 0.63)], cap=False)
     octagon(STONE, [(5.66, -0.6), (5.66, 0.31), (5.70, 0.32), (5.70, 0.485), (5.68, 0.50), (4.0, 0.50)])
     # the setts lie on the city's own ground: web/maria.js lets them down on it, so they need corners to bend at
@@ -445,13 +448,37 @@ def set_down(figure, tris, scale, where, a):
     own = np.array([q.vector for q in me.vertex_normals])
     m = np.zeros_like(p)
     for i, q in enumerate(p):                                    # from the same side of the cloth only, and a few of them
-        near = np.array([n[j] for _, j, _ in tree.find_n(q, 7)])
+        near = np.array([n[j] for _, j, _ in tree.find_n(q, 4)])
         near = near[near @ own[i] > 0.35]
         m[i] = near.sum(0) if len(near) else own[i]
     m /= np.linalg.norm(m, axis=1)[:, None]
     bpy.data.objects.remove(o)
     r = np.array(Matrix.Rotation(a, 3, "Z"))
     return (p * scale) @ r.T + np.array(where), m @ r.T, np.full(len(p), GILT), t
+
+
+def evened(p, tri, kind, sky):
+    """A corner sunk in other stone sees no sky and drags a dark wedge over the face it ends: it takes the light of the face's open corners.
+    Corners that share a place and a face then agree, so a flat stone is shaded evenly."""
+    stone = np.isin(kind, (MARBLE, STONE, SETTS, PANEL, DIAPER))
+    out = sky.copy()
+    for _ in range(3):
+        low = stone & (out < 0.40)
+        total, count = np.zeros(len(p)), np.zeros(len(p))
+        for a, b in ((0, 1), (1, 2), (2, 0), (1, 0), (2, 1), (0, 2)):
+            q = tri[:, b][~low[tri[:, b]]]
+            to = tri[:, a][~low[tri[:, b]]]
+            np.add.at(total, to, out[q])
+            np.add.at(count, to, 1)
+        fix = low & (count > 0)
+        out[fix] = np.maximum(out[fix], 0.80 * total[fix] / count[fix])
+    # corners at one height on a face of the octagon (or on a ring) are lit alike
+    ring = {}
+    for i in np.flatnonzero(stone):
+        ring.setdefault((kind[i], round(p[i, 2] / 0.004), round(math.hypot(p[i, 0], p[i, 1]) / 0.03)), []).append(i)
+    for same in ring.values():
+        out[same] = 0.35 * out[same] + 0.65 * out[same].mean()
+    return out
 
 
 def build(fine, figures):
@@ -466,12 +493,12 @@ def build(fine, figures):
     crown = v[v[:, 2] > top - 0.10].mean(0) * mary_
     halo(Vector((crown[0] - 0.03, crown[1], 12.10 + crown[2] - 0.02)))
     sets = [corners(M, UNIT, lambda k: 50 if k in (CARVED, BRONZE, GILT, SPRAY) else 28)]
-    sets.append(set_down(figures["mary"], 13000 if fine else 700, mary_, (0.02, 0, 12.09), 0))
+    sets.append(set_down(figures["mary"], 17000 if fine else 700, mary_, (0.02, 0, 12.09), 0))
     for i, name in enumerate(("faith", "hope", "innocence", "humility")):       # round from the front, which looks at the cathedral
         a = i * math.pi / 2
-        sets.append(set_down(figures[name], 6500 if fine else 380, 0.885, (1.22 * math.cos(a), 1.22 * math.sin(a), 3.13), a))
+        sets.append(set_down(figures[name], 7500 if fine else 380, 0.885, (1.22 * math.cos(a), 1.22 * math.sin(a), 3.13), a))
     p, n, kind, tri = (np.concatenate([s[k] + (sum(len(q[0]) for q in sets[:i]) if k == 3 else 0) for i, s in enumerate(sets)]) for k in range(4))
-    mesh = p, n, open_sky(p, n, tri, 40 if fine else 20, 1.6, 0.012), kind, tri
+    mesh = p, n, evened(p, tri, kind, open_sky(p, n, tri, 40 if fine else 20, 1.6, 0.012)), kind, tri
     print("near" if fine else "far", len(p), "corners", len(tri), "triangles, top %.2f m" % p[:, 2].max(), {k: len(m.f) for k, m in sorted(M.items())}, flush=True)
     return mesh
 

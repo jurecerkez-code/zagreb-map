@@ -55,11 +55,11 @@ const FRAG = /* glsl */`
   // What is carved into the column (kinds 9 and 10): how proud the stone stands, 0 to 1.
   float cell(vec2 q) { return 1.0 - smoothstep(0.0, 1.0, length(q)); }
   float diaper(vec2 p) {
-    float a = p.x * 12.0 + p.y / 0.34, b = p.x * 12.0 - p.y / 0.34, net = min(abs(fract(a) - 0.5), abs(fract(b) - 0.5));
+    float a = p.x * 12.0 + p.y / 0.34, b = p.x * 12.0 - p.y / 0.34, edge = max(abs(fract(a + 0.5) - 0.5), abs(fract(b + 0.5) - 0.5));
     vec2 q = vec2(fract(a) + fract(b) - 1.0, fract(a) - fract(b)) * vec2(0.093, 0.17);
     float lily = max(cell(q / vec2(0.022, 0.085)), max(cell((vec2(abs(q.x), q.y) - vec2(0.036, 0.012)) / vec2(0.026, 0.040)), cell((q + vec2(0.0, 0.030)) / vec2(0.050, 0.014))));
     float berry = max(cell((vec2(abs(q.x), q.y) - vec2(0.020, -0.062)) / 0.018), cell((q - vec2(0.0, 0.105)) / 0.016));
-    return max(smoothstep(0.05, 0.25, max(lily, berry)), smoothstep(0.455, 0.480, max(abs(fract(a + 0.5) - 0.5), abs(fract(b + 0.5) - 0.5)) + 0.0 * net) * 0.7);
+    return max(smoothstep(0.05, 0.25, max(lily, berry)), smoothstep(0.445, 0.485, edge) * 0.7);
   }
   float panel(vec2 p) {
     float edge = smoothstep(0.172, 0.178, abs(p.x)) + smoothstep(0.405, 0.412, abs(p.y));
@@ -68,10 +68,11 @@ const FRAG = /* glsl */`
     float scroll = 0.5 + 0.5 * sin(34.0 * abs(q.x) + 9.0 * sin(46.0 * q.y)) * cos(40.0 * q.y);
     return clamp(edge, 0.0, 1.0) + (1.0 - clamp(edge, 0.0, 1.0)) * 0.85 * (r < 0.098 ? smoothstep(0.25, 0.7, ro) : smoothstep(0.35, 0.65, scroll));
   }
+  float carving(vec2 p) { return vKind < 9.5 ? diaper(p) : panel(p); }
   void main() {
     vec3 n = normalize(vN), m = normalize(vM), eye = vW - cameraPosition, dir = normalize(eye), c;
     float d = length(eye), near = 1.0 - smoothstep(30.0, 160.0, d), gloss = 0.0, tight = 40.0, metal = 0.0, shine = 0.0;
-    float open = 0.22 + vSky * vSky * 0.50 + vSky * 0.28, along = abs(m.x) > abs(m.z) ? vL.z : vL.x;
+    float open = mix(0.22 + vSky * vSky * 0.50 + vSky * 0.28, 1.0, 0.25 * uPillar), along = abs(m.x) > abs(m.z) ? vL.z : vL.x;
     if (vKind < 0.5 || (vKind > 6.5 && vKind < 7.5)) {
       // Limestone, honey where the sun has had it and grey where the rain runs: in courses on the walls, whole on the carving.
       float run = n2(vec2(along * 1.9, vL.y * 0.16)), big = n2(vec2(along * 0.21 + 7.0, vL.y * 0.13));
@@ -108,7 +109,7 @@ const FRAG = /* glsl */`
       float s = fract(vL.y / 0.42), f = fwidth(vL.y / 0.42);
       c = mix(mix(vec3(0.030, 0.028, 0.025), vec3(0.150, 0.138, 0.118), smoothstep(0.35, 0.75, s)), vec3(0.075, 0.070, 0.062), smoothstep(0.25, 0.7, f));
     } else if (vKind < 4.5) {
-      c = vec3(0.560, 0.320, 0.045) * (0.45 + 0.70 * vSky); gloss = 0.66; tight = 13.0; metal = 1.0;
+      c = vec3(0.560, 0.320, 0.045); metal = 1.0;                                       // gilding, lit below
     } else if (vKind < 5.5) {
       // The dial: gilt figures on black, and the time.
       float side = abs(m.x) > abs(m.z) ? (vL.z - sign(vL.z) * ${TOWER.toFixed(2)}) * -sign(m.x) : (vL.x + ${DEEP.toFixed(2)}) * sign(m.z);
@@ -126,12 +127,15 @@ const FRAG = /* glsl */`
       float run = n2(vec2(atan(vL.z, vL.x) * 5.0, vL.y * 0.35)), proud = 1.0;
       c = mix(vec3(0.600, 0.585, 0.540), vec3(0.690, 0.680, 0.645), n2(vL.xy * 1.7 + vL.z));
       if (vKind > 8.5) {
-        proud = vKind < 9.5 ? diaper(vec2(atan(vL.z, vL.x) / 6.2831853, vL.y - 6.42)) : panel(vec2(dot(vL.xz, normalize(vec2(-m.z, m.x))), vL.y - 4.95));
-        float fine_ = 1.0 - smoothstep(18.0, 60.0, d);
-        vec3 px = dFdx(vW), py = dFdy(vW), r1 = cross(py, n), r2 = cross(n, px);
-        float det = dot(px, r1), hx = dFdx(proud), hy = dFdy(proud);
-        n = normalize(abs(det) * n - sign(det) * 0.010 * fine_ * (hx * r1 + hy * r2));
-        c *= mix(0.84, mix(0.62, 1.05, proud), 1.0 - smoothstep(40.0, 160.0, d));
+        // The relief is measured a few millimetres to the side and above, so its light is smooth; far away only its mean shade stays.
+        vec3 side = normalize(vec3(-m.z, 0.0, m.x));
+        float turn = vKind < 9.5 ? 0.4421 : 1.0;                                       // metres round the shaft, in turns
+        vec2 at = vKind < 9.5 ? vec2(atan(vL.z, vL.x) / 6.2831853, vL.y - 6.42) : vec2(dot(vL.xz, side.xz), vL.y - 4.95);
+        float foot = max(length(dFdx(vL)), length(dFdy(vL))), e = max(0.004, foot * 0.7), fine_ = 1.0 - smoothstep(0.008, 0.035, foot);
+        float right = carving(at + vec2(e * turn, 0.0)), up = carving(at + vec2(0.0, e)), left = carving(at - vec2(e * turn, 0.0)), down = carving(at - vec2(0.0, e));
+        proud = (right + up + left + down) * 0.25;
+        n = normalize(n - fine_ * 0.0045 / e * ((right - left) * side + vec3(0.0, up - down, 0.0)));
+        c *= mix(0.86, mix(0.66, 1.05, smoothstep(0.0, 1.0, proud)), fine_);
       }
       c *= 1.0 - 0.22 * smoothstep(0.5, 0.95, run) * smoothstep(0.95, 0.55, vSky);
       c = mix(c, vec3(0.200, 0.195, 0.172), 0.50 * smoothstep(0.48, 0.12, vSky));
@@ -178,12 +182,27 @@ const FRAG = /* glsl */`
     if (uPillar > 0.5) lamp = vec3(1.0, 0.80, 0.54) * uNight * (0.16 + 0.34 * clamp(0.55 - 0.75 * n.y, 0.0, 1.0)) * (0.4 + 0.6 * open) * (1.0 - 0.35 * smoothstep(6.0, 15.0, vL.y));
     lit += c * lamp * 0.95;
     lit += c * shine;
-    vec3 r = reflect(dir, n);
-    float graze = pow(1.0 - clamp(-dot(dir, n), 0.0, 1.0), 5.0);
-    vec3 sky = r.y > 0.0 ? skyLin(r) : mix(skyLin(vec3(r.x, 0.0, r.z)), uGrdE * 0.35, min(1.0, -r.y * 4.0));
-    sky *= mix(vec3(1.0), vec3(1.25, 0.80, 0.22), metal * (1.0 - graze));                 // gilding colours what it mirrors
-    lit = mix(lit, sky * open, gloss * mix(0.22 + 0.78 * graze, 0.55 + 0.45 * graze, metal));
-    lit += uSunE * pow(max(dot(r, uSun), 0.0), tight) * vis * gloss * mix(vec3(0.8), vec3(1.90, 1.25, 0.38), metal);
+    if (metal > 0.9) {
+      // Gold leaf has no colour of its own but what it mirrors: the sky above, the bright square below, and itself in the folds.
+      vec3 F = vec3(1.0, 0.70, 0.20), sum = vec3(0.0), leafN = normalize(n + 0.10 * near * (vec3(n2(vL.xy * 31.0 + vL.z * 17.0), n2(vL.yz * 29.0 + 5.0), n2(vL.zx * 33.0 + 9.0)) - 0.5));
+      for (int i = 0; i < 3; i++) {
+        vec3 q = reflect(dir, normalize(leafN + 0.16 * (i == 0 ? vec3(0.0) : i == 1 ? vec3(0.7, 0.5, -0.5) : vec3(-0.6, -0.5, 0.6))));
+        vec3 land = (uGrdE * 0.9 + uSunE * 0.10) * 0.30, over = skyLin(vec3(q.x, max(q.y, 0.02), q.z));
+        sum += mix(land, over, smoothstep(-0.12, 0.12, q.y)) / 3.0;
+      }
+      float free = smoothstep(0.12, 0.80, vSky);
+      vec3 h = normalize(uSun - dir);
+      float hot = pow(max(dot(leafN, h), 0.0), 38.0) * 1.5 + pow(max(dot(leafN, h), 0.0), 9.0) * 0.26 + max(dot(leafN, uSun), 0.0) * 0.10;
+      vec3 fold = F * F * 0.30 * (uGrdE + uSunE * 0.12);
+      lit = F * mix(fold, sum, free) * (0.45 + 0.55 * free) + F * uSunE * hot * vis * (0.35 + 0.65 * free) + F * lamp * 0.9;
+    } else {
+      vec3 r = reflect(dir, n);
+      float graze = pow(1.0 - clamp(-dot(dir, n), 0.0, 1.0), 5.0);
+      vec3 sky = r.y > 0.0 ? skyLin(r) : mix(skyLin(vec3(r.x, 0.0, r.z)), uGrdE * 0.35, min(1.0, -r.y * 4.0));
+      sky *= mix(vec3(1.0), vec3(1.25, 0.80, 0.22), metal * (1.0 - graze));                 // gilding colours what it mirrors
+      lit = mix(lit, sky * open, gloss * mix(0.22 + 0.78 * graze, 0.55 + 0.45 * graze, metal));
+      lit += uSunE * pow(max(dot(r, uSun), 0.0), tight) * vis * gloss * mix(vec3(0.8), vec3(1.90, 1.25, 0.38), metal);
+    }
     o = vec4(aerial(lit, eye), 1.0);
     #define gl_FragColor o
     #include <tonemapping_fragment>
