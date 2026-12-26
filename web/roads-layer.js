@@ -11,6 +11,8 @@ import { TILE, KERB, EDGE_W, LIFT, CLASSES, PAVEMENT } from './roads-worker.js';
 import { nearestStreetDirection } from './monument-forms.js';
 import { DISPLAY_FOG_GLSL } from './display-fog.js';
 import { SUN_LIGHT } from './themes.js';
+import { REAL_GLSL, SHADOWMAP_GLSL } from './real.js';
+import { UNDER_CARPET_GLSL } from './carpet.js';
 import { chooseDataFile, decodeRoads2, ROADS2_FORMAT } from './compact-data.js';
 
 async function dataJson(url) {
@@ -84,6 +86,7 @@ export async function makeRoads({ THREE, base, baseGrid = null, scene, surfaceAt
   // the pavement and kerb stones by proximity for a carriageway, the class's colour down the whole width for a
   // pavement way. Fog and the night's cooling exactly as before.
   const myUniforms = {
+    ...uniforms,
     uFog: uniforms.uFog,
     uFogColor: uniforms.uFogColor,
     uFogDisplay: uniforms.uFogDisplay,
@@ -121,7 +124,7 @@ export async function makeRoads({ THREE, base, baseGrid = null, scene, surfaceAt
       precision highp float;
       uniform vec3 uFogColor;
       uniform vec2 uFog;
-      uniform float uNight;
+      uniform float uNight, uWet, uSnow;
       uniform vec3 uCls[${CLASSES.length}], uSide, uEdge;
       uniform vec3 uSun, uSunCol, uSkyCol;
       uniform sampler2D uHgt;
@@ -136,7 +139,10 @@ export async function makeRoads({ THREE, base, baseGrid = null, scene, surfaceAt
         vec4 s = texture(uHgt, uv);
         return (s.r * 65280.0 + s.g * 255.0) * 0.1;
       }
-      float sunShadow(vec3 p) {
+      ${SHADOWMAP_GLSL}
+      ${REAL_GLSL}
+      ${UNDER_CARPET_GLSL}
+      float fieldShadow(vec3 p) {
         if (uHgtOn < 0.5 || uNight > 0.5) return 1.0;
         float horizontal = length(uSun.xz);
         if (horizontal < 0.06) return 1.0;
@@ -149,13 +155,20 @@ export async function makeRoads({ THREE, base, baseGrid = null, scene, surfaceAt
         }
         return 1.0;
       }
+      float sunShadow(vec3 p, vec3 n) {
+        if (uNight > 0.5) return 1.0;
+        vec2 m = mapShadow(p, n);
+        return m.y > 0.999 ? m.x : mix(fieldShadow(p), m.x, m.y);
+      }
       vec3 lighting(vec3 n, float visibility) {
         vec3 direct = uSunCol * (max(dot(n, uSun), 0.0) * ${SUN_LIGHT.direct.toFixed(1)} * visibility);
         vec3 ambient = uSkyCol * (mix(0.6, 1.0, n.y * 0.5 + 0.5) * ${SUN_LIGHT.skyFill.toFixed(1)});
         return direct + ambient;
       }
       void main() {
+        if (underCarpet(vWorld.xz)) discard;   // the real street is painted into the ground here (web/carpet.js)
         vec3 c = uCls[int(vCls + 0.5)];
+        float eyeD = length(vWorld - cameraPosition);
         // A carriageway's bands by distance from the centreline: asphalt out to aHalf, the kerb just past it, the
         // pavement's tone at the flanks; fwidth anti-aliases the edges. A pavement way is solid across.
         float a = abs(vU);
@@ -166,14 +179,23 @@ export async function makeRoads({ THREE, base, baseGrid = null, scene, surfaceAt
         c = mix(c, uEdge, kerb * (1.0 - pave));
         c = mix(c, uSide, side * (1.0 - pave));
         vec3 n = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
-        float visibility = mix(0.58, 1.0, sunShadow(vWorld));
-        c *= lighting(n, visibility);
+        float sunlit = sunShadow(vWorld, n);
+        // The real look's materials, the carpet's own means: tar, granite, slabs.
+        // From far off a street is its asphalt and the crowns over it; its pavements and a park's paths are not lines.
+        if (uReal > 0.5 && pave > 0.5 && eyeD > 700.0) discard;
+        float town = 1.0 - 0.45 * smoothstep(500.0, 2200.0, eyeD);
+        vec3 mat_ = mix(mix(vec3(0.098, 0.097, 0.096), vec3(0.36) * town, kerb), vec3(0.24, 0.232, 0.22) * town, side);
+        mat_ = mix(mat_, vec3(0.24, 0.232, 0.22), pave) * (1.0 - 0.4 * uWet);
+        mat_ = mix(mat_, vec3(0.80, 0.83, 0.88), uSnow * mix(0.35, 0.85, max(side, pave)));
+        vec3 real = mat_ * realLight(n, sunlit, 1.0);
+        c *= lighting(n, mix(0.58, 1.0, sunlit));
+        if (uReal > 0.0) c = mix(c, aerial(real, vWorld - cameraPosition), uReal);
         gl_FragColor = vec4(c, 1.0);
         // #24: the display transform, then one Night dim and the display-space fog.
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
-        gl_FragColor.rgb = mix(gl_FragColor.rgb, gl_FragColor.rgb * ${NIGHT_TINT}, uNight);
-        gl_FragColor.rgb = displayFog(gl_FragColor.rgb, vDepth, 1.0);
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, gl_FragColor.rgb * ${NIGHT_TINT}, uNight * (1.0 - uReal));
+        gl_FragColor.rgb = mix(displayFog(gl_FragColor.rgb, vDepth, 1.0), gl_FragColor.rgb, uReal);
       }`,
     polygonOffset: true,             // the terrain writes its own depth at the same height: pull the street forward
     polygonOffsetFactor: -2,
@@ -261,6 +283,7 @@ export async function makeRoads({ THREE, base, baseGrid = null, scene, surfaceAt
 
   const api = {
     group, update,
+    ways: meta.ways, points: nearestPts,   // the real look's street is drawn from the same ways (web/carpet.js)
     get drawn() { return { tiles: meshes.length, triangles: drawnTris, lamps: lampPts.length / 2 }; },
     relift,   // the streets ride uRelief like the buildings; only the lamps' seats are one breath of CPU
     nearestStreet: (x, z) => nearestStreetDirection(x, z, meta.ways, nearestPts),

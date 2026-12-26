@@ -1,0 +1,261 @@
+// The trees of the real look: grown, not drawn. A small generator grows a few broad street trees as a skeleton of
+// tapering twigs, once, when they are first wanted (a few milliseconds, nothing to download). Round the eye every
+// segment of it is a strip turned to the camera and shaded as the round piece of wood it stands for: some 1,500 of them
+// a tree. Farther off a tree is a picture of the same skeleton, taken here on the visitor's own GPU from the side, from
+// half way up and from above, so the two never disagree and the season is the same in both.
+import { SHADOWMAP_GLSL, REAL_GLSL } from './real.js';
+
+export const KINDS = 4, VIEWS = 3, TALL = 8.6;       // metres of a tree of scale 1 (web/veg.js)
+const W = 1024;
+
+// A repeatable stream of numbers from a seed.
+const stream = seed => { let a = seed >>> 0; return () => { a = (a + 0x6d2b79f5) >>> 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };
+
+// One tree: segments [x0, y0, z0, r0, x1, y1, z1, r1], y up, its foot at 0, about TALL metres high; and the places leaves
+// grow at, [x, y, z, size] each. Limbs part from a short trunk and arch up; every order is shorter and thinner.
+export function growTree(seed) {
+  const r = stream(seed * 7919 + 17), segs = [], leaves = [];
+  const spread = 0.85 + 0.3 * r(), up = 0.75 + 0.5 * r();
+  const norm = v => { const l = Math.hypot(...v) || 1; return v.map(x => x / l); };
+  const aside = (d, angle, turn) => {                 // a direction `angle` off d, turned about it
+    const u = norm(Math.abs(d[1]) < 0.9 ? [d[2], 0, -d[0]] : [1, 0, 0]), w = [d[1] * u[2] - d[2] * u[1], d[2] * u[0] - d[0] * u[2], d[0] * u[1] - d[1] * u[0]];
+    const c = Math.cos(angle), s = Math.sin(angle), a = Math.cos(turn) * s, b = Math.sin(turn) * s;
+    return norm([0, 1, 2].map(i => d[i] * c + u[i] * a + w[i] * b));
+  };
+  const STEPS = [4, 5, 4, 2, 1], KIDS = [0, 7, 6, 4, 0], SHARE = [0, 0.52, 0.46, 0.44, 0];
+  function limb(p, d, len, rad, order) {
+    const n = STEPS[order], tip = order === 4 ? 0.006 : rad * (order === 0 ? 0.72 : 0.38);
+    let turn = r() * 6.28;
+    for (let i = 0; i < n; i++) {
+      const t0 = i / n, t1 = (i + 1) / n, r0 = rad + (tip - rad) * t0, r1 = rad + (tip - rad) * t1, wander = order === 0 ? 0.05 : 0.17;
+      const q = [0, 1, 2].map(k => p[k] + d[k] * len / n);
+      segs.push([...p, r0, ...q, r1]);
+      if (order < 4 && order > 0) {
+        const many = KIDS[order] / n;
+        for (let k = 0; k < Math.floor(many + r()); k++) {
+          if (t1 < 0.3 && order < 3) continue;
+          turn += 2.4 + 0.5 * (r() - 0.5);
+          const f = r(), at = [0, 1, 2].map(j => p[j] + (q[j] - p[j]) * f);
+          limb(at, aside(d, (0.55 + 0.4 * r()) * spread, turn), len * SHARE[order] * (1.15 - 0.45 * t1) * (0.8 + 0.4 * r()), Math.max(0.006, (r0 + (r1 - r0) * f) * 0.56), order + 1);
+        }
+      }
+      if (order >= 3) leaves.push([...q, 0.16 + 0.10 * r()]);
+      p = q;
+      d = norm([d[0] + wander * (r() - 0.5) * 2, d[1] + wander * (r() - 0.5) * 2 + (order > 0 ? 0.09 * up : 0), d[2] + wander * (r() - 0.5) * 2]);
+    }
+    if (order > 0 && order < 4) limb(p, d, len * 0.42, tip, Math.min(4, order + 2));
+    else if (order === 0) {
+      const limbs = 5 + Math.floor(r() * 2);
+      for (let k = 0; k < limbs; k++) limb([p[0], p[1] - 0.5 * r(), p[2]], aside([0, 1, 0], (k ? 0.45 + 0.35 * r() : 0.12) * spread, k / limbs * 6.28 + r()), 3.6 * (0.85 + 0.3 * r()), rad * 0.46, 1);
+    }
+  }
+  limb([0, -0.15, 0], [0, 1, 0], 2.35 + 0.5 * r(), 0.17, 0);
+  // Every tree of the set is TALL high, whatever its limbs came to.
+  let top = 0;
+  for (const s of segs) top = Math.max(top, s[5]);
+  const k = TALL / top;
+  // Broad ones are drawn in to the picture's width.
+  let wide = 0;
+  for (const s of segs) wide = Math.max(wide, Math.hypot(s[4], s[6]) * k);
+  const q = Math.min(1, 4.55 / wide), fit = s => s.map((v, i) => (s.length === 8 ? (i % 4 === 0 || i % 4 === 2 ? v * k * q : v * k) : i === 0 || i === 2 ? v * k * q : v * k));
+  return { segs: segs.map(fit), leaves: leaves.map(fit) };
+}
+
+const COMMON = /* glsl */`
+  precision highp float;
+  precision highp int;
+  uniform highp sampler2D uWood;
+  uniform ivec4 uKinds[${KINDS}];         // first row's segment, how many, first leaf, how many
+  uniform float uLeaf;                    // the share of the leaves that is out: a few single ones, or whole sprays of them
+  float tHash(float v) { return fract(sin(v * 12.9898) * 43758.5453); }
+  // Piece i of a tree of a kind, as a strip facing the eye (both in the tree's own space): where its corner is, the way
+  // across, and what it is.
+  void piece(int kind, int i, int corner, vec3 eye, bool flatView, vec3 look, out vec3 p, out vec3 across, out vec3 facing, out vec2 uv, out float leaf) {
+    ivec4 k = uKinds[kind];
+    vec2 c = vec2(corner == 1 || corner == 2 || corner == 4 ? 1.0 : -1.0, corner == 2 || corner == 4 || corner == 5 ? 1.0 : 0.0);
+    uv = c; leaf = 0.0; p = vec3(0.0, -5.0, 0.0); across = vec3(1.0, 0.0, 0.0); facing = vec3(0.0, 0.0, 1.0);
+    if (i < k.y) {
+      int at = (k.x + i) * 2;
+      vec4 a = texelFetch(uWood, ivec2(at % ${W}, at / ${W}), 0), b = texelFetch(uWood, ivec2((at + 1) % ${W}, (at + 1) / ${W}), 0);
+      vec3 along = b.xyz - a.xyz;
+      vec4 m = mix(a, b, c.y);
+      facing = flatView ? -look : normalize(eye - m.xyz);
+      across = normalize(cross(along, facing));
+      p = m.xyz + across * m.w * c.x + normalize(along) * (c.y * 2.0 - 1.0) * m.w * 0.35;
+      facing = normalize(cross(across, along));
+    } else if (i < k.y + k.w) {
+      int n = i - k.y, at = k.z + n;
+      if (tHash(float(at)) > uLeaf) return;
+      vec4 a = texelFetch(uWood, ivec2(at % ${W}, at / ${W}), 0);
+      facing = flatView ? -look : normalize(eye - a.xyz);
+      float t = tHash(float(at) + 0.5) * 6.2832;
+      vec3 u = normalize(cross(abs(facing.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), facing)), v = cross(facing, u);
+      across = u * cos(t) + v * sin(t);
+      vec3 on = v * cos(t) - u * sin(t);
+      p = a.xyz + (across * c.x * 0.62 + on * (c.y * 2.0 - 1.0)) * a.w * mix(0.30, 1.25, smoothstep(0.1, 0.5, uLeaf));
+      leaf = 1.0; uv = vec2(c.x, c.y * 2.0 - 1.0);
+    }
+  }
+`;
+const NEAR_VERT = /* glsl */`
+  ${COMMON}
+  in vec4 aAt;            // its foot and its size
+  in vec4 aHow;           // kind, turn, phase, hue
+  uniform float uTime, uWind;
+  out vec3 vWorld, vAcross, vFacing, vBall;
+  out vec2 vUv;
+  flat out vec3 vHow;     // leaf, hue, how deep in the crown
+  void main() {
+    float s = aAt.w, c = cos(aHow.y), q = sin(aHow.y);
+    mat3 turn = mat3(c, 0.0, q, 0.0, 1.0, 0.0, -q, 0.0, c);
+    vec3 eye = (cameraPosition - aAt.xyz) * turn / s, p, across, facing;
+    float leaf;
+    piece(int(aHow.x + 0.5), gl_VertexID / 6, gl_VertexID % 6, eye, false, vec3(0.0), p, across, facing, vUv, leaf);
+    float high = max(0.0, p.y - 2.0) / 6.6, w = uTime * 1.3 + aHow.z * 6.2832;
+    p.xz += uWind * high * high * vec2(sin(w) + 0.4 * sin(w * 2.7 + p.x), 0.6 * cos(w * 0.8 + p.z)) * 0.16;
+    vBall = turn * normalize(p - vec3(0.0, 5.2, 0.0)) ;
+    vHow = vec3(leaf, aHow.w, clamp(length((p - vec3(0.0, 5.4, 0.0)) / vec3(3.6, 3.2, 3.6)), 0.0, 1.0));
+    vAcross = turn * across; vFacing = turn * facing;
+    vWorld = aAt.xyz + turn * p * s;
+    gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0);
+  }
+`;
+// A spray of leaves on its strip: nine pointed leaves, or the one leaf that stayed.
+const SPRAY = /* glsl */`
+  bool noLeaf(vec2 q, float seed) {
+    if (dot(q, q) > 1.0) return true;
+    if (uLeaf < 0.3) return abs(q.x) > 0.55 * (1.0 - q.y * q.y);
+    vec2 g = q * 1.7 + 0.5 * seed, c = floor(g), f = fract(g) - 0.5;
+    float a = fract(sin(dot(c, vec2(12.99, 78.23)) + seed * 40.0) * 43758.5) * 6.2832;
+    f = mat2(cos(a), sin(a), -sin(a), cos(a)) * f;
+    return abs(f.x) > 0.34 * (1.0 - 4.0 * f.y * f.y) + 0.03;
+  }
+`;
+// What bark and leaves look like; n is the piece's own round normal.
+const WOOD = /* glsl */`
+  vec3 barkOf(float hue, float up) { return mix(vec3(0.150, 0.125, 0.100), vec3(0.215, 0.195, 0.165), hue) * mix(0.75, 1.1, up); }
+  vec3 leafOf(float hue, float green) { return mix(mix(vec3(0.200, 0.110, 0.038), vec3(0.260, 0.165, 0.055), hue), mix(vec3(0.080, 0.140, 0.032), vec3(0.120, 0.175, 0.050), hue), green); }
+`;
+const NEAR_FRAG = /* glsl */`
+  precision highp float;
+  uniform vec3 uSun;
+  uniform float uSnow, uWet, uGreen, uLeaf;
+  ${SHADOWMAP_GLSL}
+  ${REAL_GLSL}
+  ${WOOD}
+  ${SPRAY}
+  in vec3 vWorld, vAcross, vFacing, vBall;
+  in vec2 vUv;
+  flat in vec3 vHow;
+  out vec4 pc_fragColor;
+  #define gl_FragColor pc_fragColor
+  void main() {
+    if (vHow.x > 0.5 && noLeaf(vUv, vHow.y + vHow.z)) discard;
+    vec3 n = vHow.x > 0.5 ? normalize(vBall + normalize(vFacing) * 0.4) : normalize(vAcross * vUv.x + vFacing * sqrt(max(0.05, 1.0 - vUv.x * vUv.x)));
+    vec3 c = vHow.x > 0.5 ? leafOf(vHow.y, uGreen) * (0.75 + 0.35 * vHow.z) : barkOf(vHow.y, 0.5 + 0.5 * n.y);
+    if (vHow.x < 0.5) c = mix(c, vec3(0.82, 0.85, 0.90), uSnow * smoothstep(0.25, 0.7, n.y) * 0.95);
+    c *= 1.0 - 0.35 * uWet;
+    float vis = mapShadow(vWorld + uSun * 1.2, n).x;
+    vec3 lit = c * realLight(n, vis, 0.45 + 0.55 * vHow.z);
+    if (vHow.x > 0.5) lit += c * uSunE * vis * 0.22;
+    gl_FragColor = vec4(aerial(lit, vWorld - cameraPosition), 1.0);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }
+`;
+// The picture for afar: red the wood or leaf's own shade, green 1 where it is a leaf, blue how far from the crown's
+// middle, alpha how much of the pixel it covers.
+const SHOT_VERT = /* glsl */`
+  ${COMMON}
+  out vec2 vUv;
+  flat out vec3 vHow;
+  out vec3 vN;
+  void main() {
+    vec3 p, across, facing; float leaf;
+    int kind = gl_InstanceID % ${KINDS}, view = gl_InstanceID / ${KINDS};
+    float a = float(view) * 0.7697;                 // from the side, from 44 degrees, from straight above
+    vec3 look = vec3(0.0, -sin(a), -cos(a)), up = vec3(0.0, cos(a), -sin(a));
+    piece(kind, gl_VertexID / 6, gl_VertexID % 6, vec3(0.0), true, look, p, across, facing, vUv, leaf);
+    vec3 q = p - vec3(0.0, 4.3, 0.0);
+    vN = vec3(across.y, facing.y, 0.0);
+    vHow = vec3(leaf, tHash(float(gl_VertexID / 6)), clamp(length((p - vec3(0.0, 5.4, 0.0)) / vec3(3.6, 3.2, 3.6)), 0.0, 1.0));
+    vec2 at = clamp(vec2(q.x, dot(q, up)) / 4.75, -0.995, 0.995);
+    gl_Position = vec4((vec2(kind, view) + at * 0.5 + 0.5) / vec2(${KINDS}.0, ${VIEWS}.0) * 2.0 - 1.0, 0.5 + dot(q, look) / 40.0, 1.0);
+  }
+`;
+const SHOT_FRAG = /* glsl */`
+  precision highp float;
+  uniform float uLeaf;
+  ${SPRAY}
+  in vec2 vUv;
+  flat in vec3 vHow;
+  in vec3 vN;
+  out vec4 o;
+  void main() {
+    if (vHow.x > 0.5 && noLeaf(vUv, vHow.y + vHow.z)) discard;
+    float up = vN.x * vUv.x + vN.y * sqrt(max(0.05, 1.0 - vUv.x * vUv.x));
+    o = vec4(0.5 + 0.3 * up + 0.2 * (vHow.y - 0.5), vHow.x, vHow.z, 1.0);
+  }
+`;
+
+export function makeTrees({ THREE, renderer, uniforms, cap = 90 }) {
+  const trees = Array.from({ length: KINDS }, (_, i) => growTree(i + 3));
+  const woods = trees.reduce((n, t) => n + t.segs.length * 2, 0), total = woods + trees.reduce((n, t) => n + t.leaves.length, 0);
+  const data = new Float32Array(W * Math.ceil(total / W) * 4), kinds = [];
+  let at = 0, leafAt = woods;
+  for (const t of trees) {
+    kinds.push(at / 2, t.segs.length, leafAt, t.leaves.length);
+    for (const s of t.segs) { data.set(s, at * 4); at += 2; }
+    for (const s of t.leaves) { data.set(s, leafAt * 4); leafAt++; }
+  }
+  const wood = new THREE.DataTexture(data, W, data.length / 4 / W, THREE.RGBAFormat, THREE.FloatType);
+  wood.needsUpdate = true;
+  const pieces = Math.max(...trees.map(t => t.segs.length + t.leaves.length)), bare = Math.max(...trees.map(t => t.segs.length));
+  const own = { uWood: { value: wood }, uKinds: { value: new Int32Array(kinds) }, uLeaf: { value: 0 }, uGreen: { value: 1 }, uTime: { value: 0 }, uWind: { value: 0 } };
+  const g = new THREE.InstancedBufferGeometry();
+  const inst = n => { const a = new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4); a.setUsage(THREE.DynamicDrawUsage); g.setAttribute(n, a); return a; };
+  const aAt = inst('aAt'), aHow = inst('aHow');
+  g.instanceCount = 0;
+  const mesh = new THREE.Mesh(g, new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, uniforms: { ...uniforms, ...own }, vertexShader: NEAR_VERT, fragmentShader: NEAR_FRAG, side: THREE.DoubleSide }));
+  mesh.frustumCulled = false;
+  mesh.name = 'trees-near';
+
+  // ---- the pictures
+  const CELL = 256, rt = new THREE.WebGLRenderTarget(KINDS * CELL, VIEWS * CELL, { samples: 4, depthBuffer: true, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter });
+  rt.texture.anisotropy = 4;
+  // One drawing: an instance for every kind from every side, each in its own cell.
+  const all = new THREE.InstancedBufferGeometry();
+  all.instanceCount = KINDS * VIEWS;
+  const still = new THREE.Mesh(all, new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, side: THREE.DoubleSide, uniforms: own, vertexShader: SHOT_VERT, fragmentShader: SHOT_FRAG }));
+  const studio = new THREE.Scene(), cam = new THREE.Camera(), clear = new THREE.Color();
+  still.frustumCulled = false;
+  studio.add(still);
+  function shoot() {
+    const old = renderer.getRenderTarget(), alpha = renderer.getClearAlpha();
+    renderer.getClearColor(clear);
+    renderer.setRenderTarget(rt);
+    renderer.setClearColor(0x000000, 0);
+    renderer.clear();
+    renderer.render(studio, cam);
+    renderer.setRenderTarget(old);
+    renderer.setClearColor(clear, alpha);
+  }
+  return {
+    mesh, texture: rt.texture, uniforms: own, trees,
+    // leaf: the share of leaves on the twigs; green: 1 in summer, 0 in late autumn
+    season(leaf, green) {
+      own.uLeaf.value = leaf; own.uGreen.value = green;
+      g.setDrawRange(0, (leaf > 0 ? pieces : bare) * 6);
+      all.setDrawRange(0, pieces * 6);
+      shoot();
+    },
+    // list: [x, y, z, size, kind, turn, phase, hue] each, nearest first
+    place(list) {
+      const n = Math.min(cap, list.length);
+      for (let i = 0; i < n; i++) { aAt.array.set(list[i].slice(0, 4), i * 4); aHow.array.set(list[i].slice(4, 8), i * 4); }
+      g.instanceCount = n;
+      mesh.visible = n > 0;
+      aAt.needsUpdate = aHow.needsUpdate = true;
+    },
+  };
+}

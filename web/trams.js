@@ -215,6 +215,24 @@ export function makeNet(trams, shapeBuf, tripBuf, stopBuf) {
     return null;
   }
 
+  // The second of the day at which trip t is `d` metres along its shape by its own profile: positionAt the other way
+  // round. In a stop's stand, where one place holds for many seconds, it is the middle of the stand.
+  function secondAt(t, d) {
+    const runs = runsOf(t);
+    if (!runs.length) return startOf(t);
+    if (d <= runs[0].d0 + 0.5) return runs[0].dep - 4;
+    for (let i = 0; i < runs.length; i++) {
+      const r = runs[i];
+      if (d < r.d1 - 0.5) {
+        let a = 0, b = r.arr - r.dep;
+        for (let k = 0; k < 24; k++) { const m = (a + b) / 2; if (r.prof.at(m) < d - r.d0) a = m; else b = m; }
+        return r.dep + (a + b) / 2;
+      }
+      if (d <= r.d1 + 0.5) return i + 1 < runs.length ? (r.arr + runs[i + 1].dep) / 2 : r.arr;
+    }
+    return runs[runs.length - 1].arr;
+  }
+
   // The nearest point of the trip's own shape to (x, z), with the direction there: a live vehicle reports a point,
   // not a distance along the shape, and this is how its place becomes one.
   function projectAt(t, x, z) {
@@ -269,8 +287,70 @@ export function makeNet(trams, shapeBuf, tripBuf, stopBuf) {
 
   return {
     trams, trips, nTrips, tripByExternalId,
-    lineOf, headsignOf, pointAt, positionAt, projectAt, nextStopAt, runningAt, peakRunning, runAt,
+    lineOf, headsignOf, pointAt, positionAt, projectAt, nextStopAt, runningAt, peakRunning, runAt, secondAt,
+    shapeOf, startOf, endOf, lengthOf: t => shapeLength[shapeOf(t)],
   };
+}
+
+// ---------- The live feed on the timetable ----------
+// ZET's feed names a trip of the day's own service, and the timetable this map carries is one published day: the ids of
+// two services never meet (on 26 December 2026 none of 91 trams matched). So a live tram is put on a trip by what can
+// be checked: its line, the track it stands on, the way it moves, and then the smallest difference in time. What the
+// trip lends it is the way from stop to stop; where it is, comes from the feed.
+export const LIVE = { offTrack: 45, staleS: 600, moved: 35, maxShiftS: 5400 };
+
+// vehicles: the feed's trams ({ id, trip, route, x, z, ts }); fixSec(v): the second of the day of its fix; was: the last
+// answer's Map by vehicle id, for the way it moves and to keep a tram on its trip. Answers Map id -> { trip, d, late,
+// x, z, ts, from }: late is how many seconds behind that trip's own timetable the fix is.
+export function matchLive(net, vehicles, fixSec, was = new Map()) {
+  const byLine = new Map();
+  for (let t = 0; t < net.nTrips; t++) {
+    const line = net.lineOf(t), key = line?.short || line?.id;
+    if (!byLine.has(key)) byLine.set(key, []);
+    byLine.get(key).push(t);
+  }
+  const out = new Map(), taken = new Set(), wanted = [];
+  for (const v of vehicles) {
+    const old = was.get(v.id), sec = fixSec(v);
+    let from = old?.from ?? null;                               // where it was, once it has moved enough to say which way
+    if (old && Math.hypot(v.x - old.x, v.z - old.z) > LIVE.moved) from = { x: old.x, z: old.z };
+    const shapes = new Map();                                    // one projection a shape: a line runs a handful of them
+    const place = t => {
+      const s = net.shapeOf(t);
+      if (!shapes.has(s)) {
+        const p = net.projectAt(t, v.x, v.z);
+        let ok = p.off <= LIVE.offTrack;
+        if (ok && from) ok = (v.x - from.x) * Math.cos(p.heading) + (v.z - from.z) * Math.sin(p.heading) > 0 || Math.hypot(v.x - from.x, v.z - from.z) < 1;
+        shapes.set(s, ok ? p : null);
+      }
+      return shapes.get(s);
+    };
+    const exact = net.tripByExternalId.get(v.trip);
+    const keep = exact ?? old?.trip;
+    if (keep !== undefined && !taken.has(keep)) {
+      const p = place(keep);
+      if (p) {
+        taken.add(keep);
+        out.set(v.id, { trip: keep, d: p.d, late: sec - net.secondAt(keep, p.d), x: v.x, z: v.z, ts: v.ts, from });
+        continue;
+      }
+    }
+    for (const t of byLine.get(String(v.route)) ?? []) {
+      if (sec < net.startOf(t) - LIVE.maxShiftS || sec > net.endOf(t) + LIVE.maxShiftS) continue;
+      const p = place(t);
+      if (!p) continue;
+      const late = sec - net.secondAt(t, p.d);
+      // Early is rarer than late, and a metre off the track says more than a second off the clock.
+      wanted.push({ cost: (late < 0 ? -1.4 * late : late) + p.off * 6, v, t, p, late, from });
+    }
+  }
+  wanted.sort((a, b) => a.cost - b.cost);
+  for (const { v, t, p, late, from } of wanted) {
+    if (out.has(v.id) || taken.has(t)) continue;
+    taken.add(t);
+    out.set(v.id, { trip: t, d: p.d, late, x: v.x, z: v.z, ts: v.ts, from });
+  }
+  return out;
 }
 
 // Everything the tooltip says about one tram, in T's language: which line, where it is headed, and its next stop.

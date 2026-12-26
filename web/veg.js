@@ -12,6 +12,8 @@
 import { chooseDataFile, decodeVeg2, VEG2_FORMAT } from './compact-data.js';
 import { gunzip } from './gz.js';
 export { gunzip } from './gz.js';
+import { REAL_GLSL, SHADOWMAP_GLSL, STILL_LAYER } from './real.js';
+import { makeTrees, KINDS, VIEWS } from './trees.js';
 
 // The trees' seasons (#33): the crown keeps the look's own colour and takes a hue shift on top, month by month. Every
 // tint's Rec. 709 luminance is at or above 1, so a season can never darken the picture — the picture gate holds mean
@@ -98,7 +100,7 @@ export function srgbLut(THREE, classes, palette, shade = 1) {
   return lut;
 }
 
-export async function makeVeg({ THREE, base, scene, uniforms, on = true, config = null, surfaceAt = null }) {
+export async function makeVeg({ THREE, renderer = null, base, scene, uniforms, on = true, config = null, surfaceAt = null, small = false }) {
   const loaded = await loadVegetationData(base, config, surfaceAt);
   const { meta, trees, scales: packedScales, mask } = loaded;
   const nTrees = trees.length / 3;
@@ -164,8 +166,10 @@ export async function makeVeg({ THREE, base, scene, uniforms, on = true, config 
     return tex;
   }
   const treeMat = new THREE.ShaderMaterial({
-    uniforms: { uTex: { value: treeSprite() }, uTint: { value: new THREE.Color(0xffffff) },
-      uSeason: { value: new THREE.Vector3(1, 1, 1) }, uBare: { value: 0 }, uWind: { value: WIND }, uTime: { value: 0 } },
+    defines: { MSAA: renderer?.getContextAttributes?.().antialias ? '1.0' : '0.0' },
+    uniforms: { ...uniforms, uTex: { value: treeSprite() }, uTint: { value: new THREE.Color(0xffffff) },
+      uSeason: { value: new THREE.Vector3(1, 1, 1) }, uBare: { value: 0 }, uWind: { value: WIND }, uTime: { value: 0 },
+      uShot: { value: null }, uGreen: { value: 1 }, uNearAt: { value: new THREE.Vector4(0, 0, 0, 0) } },
     vertexShader: /* glsl */`
       attribute vec3 iOffset;
       attribute float iScale;
@@ -174,7 +178,11 @@ export async function makeVeg({ THREE, base, scene, uniforms, on = true, config 
       uniform float uWind, uTime;
       uniform vec3 uSeason;
       varying vec2 vUv;
-      varying vec3 vColor;
+      varying vec3 vColor, vN, vWorld;
+      uniform float uReal;
+      uniform vec4 uNearAt;              // where the grown trees stand (web/trees.js), and how far out
+      varying float vSunView;
+      varying vec4 vShot;                // the picture's kind, its lower view, the mix to the next one, the hue
       void main() {
         vUv = uv;
         vColor = iColor * uSeason;   // #33: the season is a hue shift of the tree's own colour, never a darkening
@@ -184,31 +192,79 @@ export async function makeVeg({ THREE, base, scene, uniforms, on = true, config 
         vec3 right = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
         vec3 up = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
         vec3 centre = iOffset + vec3(0.0, 4.3 * iScale, 0.0);
-        vec3 wp = centre + right * position.x * (5.9 * iScale) + up * position.y * (8.6 * iScale);
+        float real = step(0.5, uReal);
+        vec3 wp = centre + right * position.x * (mix(5.9, 9.5, real) * iScale) + up * position.y * (mix(8.6, 9.5, real) * iScale);
+        if (real > 0.5) {
+          // A tree seen from the side stands on its foot; its picture is the view nearest to how steeply it is seen.
+          bool sunView = projectionMatrix[3][3] > 0.5;
+          vSunView = sunView ? 1.0 : 0.0;
+          float steep = asin(clamp(viewMatrix[1][2], 0.0, 1.0)) / 0.7854;
+          vShot = vec4(floor(iPhase * ${KINDS}.0), min(floor(steep), ${VIEWS - 2}.0), 0.0, fract(iPhase * 37.0));
+          vShot.z = steep - vShot.y;
+          if (iPhase > 0.5) vUv.x = 1.0 - vUv.x;
+          if (!sunView && uNearAt.w > 0.0 && distance(iOffset.xz, uNearAt.xy) < uNearAt.w) wp = vec3(0.0, -9999.0, 0.0);
+        }
         // #33: the wind, pivoting at the trunk: the crown's top leans a few tenths of a metre, by the tree's own phase,
         // so a row in the park moves as a crowd and not as one card. Only while frames are drawn at all (uTime stops
         // with the map), so a still map still idles at nothing.
         float lean = sin(uTime * 1.6 + iPhase * 6.2831853) * 0.06 * uWind * max(0.0, position.y + 0.5);
         wp.x += lean * 8.6 * iScale;
         wp.z += lean * 3.4 * iScale;
+        vWorld = wp;
+        // the crown is a ball: its card carries the ball's normals, so a tree has a sunny side and a shaded one
+        vec3 fwd = vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]);
+        vec2 b = vec2(position.x, position.y - 0.08) * 1.9;
+        vN = right * b.x + up * b.y + fwd * sqrt(max(0.05, 1.0 - dot(b, b))) + vec3(0.0, 0.25, 0.0);
         gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
       }`,
     fragmentShader: /* glsl */`
       uniform sampler2D uTex;
       uniform vec3 uTint;
-      uniform float uBare;
+      uniform float uBare, uNight, uSnow;
+      uniform vec3 uSun;
       varying vec2 vUv;
-      varying vec3 vColor;
+      varying vec3 vColor, vN, vWorld;
+      varying float vSunView;
+      varying vec4 vShot;
+      uniform sampler2D uShot;
+      uniform float uGreen;
+      ${SHADOWMAP_GLSL}
+      ${REAL_GLSL}
       void main() {
-        vec4 t = texture2D(uTex, vUv);
-        // #33: a winter tree is thinner before it is browner: the same sprite, more of it cut away
-        if (t.a < 0.5 + 0.30 * uBare) discard;
-        gl_FragColor = vec4(t.rgb * uTint * vColor, 1.0);
+        vec3 c;
+        float cover = 1.0;
+        if (uReal < 0.5) {
+          vec4 t = texture2D(uTex, vUv);
+          // #33: a winter tree is thinner before it is browner: the same sprite, more of it cut away
+          if (t.a < 0.5 + 0.30 * uBare) discard;
+          c = t.rgb * uTint * vColor;
+        } else {
+          // The picture of a grown tree (web/trees.js): twigs that let the street through.
+          vec2 cell = vec2(${KINDS}.0, ${VIEWS}.0), q = clamp(vUv, 0.004, 0.996);
+          vec4 t = mix(texture2D(uShot, (vec2(vShot.x, vShot.y) + q) / cell), texture2D(uShot, (vec2(vShot.x, vShot.y + 1.0) + q) / cell), smoothstep(0.35, 0.65, vShot.z));
+          if (t.a < 0.10) discard;
+          t.rgb /= t.a;
+          cover = min(1.0, t.a * 1.25);
+          // Without samples to count (a shadow map, a sharp screen) a fixed grain decides pixel by pixel.
+          if (vSunView > 0.5 || MSAA < 0.5) { if (cover < fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))))) discard; cover = 1.0; }
+          vec3 n = normalize(vN);
+          vec3 bark = mix(vec3(0.150, 0.125, 0.100), vec3(0.215, 0.195, 0.165), vShot.w) * (0.35 + 1.1 * t.r);
+          vec3 leaf = mix(mix(vec3(0.200, 0.110, 0.038), vec3(0.260, 0.165, 0.055), vShot.w), mix(vec3(0.080, 0.140, 0.032), vec3(0.120, 0.175, 0.050), vShot.w), uGreen) * (0.45 + 0.9 * t.r) * vColor;
+          vec3 wood = mix(bark, leaf, t.g);
+          wood = mix(wood, vec3(0.80, 0.84, 0.90), uSnow * smoothstep(0.45, 0.75, t.r) * 0.75);
+          vec3 lit = wood * (realLight(n, mapShadow(vWorld + uSun * 3.0, n).x, 0.45 + 0.55 * t.b) + uSunE * 0.10 * t.g);
+          c = aerial(lit, vWorld - cameraPosition);
+        }
+        gl_FragColor = vec4(c, cover);
         // #24: the display transform is the renderer's own tail (non-GLSL3: pc_fragColor maps to gl_FragColor)
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`,
   });
+  // Twigs thinner than a pixel cover a part of it: the multisampled canvas counts them (alpha to coverage), and the page
+  // behind the canvas never shows through.
+  Object.assign(treeMat, { alphaToCoverage: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.ZeroFactor,
+    blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor });
   const plane = new THREE.PlaneGeometry(1, 1);
   const treeGeo = new THREE.InstancedBufferGeometry();
   treeGeo.index = plane.index;
@@ -235,7 +291,31 @@ export async function makeVeg({ THREE, base, scene, uniforms, on = true, config 
   treeGeo.instanceCount = nTrees;
   const treeQuads = new THREE.Mesh(treeGeo, treeMat);
   treeQuads.frustumCulled = false;
+  treeQuads.layers.enable(STILL_LAYER);   // it casts a shadow (web/real.js)
   group.add(treeQuads);
+
+  // ---- the grown trees round the eye
+  const CELL = 60, cells = new Map(), NEAR = small ? 45 : 70;
+  let grown = null, season = SEASONS[2], nearAt = null, wind = WIND;
+  function grow() {
+    if (grown || !renderer) return;
+    grown = makeTrees({ THREE, renderer, uniforms, cap: small ? 26 : 90 });
+    treeMat.uniforms.uShot.value = grown.texture;
+    group.add(grown.mesh);
+    for (let i = 0; i < nTrees; i++) {
+      const key = Math.floor(offsets[i * 3] / CELL) * 65536 + Math.floor(offsets[i * 3 + 2] / CELL);
+      const list = cells.get(key);
+      if (list) list.push(i); else cells.set(key, [i]);
+    }
+    dressTrees();
+  }
+  // Leaves by the month: none but a few brown ones in winter, half of them in spring, all in summer.
+  function dressTrees() {
+    if (!grown) return;
+    const [leaf, green] = { winter: [0.035, 0], spring: [0.62, 1], summer: [1, 1], autumn: [0.55, 0.25] }[season.key];
+    grown.season(leaf, green);
+    treeMat.uniforms.uGreen.value = green;
+  }
 
   // ---- the cable car: its mapped line, cabins moving along it, the two mapped stations
   let cable = null;
@@ -322,6 +402,8 @@ export async function makeVeg({ THREE, base, scene, uniforms, on = true, config 
     // thinner canopy. The look's own colour is untouched, so the seasons cannot fight the theme.
     setSeason(month = new Date().getMonth() + 1) {
       const s = seasonOf(month);
+      season = s;
+      dressTrees();
       treeMat.uniforms.uSeason.value.set(s.tint[0], s.tint[1], s.tint[2]);
       treeMat.uniforms.uBare.value = s.bare;
       return s;
@@ -329,7 +411,7 @@ export async function makeVeg({ THREE, base, scene, uniforms, on = true, config 
     // 0 stills the wind (reduced motion, ?wind=0); no argument is the default breeze.
     setWind(v) {
       const n = v === undefined || v === null ? WIND : Number(v);
-      treeMat.uniforms.uWind.value = Math.max(0, Math.min(1, Number.isFinite(n) ? n : WIND));
+      wind = treeMat.uniforms.uWind.value = Math.max(0, Math.min(1, Number.isFinite(n) ? n : WIND));
     },
     get season() { return seasonOf(new Date().getMonth() + 1).key; },
     // The trees and the green cover are unlit: at night they are darkened by hand, or they would glow.
@@ -337,8 +419,30 @@ export async function makeVeg({ THREE, base, scene, uniforms, on = true, config 
       nightOn = !!v;
       retheme(look);
     },
+    // The grown trees stand round `at` while the eye is low enough to see twigs (dist: metres from it to the point it looks at).
+    near(at, camera, dist) {
+      if (uniforms.uReal.value > 0) grow();
+      if (!grown) return;
+      const on = uniforms.uReal.value >= 0.5 && dist < 260, from = camera.position, u = treeMat.uniforms.uNearAt.value;
+      grown.mesh.visible = on;
+      if (!on) { u.w = 0; nearAt = null; return; }
+      if (nearAt && Math.hypot(nearAt.x - from.x, nearAt.z - from.z) < 5) return;
+      nearAt = { x: from.x, z: from.z };
+      const found = [];
+      for (let a = Math.floor((from.x - NEAR) / CELL); a <= Math.floor((from.x + NEAR) / CELL); a++) {
+        for (let b = Math.floor((from.z - NEAR) / CELL); b <= Math.floor((from.z + NEAR) / CELL); b++) {
+          for (const i of cells.get(a * 65536 + b) ?? []) { const d = Math.hypot(offsets[i * 3] - from.x, offsets[i * 3 + 2] - from.z); if (d < NEAR) found.push([d, i]); }
+        }
+      }
+      found.sort((p, q) => p[0] - q[0]);
+      const cap = small ? 26 : 90;
+      // All the trees inside one circle are grown and all outside it are pictures: the circle ends where the places do.
+      u.set(from.x, from.z, 0, found.length > cap ? found[cap][0] - 0.01 : NEAR);
+      grown.place(found.slice(0, cap).map(([, i]) => [offsets[i * 3], offsets[i * 3 + 1], offsets[i * 3 + 2], scales[i], Math.floor(phases[i] * KINDS), phases[i] * 97, phases[i], (phases[i] * 37) % 1]));
+    },
     // the animation a render loop can call: the cabinets move along the mapped line, and the crowns lean in the wind
     step(dt) {
+      if (grown) { grown.uniforms.uTime.value = treeMat.uniforms.uTime.value; grown.uniforms.uWind.value = wind * 2; }
       treeMat.uniforms.uTime.value += Math.min(dt, 0.1);   // the wind's clock: it stops when the map stops drawing
       if (!cable) return;
       const trip = Math.max(60, (cable.meta.duration_min || 16.5) * 60);

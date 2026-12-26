@@ -26,18 +26,37 @@ function normaliseRing(xz, r, hole, vertStart) {
   }
 }
 
+// A wall's length in decimetres, carried by its four vertices as -L, L, L, -L: halfway between them the shader reads
+// where along the wall it is, and the length itself as the size of either (app.js VERT vWallS, vWall). A roof has 0.
+const wallLength = (ax, az, cx, cz) => Math.min(32767, Math.max(1, Math.round(Math.hypot(cx - ax, cz - az))));
+
 // Exported for web/test/worker.test.mjs; the page only talks to the worker through messages.
 export function build(t) {
   if (t.v === 2 && t.roofs?.some(Boolean)) return buildV2(t);
   return buildV1(t);
 }
 
+// Building b's footprint in square metres, all its parts together, from its rings in decimetres.
+function footprint(t, b) {
+  let sum = 0;
+  for (let r = t.ringStart[t.partStart[b]]; r < t.ringStart[t.partStart[b + 1]]; r++) {
+    let a = 0;
+    for (let i = t.vertStart[r], e = t.vertStart[r + 1], j = e - 1; i < e; j = i++) a += t.xz[2 * j] * t.xz[2 * i + 1] - t.xz[2 * i] * t.xz[2 * j + 1];
+    sum += (t.hole[r] ? -1 : 1) * Math.abs(a) / 200;
+  }
+  return sum;
+}
+// The kind of wall the real look gives a building (float 10, web/walls.js): 1 for what is too small to have windows,
+// a statue's plinth, a kiosk, a shed; 2 for a church, set from the list of them when it arrives.
+export const PLAIN_M2 = 24;
+const kindOf = (t, b) => (footprint(t, b) < PLAIN_M2 ? 1 : 0);
+
 function writeAttrs(t, pos, bld, idx, top) {
   const attr = new Float32Array(t.nB * ATTR_FLOATS);
   let gMin = Infinity, gMax = -Infinity;
   for (let b = 0; b < t.nB; b++) {
     attr.set([t.year[b], t.period[b] + 16 * t.yflag[b], t.floors[b], t.gid[b],
-      t.lay0[b] & 0xffff, t.lay0[b] >>> 16, t.lay1[b] & 0xffff, t.lay1[b] >>> 16, t.ground[b], 0, 0, 0], b * ATTR_FLOATS);
+      t.lay0[b] & 0xffff, t.lay0[b] >>> 16, t.lay1[b] & 0xffff, t.lay1[b] >>> 16, t.ground[b], 0, kindOf(t, b), 0], b * ATTR_FLOATS);
     gMin = Math.min(gMin, t.ground[b]); gMax = Math.max(gMax, t.ground[b]);
   }
   return { pos, bld, idx, attr, origin: t.origin, nB: t.nB, gMin: t.nB ? gMin : 0, gMax: t.nB ? gMax : 0, top };
@@ -51,7 +70,7 @@ function buildV1(t) {
     // ring with h holes, so 3n indices plus 6 per ring always suffice.
     nVert += n * 5; nIdx += n * 9 + 6;
   }
-  const pos = new Int16Array(nVert * 3), bld = new Uint16Array(nVert), idx = new Uint32Array(nIdx);
+  const pos = new Int16Array(nVert * 3), bld = new Uint16Array(nVert), idx = new Uint32Array(nIdx), wall = new Int16Array(nVert);
   let v = 0, k = 0;
   for (let b = 0; b < t.nB; b++) {
     // Every part of building b (its footprint, then any laser tower) gets bld = b: one building to the shader,
@@ -69,6 +88,8 @@ function buildV1(t) {
           const a = s + i, c = s + ((i + 1) % n);
           const ax = t.xz[2 * a], az = t.xz[2 * a + 1], cx = t.xz[2 * c], cz = t.xz[2 * c + 1];
           pos.set([ax, 0, az, cx, 0, cz, cx, roof, cz, ax, roof, az], v * 3);
+          const L = wallLength(ax, az, cx, cz);
+          wall.set([-L, L, L, -L], v);
           bld.fill(b, v, v + 4);
           idx.set([v, v + 1, v + 2, v, v + 2, v + 3], k);
           v += 4; k += 6;
@@ -97,7 +118,52 @@ function buildV1(t) {
   }
   let top = 0;
   for (let p = 0; p < t.height.length; p++) top = Math.max(top, Math.round(t.height[p] * 10));
-  return writeAttrs(t, pos.subarray(0, v * 3), bld.subarray(0, v), idx.subarray(0, k), top);
+  return { ...writeAttrs(t, pos.subarray(0, v * 3), bld.subarray(0, v), idx.subarray(0, k), top), wall: wall.subarray(0, v) };
+}
+
+// Does the triangle's normal climb? Every roof triangle's must: the map culls back faces (#27).
+const climbs = (p, a, b, c) => (p[3 * b + 2] - p[3 * a + 2]) * (p[3 * c] - p[3 * a])
+  - (p[3 * b] - p[3 * a]) * (p[3 * c + 2] - p[3 * a + 2]) >= 0;
+
+// The rim of a building's real roof, [ax, ay, az, cx, cy, cz] an edge, turned so that a wall hung from one (a and c at
+// its foot, then c and a on top) faces out. With every triangle turned to face up, two roof planes that meet run along
+// their shared edge in opposite directions and cancel; an edge left over has roof on one side only. A closed shell (a
+// roof modelled with its underside) folds at its rim, where both run the same way: that is an edge left over too.
+function roofRim({ rxz, ry, rtri }) {
+  const edges = new Map();
+  for (let i = 0; i < rtri.length; i += 3) {
+    let [a, b, c] = [rtri[i], rtri[i + 1], rtri[i + 2]];
+    const area = (rxz[2 * b + 1] - rxz[2 * a + 1]) * (rxz[2 * c] - rxz[2 * a]) - (rxz[2 * b] - rxz[2 * a]) * (rxz[2 * c + 1] - rxz[2 * a + 1]);
+    if (!area) continue;                                       // an upright triangle has no side in plan
+    if (area < 0) [b, c] = [c, b];
+    for (const [p, q] of [[a, b], [b, c], [c, a]]) {
+      const key = p < q ? p * 65536 + q : q * 65536 + p;
+      edges.set(key, (edges.get(key) ?? 0) + (p < q ? 1 : -1));
+    }
+  }
+  const rim = [];
+  for (const [key, net] of edges) {
+    if (!net) continue;
+    const lo = Math.floor(key / 65536), hi = key % 65536, [p, q] = net > 0 ? [lo, hi] : [hi, lo];
+    rim.push([rxz[2 * p], ry[p], rxz[2 * p + 1], rxz[2 * q], ry[q], rxz[2 * q + 1]]);
+  }
+  return rim;
+}
+
+// The height a footprint's wall reaches: the lowest rim that runs along it (within 4 dm of its middle), never above the
+// building's own height; with no rim over it, that height.
+function eaveOver(rim, ax, az, cx, cz, roof) {
+  const mx = (ax + cx) / 2, mz = (az + cz) / 2;
+  let eave = roof;
+  for (const [px, py, pz, qx, qy, qz] of rim) {
+    const dx = qx - px, dz = qz - pz, len = dx * dx + dz * dz;
+    if (!len) continue;
+    const t = ((mx - px) * dx + (mz - pz) * dz) / len;
+    if (t < -0.02 || t > 1.02) continue;
+    if (Math.abs((mx - px) * dz - (mz - pz) * dx) > 4 * Math.sqrt(len)) continue;
+    eave = Math.min(eave, Math.max(py, qy) > roof + 3 ? roof : Math.min(py, qy));
+  }
+  return Math.max(eave, Math.min(roof, 10));
 }
 
 // Issue #32: a v2 building carries its real LoD2 roof triangles. The near mesh keeps the walls and puts those
@@ -106,6 +172,7 @@ function buildV1(t) {
 // gets one vertical triangle down to its lower end, so a gable end is closed rather than open to the sky.
 function buildV2(t) {
   let v1Verts = 0, v1Idx = 0, extraVerts = 0, extraIdx = 0;
+  const rims = [];
   for (let r = 0; r < t.hole.length; r++) {
     const n = t.vertStart[r + 1] - t.vertStart[r];
     v1Verts += n * 5; v1Idx += n * 9 + 6;
@@ -115,23 +182,15 @@ function buildV2(t) {
     if (!r) continue;
     extraVerts += r.rxz.length / 2;
     extraIdx += r.rtri.length;
-    const edges = new Map();
-    for (let i = 0; i < r.rtri.length; i += 3) {
-      for (const [a, c] of [[r.rtri[i], r.rtri[i + 1]], [r.rtri[i + 1], r.rtri[i + 2]], [r.rtri[i + 2], r.rtri[i]]]) {
-        const key = a < c ? `${a},${c}` : `${c},${a}`;
-        edges.set(key, (edges.get(key) || 0) + 1);
-      }
-    }
-    for (const key of edges.keys()) {
-      const [a, c] = key.split(',').map(Number);
-      if (r.ry[a] !== r.ry[c]) { extraVerts += 1; extraIdx += 6; }
-    }
+    rims[b] = roofRim(r);
+    extraVerts += rims[b].length * 4; extraIdx += rims[b].length * 6;
   }
   const pos = new Int16Array((v1Verts + extraVerts) * 3), bld = new Uint16Array(v1Verts + extraVerts);
-  const idx = new Uint32Array(v1Idx + extraIdx * 2), flatIdx = new Uint32Array(v1Idx);
+  const wall = new Int16Array(v1Verts + extraVerts);
+  const idx = new Uint32Array(v1Idx + extraIdx), flatIdx = new Uint32Array(v1Idx);
   let v = 0, k = 0, fk = 0;
   for (let b = 0; b < t.nB; b++) {
-    const real = t.roofs[b];
+    const real = t.roofs[b], rim = rims[b];
     for (let p = t.partStart[b]; p < t.partStart[b + 1]; p++) {
       const roof = Math.round(t.height[p] * 10);
       const r0 = t.ringStart[p], r1 = t.ringStart[p + 1];
@@ -143,7 +202,12 @@ function buildV2(t) {
         for (let i = 0; i < n; i++) {
           const a = s + i, c = s + ((i + 1) % n);
           const ax = t.xz[2 * a], az = t.xz[2 * a + 1], cx = t.xz[2 * c], cz = t.xz[2 * c + 1];
-          pos.set([ax, 0, az, cx, 0, cz, cx, roof, cz, ax, roof, az], v * 3);
+          // The wall ends at its own eave: the building's one height is its roof's mean, and a wall drawn up to it
+          // stood a metre proud of a pitched roof's edge.
+          const eave = rim ? eaveOver(rim, ax, az, cx, cz, roof) : roof;
+          pos.set([ax, 0, az, cx, 0, cz, cx, eave, cz, ax, eave, az], v * 3);
+          const L = wallLength(ax, az, cx, cz);
+          wall.set([-L, L, L, -L], v);
           bld.fill(b, v, v + 4);
           idx.set([v, v + 1, v + 2, v, v + 2, v + 3], k);
           flatIdx.set([v, v + 1, v + 2, v, v + 2, v + 3], fk);
@@ -172,30 +236,30 @@ function buildV2(t) {
     for (let i = 0; i < real.rxz.length; i += 2) {
       pos.set([real.rxz[i], real.ry[i / 2], real.rxz[i + 1]], v * 3); bld[v] = b; v++;
     }
-    const edges = new Map();
     for (let i = 0; i < real.rtri.length; i += 3) {
-      const tri = [real.rtri[i], real.rtri[i + 1], real.rtri[i + 2]];
-      for (let e = 0; e < 3; e++) {
-        const a = tri[e], c = tri[(e + 1) % 3];
-        const key = a < c ? `${a},${c}` : `${c},${a}`;
-        edges.set(key, (edges.get(key) || 0) + 1);
-      }
-      let [t0, t1, t2] = tri.map(i => start + i);
-      const ux = pos[3 * t1] - pos[3 * t0], uz = pos[3 * t1 + 2] - pos[3 * t0 + 2];
-      const vx = pos[3 * t2] - pos[3 * t0], vz = pos[3 * t2 + 2] - pos[3 * t0 + 2];
-      if (uz * vx - ux * vz < 0) { const d = t1; t1 = t2; t2 = d; }
+      let [t0, t1, t2] = [real.rtri[i], real.rtri[i + 1], real.rtri[i + 2]].map(i => start + i);
+      if (!climbs(pos, t0, t1, t2)) [t1, t2] = [t2, t1];
       idx.set([t0, t1, t2], k); k += 3;
     }
-    for (const [key, count] of edges) {
-      if (count !== 1) continue;
-      const [a, c] = key.split(',').map(Number);
-      if (real.ry[a] === real.ry[c]) continue;
-      const hi = real.ry[a] > real.ry[c] ? a : c;
-      const lo = hi === a ? c : a;
-      const base = v;
-      pos.set([real.rxz[2 * hi], real.ry[lo], real.rxz[2 * hi + 1]], v * 3); bld[v] = b; v++;
-      // Both windings: a gable is seen from either side and the front-face cull must never open a hole in it.
-      idx.set([start + a, start + c, base, start + c, start + a, base], k); k += 6;
+    const body = Math.round(t.height[t.partStart[b]] * 10);
+    for (const [ax, ay, az, cx, cy, cz] of rim) {
+      if (Math.max(ay, cy) > body + 3) {
+        // A rim above the walls: a tower's storeys over a lower roof, a gable, a raised eave. A wall hangs from it to
+        // the height the footprint's walls reach; without it the upper roof floated over the street.
+        pos.set([ax, Math.min(ay, body), az, cx, Math.min(cy, body), cz, cx, cy, cz, ax, ay, az], v * 3);
+        const L = wallLength(ax, az, cx, cz);
+        if (Math.abs(ay - cy) < 0.12 * L) wall.set([-L, L, L, -L], v);   // near level: a storey, with windows
+        bld.fill(b, v, v + 4);
+        idx.set([v, v + 1, v + 2, v, v + 2, v + 3], k);
+        v += 4; k += 6;
+      } else if (ay !== cy) {
+        // Below them a rim that climbs is a gable's end: one triangle down to its lower end, seen from either side.
+        const up = ay > cy;
+        pos.set([ax, ay, az, cx, cy, cz, up ? ax : cx, Math.min(ay, cy), up ? az : cz], v * 3);
+        bld.fill(b, v, v + 3);
+        idx.set([v, v + 1, v + 2, v + 1, v, v + 2], k);
+        v += 3; k += 6;
+      }
     }
   }
   let top = 0;
@@ -203,12 +267,13 @@ function buildV2(t) {
   for (let b = 0; b < t.nB; b++) if (t.roofs[b]) for (const y of t.roofs[b].ry) top = Math.max(top, y);
   const out = writeAttrs(t, pos.subarray(0, v * 3), bld.subarray(0, v), idx.subarray(0, k), top);
   out.flatIdx = flatIdx.subarray(0, fk);
+  out.wall = wall.subarray(0, v);
   return out;
 }
 
 self.onmessage = ({ data: { buf, id } }) => {
   const m = build(parse(buf));
-  const transfer = [m.pos.buffer, m.bld.buffer, m.idx.buffer, m.attr.buffer];
+  const transfer = [m.pos.buffer, m.bld.buffer, m.wall.buffer, m.idx.buffer, m.attr.buffer];
   if (m.flatIdx) transfer.push(m.flatIdx.buffer);
   self.postMessage({ id, ...m }, transfer);
 };

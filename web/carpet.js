@@ -1,0 +1,309 @@
+// The street under the real look (web/real.js): asphalt, granite kerbs, pavements, tram rails, zebras and dashes, sharp
+// to the centimetre round the eye.
+//
+// The map's own streets are ribbons, one per way (web/roads-layer.js), and where two ways cross each paints its pavement
+// over the other's asphalt. Here the ways near the eye are drawn from above into one texture as distances instead of
+// colours: every segment writes how far inside its asphalt a point is, and the blend keeps the largest. The union of
+// the streets comes out with clean corners at every junction, and because a distance interpolates where a colour blurs,
+// a 10 cm texel still gives a hard edge a hand's width from the camera. The ground's own shader reads it (STREET_GLSL),
+// so there is no second surface to fight with the terrain.
+//
+// Everything in it is mapped (OpenStreetMap): the widths by class, the rails, and a zebra where a footway crosses a
+// carriageway. The dashes are the one convention: a centre line on the roads wide enough to have one.
+
+const CARS = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'residential', 'unclassified', 'living_street']);
+const LINED = new Set(['trunk', 'primary', 'secondary', 'tertiary']);
+const WALKS = new Set(['footway', 'pedestrian', 'cycleway', 'path', 'steps']);
+export const GAUGE = 1.0;         // Zagreb's trams run on metre gauge
+export const RANGE = { road: 4, walk: 12, rail: 2, paint: 1 };   // metres one channel spans
+const CELL = 200, FLOATS = 8;
+const KIND = { road: 0, walk: 1, rail: 2, dash: 3, zebra: 4, lane: 5 };
+
+// The ways in a coarse grid, by the cells their boxes touch.
+export function indexWays(ways, pts) {
+  const cells = new Map();
+  ways.forEach((w, i) => {
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+    for (let k = w.o; k < w.o + w.c; k++) {
+      const x = pts[2 * k], z = pts[2 * k + 1];
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (z < z0) z0 = z; if (z > z1) z1 = z;
+    }
+    for (let a = Math.floor(x0 / CELL); a <= Math.floor(x1 / CELL); a++) {
+      for (let b = Math.floor(z0 / CELL); b <= Math.floor(z1 / CELL); b++) {
+        const key = a * 4096 + b;
+        const list = cells.get(key);
+        if (list) list.push(i); else cells.set(key, [i]);
+      }
+    }
+  });
+  return cells;
+}
+
+// Where two segments cross: [t on the first, x, z], or null. A footway that only touches the road's centre line counts.
+export function crossing(ax, az, bx, bz, cx, cz, dx, dz) {
+  const rx = bx - ax, rz = bz - az, sx = dx - cx, sz = dz - cz, den = rx * sz - rz * sx;
+  if (Math.abs(den) < 1e-6) return null;
+  const t = ((cx - ax) * sz - (cz - az) * sx) / den, u = ((cx - ax) * rz - (cz - az) * rx) / den;
+  return t < 0 || t > 1 || u < 0 || u > 1 ? null : [t, ax + rx * t, az + rz * t];
+}
+
+// Everything to draw in the window of half-width R round (x, z): FLOATS numbers a piece, [ax, az, bx, bz, half width,
+// kind, metres along the way at a, 0].
+export function streetPieces(ways, pts, cells, x, z, R, { paint = true } = {}) {
+  const out = [], seen = new Set(), near = [];
+  for (let a = Math.floor((x - R) / CELL); a <= Math.floor((x + R) / CELL); a++) {
+    for (let b = Math.floor((z - R) / CELL); b <= Math.floor((z + R) / CELL); b++) {
+      for (const i of cells.get(a * 4096 + b) ?? []) if (!seen.has(i)) { seen.add(i); near.push(ways[i]); }
+    }
+  }
+  const inside = (ax, az, bx, bz, m) => Math.max(ax, bx) > x - R - m && Math.min(ax, bx) < x + R + m && Math.max(az, bz) > z - R - m && Math.min(az, bz) < z + R + m;
+  // How many arms of carriageway meet at a point: three or more make a junction, and no dash runs through one.
+  const arms = new Map(), at = k => `${Math.round(pts[2 * k] * 4)},${Math.round(pts[2 * k + 1] * 4)}`;
+  if (paint) {
+    for (const w of near) {
+      if (!CARS.has(w.cls)) continue;
+      for (let k = w.o; k < w.o + w.c; k++) {
+        const key = at(k), e = arms.get(key) ?? { n: 0, half: 0 };
+        e.n += k === w.o || k === w.o + w.c - 1 ? 1 : 2;
+        e.half = Math.max(e.half, w.w / 2);
+        arms.set(key, e);
+      }
+    }
+  }
+  const roads = [], walks = [];
+  for (const w of near) {
+    const kind = w.cls === 'tram' ? KIND.rail : WALKS.has(w.cls) ? KIND.walk : w.cls === 'service' ? KIND.lane : KIND.road;
+    const half = kind === KIND.walk ? Math.max(w.w, 1.6) / 2 : w.w / 2, lined = paint && LINED.has(w.cls) && w.w >= 7;
+    let s = 0;
+    const cuts = [];                                   // where along the way its junctions are, and how wide
+    if (lined) {
+      let l = 0;
+      for (let k = w.o; k < w.o + w.c; k++) {
+        if (k > w.o) l += Math.hypot(pts[2 * k] - pts[2 * k - 2], pts[2 * k + 1] - pts[2 * k - 1]);
+        const e = arms.get(at(k));
+        if (e?.n >= 3) cuts.push([l - e.half - 7, l + e.half + 7]);
+      }
+    }
+    for (let k = w.o; k < w.o + w.c - 1; k++) {
+      const ax = pts[2 * k], az = pts[2 * k + 1], bx = pts[2 * k + 2], bz = pts[2 * k + 3];
+      const len = Math.hypot(bx - ax, bz - az);
+      if (len > 0.01 && inside(ax, az, bx, bz, half + 6)) {
+        out.push(ax, az, bx, bz, half, kind, s, 0);
+        if (kind === KIND.road) roads.push([ax, az, bx, bz, half, len]);
+        else if (kind === KIND.walk && w.cls === 'footway') walks.push([ax, az, bx, bz]);
+        if (lined) {
+          let from = 0;                                // the stretches of this segment between its junctions
+          const free = [];
+          for (const [c0, c1] of cuts) {
+            if (c0 - s > from) free.push([from, Math.min(len, c0 - s)]);
+            from = Math.max(from, c1 - s);
+          }
+          if (from < len) free.push([from, len]);
+          for (const [f0, f1] of free) {
+            if (f1 - f0 < 0.5) continue;
+            const p = f0 / len, q = f1 / len;
+            out.push(ax + (bx - ax) * p, az + (bz - az) * p, ax + (bx - ax) * q, az + (bz - az) * q, 0.08, KIND.dash, s + f0, 0);
+          }
+        }
+      }
+      s += len;
+    }
+  }
+  if (paint) {
+    const done = [];
+    for (const [ax, az, bx, bz] of walks) {
+      for (const [cx, cz, dx, dz, half, len] of roads) {
+        const hit = crossing(cx, cz, dx, dz, ax, az, bx, bz);
+        if (!hit || done.some(d => (d[0] - hit[1]) ** 2 + (d[1] - hit[2]) ** 2 < 36)) continue;
+        const ux = (dx - cx) / len, uz = (dz - cz) / len, wl = Math.hypot(bx - ax, bz - az);
+        if (Math.abs((bx - ax) * ux + (bz - az) * uz) > 0.7 * wl) continue;   // it runs along the road, not over it
+        done.push([hit[1], hit[2]]);
+        out.push(hit[1] - ux * 1.75, hit[2] - uz * 1.75, hit[1] + ux * 1.75, hit[2] + uz * 1.75, half - 0.25, KIND.zebra, 0, 0);
+      }
+    }
+  }
+  return new Float32Array(out);
+}
+
+export const carpetUniforms = THREE => ({ uCar: { value: null }, uCarAt: { value: new THREE.Vector3(0, 0, 1) }, uCarOn: { value: 0 } });
+
+// Whether a fragment of the map's own ribbons lies under the carpet, and must give way to it.
+export const UNDER_CARPET_GLSL = /* glsl */`
+  uniform vec3 uCarAt;      // the window's centre x, z and its half-width
+  uniform float uCarOn;
+  bool underCarpet(vec2 p) { vec2 e = abs(p - uCarAt.xy); return uCarOn > 0.5 && max(e.x, e.y) < uCarAt.z * 0.985; }
+`;
+
+// Needs REAL_GLSL, WEATHER_GLSL (wNoise, wHash, drift, uWet, uSnow) and UNDER_CARPET_GLSL.
+export const STREET_GLSL = /* glsl */`
+  uniform sampler2D uCar;
+  // The street at p over the bare ground c, lit. eye: from the camera to p. Returns the light; a = 0 off the street.
+  vec3 realStreet(vec3 c, vec3 p, vec3 n, float vis, vec3 eye) {
+    float d = length(eye);
+    vec2 uv = (p.xz - uCarAt.xy) / uCarAt.z * 0.5 + 0.5;
+    vec4 T = texture(uCar, uv);
+    float road = (T.r - 0.5) * ${RANGE.road.toFixed(1)}, walk = (T.g - 0.5) * ${RANGE.walk.toFixed(1)};
+    float track = (1.0 - T.b) * ${RANGE.rail.toFixed(1)}, paint = (T.a - 0.5) * ${RANGE.paint.toFixed(1)};
+    float fR = clamp(fwidth(road), 0.004, 0.5), fW = clamp(fwidth(walk), 0.004, 0.5), fT = clamp(fwidth(track), 0.003, 1.0), fP = clamp(fwidth(paint), 0.004, 0.5);
+    float close = 1.0 - smoothstep(6.0, 45.0, d), mid = 1.0 - smoothstep(40.0, 260.0, d);
+    float green = smoothstep(0.0, 0.05, c.g - max(c.r, c.b));
+    float grit = wHash(floor(p.xz * 42.0)), blot = wNoise(p.xz / 3.1), wide = wNoise(p.xz / 14.0);
+    // Bare town ground beside a pavement is paved too, up to the walls; grass stays grass.
+    walk += mix(5.0, 13.0, 1.0 - smoothstep(1500.0, 2600.0, length(p.xz))) * (1.0 - green);
+    float onRoad = smoothstep(-fR, fR, road), onWalk = smoothstep(-fW, fW, walk);
+    // The bare ground: blades and grit near the eye.
+    float patchy = wNoise(p.xz / 9.0) * 0.6 + blot * 0.4;
+    vec3 col = c * mix(1.0, mix(0.84, 1.14, patchy), mid) * mix(1.0, mix(0.72, 1.24, wHash(floor(p.xz * mix(9.0, 26.0, green)))), close * 0.7);
+    // The pavement: worn asphalt and slabs, a joint every so often along the kerb.
+    vec2 sl = vec2(p.x * 0.940 + p.z * 0.342, p.z * 0.940 - p.x * 0.342) / vec2(0.60, 0.30);
+    sl.x += 0.5 * mod(floor(sl.y), 2.0);
+    vec2 fs = fwidth(sl), je = smoothstep(vec2(0.0), vec2(0.018, 0.036) + fs, 0.5 - abs(fract(sl) - 0.5));
+    float laid = 1.0 - smoothstep(0.25, 0.7, max(fs.x, fs.y));
+    vec3 slab = vec3(0.262, 0.252, 0.238) * mix(0.95, 1.05, wide) * mix(1.0, 0.94 + 0.12 * blot, mid) * mix(1.0, 0.86 + 0.26 * grit, close);
+    slab *= mix(1.0, (0.94 + 0.12 * wHash(floor(sl))) * mix(0.80, 1.0, je.x * je.y), laid * mid);
+    col = mix(col, slab, onWalk);
+    // Asphalt: patches of different years, tyre-dark lanes, stones that catch the light.
+    float pat = wHash(floor(p.xz / vec2(7.0, 11.0))), mend = step(0.80, pat) * step(0.25, fract(p.x / 7.0)) * step(0.4, fract(p.z / 11.0));
+    vec3 tar = vec3(0.098, 0.097, 0.096) * mix(0.82, 1.22, wide) * mix(1.0, 0.88 + 0.24 * blot, mid) * mix(1.0, 0.70 + 0.62 * grit, close);
+    tar *= mix(1.0, 0.74, mend * mid);
+    tar *= mix(0.72, 1.0, smoothstep(0.0, 0.30, road));       // dust and shade in the gutter
+    col = mix(col, tar, onRoad);
+    // Paint, worn by the wheels.
+    float white = smoothstep(-fP, fP, paint) * onRoad * smoothstep(0.9, 1.3, track) * (0.70 + 0.30 * smoothstep(0.25, 0.55, blot + 0.25 * grit * close));
+    col = mix(col, vec3(0.62, 0.61, 0.57), white);
+    // The kerb: a hand of granite with its shaded face.
+    float kerb = smoothstep(-0.24 - fR, -0.24 + fR, road) * (1.0 - onRoad) * onWalk;
+    col = mix(col, vec3(0.40, 0.395, 0.38) * mix(1.0, 0.82 + 0.3 * grit, close), kerb);
+    // The track: concrete between and beside the rails, a flangeway, and steel polished by the wheels.
+    float bed = smoothstep(0.98 + fT, 0.98 - fT, track);
+    vec3 slabT = vec3(0.180, 0.176, 0.168) * mix(0.86, 1.12, wide) * mix(1.0, 0.80 + 0.36 * grit, close) * mix(1.0, 0.92, step(0.5, blot));
+    col = mix(col, slabT, bed * 0.86);
+    float r = abs(track - ${(GAUGE / 2).toFixed(2)});
+    float rail = smoothstep(0.036 + fT * 0.7, 0.036 - fT * 0.7, r) * min(1.0, 0.072 / (fT * 1.1));
+    float groove = smoothstep(0.036 + fT, 0.036, ${(GAUGE / 2).toFixed(2)} - track - 0.036 - 0.018) * smoothstep(0.0, 0.02, ${(GAUGE / 2).toFixed(2)} - track) * min(1.0, 0.05 / fT);
+    col = mix(col, vec3(0.02), groove * bed * 0.9);
+    float paved = max(max(onRoad, onWalk), bed);
+    float snow = 0.0;
+    if (uSnow > 0.0) {
+      // Snow lies on the pavements, goes to slush under the wheels, and never stays on a rail.
+      snow = uSnow * mix(0.55, 0.96, drift(p.xz)) * mix(1.0, 0.30 + 0.35 * smoothstep(0.45, 0.65, blot), onRoad) * mix(1.0, 0.35, bed) * (1.0 - rail);
+      col = mix(col, mix(vec3(0.84, 0.87, 0.92), vec3(0.50, 0.50, 0.50), onRoad * 0.6), snow);
+    }
+    float wet = uWet * (1.0 - snow);
+    col *= 1.0 - 0.45 * wet * paved;
+    vec3 lit = col * realLight(n, vis, mix(1.0, 0.86, onRoad * (1.0 - smoothstep(0.0, 0.5, road))));
+    vec3 dir = eye / max(d, 1e-3);
+    // Steel and water mirror the sky; a puddle more than a damp crown, and the sun in both.
+    vec2 rough = (vec2(wNoise(p.xz * 3.1), wNoise(p.zx * 3.7 + 9.0)) - 0.5) * 0.10;
+    vec3 m = reflect(dir, normalize(vec3(rough.x, 1.0, rough.y)));
+    vec3 mir = skyLin(vec3(m.x, abs(m.y), m.z));
+    float graze = pow(1.0 - clamp(-dir.y, 0.0, 1.0), 4.0);
+    float puddle = smoothstep(0.52, 0.70, wide * 0.6 + blot * 0.4) * paved;
+    lit = mix(lit, mir * (0.35 + 0.65 * vis * (1.0 - uOver) + 0.4 * uOver), wet * paved * mix(0.05 + 0.50 * graze, 0.12 + 0.80 * graze, puddle));
+    float shine = pow(max(dot(m, uSun), 0.0), 90.0) * vis;
+    lit += uSunE * shine * (0.10 * paved + 1.2 * wet * paved);
+    vec3 steel = vec3(0.30, 0.31, 0.32) * realLight(n, vis, 1.0) * 0.55 + mir * (0.16 + 0.42 * graze) * (0.45 + 0.55 * vis) + uSunE * shine * 1.5;
+    return mix(lit, steel, rail * step(0.001, bed));
+  }
+`;
+
+const VERT = /* glsl */`
+  precision highp float;
+  in vec2 corner;
+  in vec4 aSeg;
+  in vec4 aHow;
+  uniform vec3 uAt;
+  out vec2 vP;
+  flat out vec4 vSeg, vHow;
+  void main() {
+    vec2 a = aSeg.xy, b = aSeg.zw, t = normalize(b - a), n = vec2(-t.y, t.x);
+    float pad = aHow.y < 0.5 ? aHow.x + 10.5 : aHow.y < 1.5 ? aHow.x + 6.5 : aHow.y < 2.5 ? 2.0 : aHow.y > 4.5 ? aHow.x + 2.5 : aHow.x + 0.6;
+    float end = aHow.y > 1.5 && aHow.y < 2.5 ? 0.06 : aHow.y > 2.5 && aHow.y < 4.5 ? 0.6 : pad;
+    vec2 p = mix(a - t * end, b + t * end, corner.x) + n * pad * (corner.y * 2.0 - 1.0);
+    vP = p; vSeg = aSeg; vHow = aHow;
+    gl_Position = vec4((p - uAt.xy) / uAt.z, 0.0, 1.0);
+  }
+`;
+const FRAG = /* glsl */`
+  precision highp float;
+  in vec2 vP;
+  flat in vec4 vSeg, vHow;
+  out vec4 o;
+  void main() {
+    vec2 ab = vSeg.zw - vSeg.xy;
+    float len = length(ab);
+    vec2 t = ab / len, r = vP - vSeg.xy;
+    float s = dot(r, t), u = abs(r.x * t.y - r.y * t.x), half_ = vHow.x;
+    float d = length(r - t * clamp(s, 0.0, len));
+    o = vec4(0.0);
+    if (vHow.y < 0.5) { o.r = 0.5 + (half_ - d) / ${RANGE.road.toFixed(1)}; o.g = 0.5 + (half_ + 3.6 - d) / ${RANGE.walk.toFixed(1)}; }
+    else if (vHow.y < 1.5) o.g = 0.5 + (half_ - d) / ${RANGE.walk.toFixed(1)};
+    else if (vHow.y < 2.5) o.b = 1.0 - u / ${RANGE.rail.toFixed(1)};
+    else if (vHow.y < 3.5) {
+      float w = mod(vHow.z + s, 6.0);
+      o.a = 0.5 + min(half_ - u, min(1.5 - abs(w - 1.5), min(s, len - s) + 0.01)) / ${RANGE.paint.toFixed(1)};
+    } else if (vHow.y < 4.5) {
+      float side = r.x * t.y - r.y * t.x;
+      float bar = 0.25 - abs(mod(side + 50.25, 1.0) - 0.5);
+      o.a = 0.5 + min(bar, min(half_ - u, min(s, len - s))) / ${RANGE.paint.toFixed(1)};
+    } else { o.r = 0.5 + (half_ - 0.4 - d) / ${RANGE.road.toFixed(1)}; }
+  }
+`;
+
+// The texture's owner. update() draws the window again when the eye has left its middle or the view has changed size.
+export function makeCarpet({ THREE, renderer, uniforms, ways, pts, size = 2048 }) {
+  const cells = indexWays(ways, pts);
+  const target = new THREE.WebGLRenderTarget(size, size, { depthBuffer: false, stencilBuffer: false, generateMipmaps: false,
+    minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
+  target.texture.anisotropy = 1;
+  const scene = new THREE.Scene(), camera = new THREE.Camera(), at = { value: new THREE.Vector3() };
+  const material = new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, uniforms: { uAt: at }, vertexShader: VERT, fragmentShader: FRAG,
+    depthTest: false, depthWrite: false, side: THREE.DoubleSide, transparent: true,
+    blending: THREE.CustomBlending, blendEquation: THREE.MaxEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor });
+  const geometry = new THREE.InstancedBufferGeometry();
+  geometry.setAttribute('corner', new THREE.BufferAttribute(new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]), 2));
+  geometry.setIndex([0, 1, 2, 0, 2, 3]);
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.frustumCulled = false;
+  scene.add(mesh);
+  const last = { x: NaN, z: NaN, R: 0 }, clear = new THREE.Color();
+  let buffer = null;
+  function draw(x, z, R) {
+    const data = streetPieces(ways, pts, cells, x, z, R, { paint: R < 420 });
+    const n = data.length / FLOATS;
+    if (!buffer || buffer.count < n) {
+      geometry.dispose();
+      buffer = new THREE.InstancedInterleavedBuffer(new Float32Array(Math.max(512, n * 1.5 | 0) * FLOATS), FLOATS);
+      buffer.setUsage(THREE.DynamicDrawUsage);
+      geometry.setAttribute('aSeg', new THREE.InterleavedBufferAttribute(buffer, 4, 0));
+      geometry.setAttribute('aHow', new THREE.InterleavedBufferAttribute(buffer, 4, 4));
+    }
+    buffer.array.set(data);
+    buffer.clearUpdateRanges();
+    buffer.addUpdateRange(0, data.length);
+    buffer.needsUpdate = true;
+    geometry.instanceCount = n;
+    at.value.set(x, z, R);
+    const old = renderer.getRenderTarget(), alpha = renderer.getClearAlpha();
+    renderer.getClearColor(clear);
+    renderer.setRenderTarget(target);
+    renderer.setClearColor(0x000000, 0);
+    renderer.clear(true, false, false);
+    if (n) renderer.render(scene, camera);
+    renderer.setRenderTarget(old);
+    renderer.setClearColor(clear, alpha);
+    uniforms.uCar.value = target.texture;
+    uniforms.uCarAt.value.set(x, z, R);
+    Object.assign(last, { x, z, R });
+  }
+  return {
+    update(x, z, R) {
+      const off = Math.max(Math.abs(x - last.x), Math.abs(z - last.z));
+      if (!(off < last.R * 0.30) || R > last.R * 1.08 || R < last.R * 0.55) draw(x, z, R);
+      uniforms.uCarOn.value = 1;
+    },
+    off() { uniforms.uCarOn.value = 0; },
+    get state() { return { ...last, pieces: geometry.instanceCount }; },
+    dispose() { target.dispose(); geometry.dispose(); material.dispose(); },
+  };
+}
