@@ -1657,8 +1657,8 @@ function addTile(m) {
   const born = { value: performance.now() / 1000 };
   const mesh = new THREE.Mesh(g, makeMaterial(tex, false, born));
   mesh.userData = { draw: mesh.material, pick: makeMaterial(tex, true, born), depth: makeDepthMaterial(tex, born), attr: m.attr, nB: m.nB };   // attr, nB: the pick's outline
-  mesh.layers.set(1);
-  mesh.layers.enable(STILL_LAYER); mesh.layers.enable(SOLID_LAYER);   // it casts a shadow (web/real.js), and nobody walks through it (web/street.js)   // the pick pass renders layer 1 only (#23); the story's faints stay on 0 with everyone else
+  mesh.layers.set(1);   // the pick pass renders layer 1 only (#23); the story's faints stay on 0 with everyone else
+  mesh.layers.enable(STILL_LAYER); mesh.layers.enable(SOLID_LAYER);   // it casts a shadow (web/real.js), and nobody walks through it (web/street.js)
   invalidate(1300);     // the tile's drop-in weighs in at about a second: frames until the dust settles (#23)
   mesh.scale.setScalar(0.1);
   mesh.position.set(m.origin[0], 0, m.origin[1]);
@@ -1969,7 +1969,7 @@ const TERRAIN_FRAG = /* glsl */`
         } else if (uReal > 0.0 && uVegOn > 0.5) {
           // The photograph's means are blocks wide and a square's lawn drowns in them: near the eye the mapped green tells.
           vec4 vg = texture(uVegTex, ((vWorld.xz - uVegOrigin) / uVegCell + 0.5) / uVegN);
-          c = mix(c, mix(vec3(dot(vg.rgb, vec3(0.3, 0.6, 0.1))), vg.rgb, 0.62) * 0.40, vg.a * uReal * (1.0 - smoothstep(700.0, 2200.0, length(eye))));
+          c = mix(c, mix(vec3(dot(vg.rgb, vec3(0.2126, 0.7152, 0.0722))), vg.rgb, 0.62) * 0.40, vg.a * uReal * (1.0 - smoothstep(700.0, 2200.0, length(eye))));
         }
         vec3 nG = normalize(vNormal);
         float lit = sunShadow(vWorld, nG);
@@ -5128,6 +5128,7 @@ renderer.setAnimationLoop(now => {
     (typeof reliefTween !== 'undefined' && !!reliefTween) || !!ride || postcard.on || uniforms.uReal.value !== realWant;
   let tier;
   if (fast) tier = 0;
+  else if (loaded < config.tiles.length && (weatherMoved || life?.busy)) tier = mapRevealed ? Math.min(500, Math.max(33, 3 * Math.max(...frameMs.slice(-6)))) : Infinity;   // the city first
   else if (weatherMoved) tier = 33;              // snow falls, rain runs, the water shimmers: 30 fps
   else if (life?.busy && !calm.matches) tier = 33;   // people walk past: 30 fps
   else if (trams && tramsShown() && trams.inView(camera)) tier = 50;   // a tram in frame keeps 20 fps

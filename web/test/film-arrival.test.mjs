@@ -20,20 +20,21 @@ const rateSource = source('  const fast = now < dirtyUntil', '  updateLods();');
 // observational seam: reaching uShowUnknown = 1 in cheap steps after the last due frame does not satisfy these tests.
 function unknownDrawLifecycle({ playing = true, pref = 'auto', shown = 0 } = {}) {
   const env = {
-    uniforms: { uYearFrom: { value: 1199 }, uYear: { value: 2026 }, uShowUnknown: { value: shown } },
-    config: { yearMin: 1200, yearMax: 2026 }, maskTarget: [true],
+    uniforms: { uYearFrom: { value: 1199 }, uYear: { value: 2026 }, uShowUnknown: { value: shown }, uReal: { value: 0 } },
+    config: { yearMin: 1200, yearMax: 2026, tiles: [0] }, maskTarget: [true],
     calm: { matches: false }, easeShown, prefAfterClick, unknownShown,
     filmNote: { hidden: true, textContent: '' }, T: id => id,
     store: {}, writePref() {}, syncUnknownSwitch() {}, drawHist() {},
     clearTimeout() {}, setTimeout() { return 1; },
     postcard: { on: false }, camera: {}, trams: null, ride: null,
     quality: { frame() {} }, stepHoverTips() {},
+    realWant: 0, life: null, mapRevealed: true, loaded: 1, frameMs: [16],
     draws: [],
   };
   const factory = new Function('env', `
     const { uniforms, config, maskTarget, calm, easeShown, prefAfterClick, unknownShown, filmNote, T, store, writePref,
       syncUnknownSwitch, drawHist, clearTimeout, setTimeout, postcard, camera, trams, ride, quality,
-      stepHoverTips, draws } = env;
+      stepHoverTips, realWant, life, mapRevealed, loaded, frameMs, draws } = env;
     let playing = ${playing}, unknownPref = ${JSON.stringify(pref)}, unknownSolo = false, unknownWas = null;
     let arrivalTimer = null, dirtyUntil = 0, frameDue = -1, weatherMoved = false, lastDueAt = 0;
     let now = 0, lastFrameAt = null;

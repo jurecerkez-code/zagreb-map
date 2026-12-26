@@ -190,7 +190,7 @@ export const STREET_GLSL = /* glsl */`
       col = mix(col, mix(vec3(0.84, 0.87, 0.92), vec3(0.50, 0.50, 0.50), onRoad * 0.6), snow);
     }
     float wet = uWet * (1.0 - snow);
-    col *= 1.0 - 0.45 * wet * paved;
+    col *= 1.0 - 0.58 * wet * max(paved, 0.75);
     vec3 lit = col * realLight(n, vis, mix(1.0, 0.86, onRoad * (1.0 - smoothstep(0.0, 0.5, road))));
     vec3 dir = eye / max(d, 1e-3);
     // Steel and water mirror the sky; a puddle more than a damp crown, and the sun in both.
@@ -199,7 +199,7 @@ export const STREET_GLSL = /* glsl */`
     vec3 mir = skyLin(vec3(m.x, abs(m.y), m.z));
     float graze = pow(1.0 - clamp(-dir.y, 0.0, 1.0), 4.0);
     float puddle = smoothstep(0.52, 0.70, wide * 0.6 + blot * 0.4) * paved;
-    lit = mix(lit, mir * (0.35 + 0.65 * vis * (1.0 - uOver) + 0.4 * uOver), wet * paved * mix(0.05 + 0.50 * graze, 0.12 + 0.80 * graze, puddle));
+    lit = mix(lit, mir * (0.35 + 0.65 * vis * (1.0 - uOver) + 0.4 * uOver), wet * max(paved, 0.4) * mix(0.03 + 0.26 * graze, 0.10 + 0.74 * graze, puddle));
     float shine = pow(max(dot(m, uSun), 0.0), 90.0) * vis;
     lit += uSunE * shine * (0.10 * paved + 1.2 * wet * paved);
     vec3 steel = vec3(0.30, 0.31, 0.32) * realLight(n, vis, 1.0) * 0.55 + mir * (0.16 + 0.42 * graze) * (0.45 + 0.55 * vis) + uSunE * shine * 1.5;

@@ -82,7 +82,7 @@ const KIND = { matte: 0, gloss: 1, lamp: 2, sign: 3, glass: 4, wind: 5 };
 const VERT = /* glsl */`
   attribute vec3 aPos, aNor, aCol;
   attribute vec2 aAo, aUv;
-  attribute vec2 aKind;
+  attribute vec4 aKind;
   attribute vec4 aTram;      // the sign's row, 1 for the tram the visitor rides, metres run, speed m/s
   uniform float uScale;
   varying vec3 vWorld, vN, vCol, vL;
@@ -90,11 +90,12 @@ const VERT = /* glsl */`
   flat varying vec4 vTram;
   flat varying vec3 vSunL, vEyeL;
   flat varying float vKind, vCloth;
+  varying float vFoot;
   void main() {
     vec3 p = aPos * uScale;
     vec4 w = instanceMatrix * vec4(p, 1.0);
     mat3 r = mat3(instanceMatrix);
-    vWorld = w.xyz; vL = p; vN = r * aNor; vCol = aCol * aCol; vAo = aAo; vUv = aUv; vKind = aKind.x; vCloth = aKind.y; vTram = aTram;
+    vWorld = w.xyz; vL = p; vN = r * aNor; vCol = aCol * aCol; vAo = aAo; vUv = aUv; vKind = aKind.x; vCloth = aKind.y; vFoot = aKind.z * 0.01; vTram = aTram;
     vSunL = uSun * r;
     vEyeL = (cameraPosition - instanceMatrix[3].xyz) * r;
     gl_Position = projectionMatrix * viewMatrix * w;
@@ -259,6 +260,7 @@ export const DROPS_GLSL = /* glsl */`
 `;
 const GLASS = /* glsl */`
   ${HEAD}
+  varying float vFoot;
   ${DROPS_GLSL}
   void main() {
     vec3 n = normalize(vN), eye = vWorld - cameraPosition;
@@ -287,6 +289,7 @@ const GLASS = /* glsl */`
     }
     float close = 1.0 - smoothstep(3.0, 9.0, d);
     vec2 pane = vec2(mix(vL.x, vL.z, front), vL.y - 1.02);
+    float sill = vL.y - vFoot;                                     // a door's pane begins at the floor
     float weather = 1.0 - (1.0 - front) * step(abs(vL.z), 1.06);   // a screen inside the car stays dry
     close *= weather;
     if (uWet > 0.02 && close > 0.0) {
@@ -308,17 +311,20 @@ const GLASS = /* glsl */`
     if (uSnow > 0.02 && weather > 0.5) {
       // Snow stuck to the glass: a crust from the sill and the frame up, single flakes that hold on and melt.
       float ragged = tNoise(pane * vec2(7.0, 11.0)) * 0.6 + tNoise(pane * 31.0) * 0.28 + tNoise(pane * 90.0) * 0.12;
-      float crust = smoothstep(0.02, 0.14, (0.05 + 0.22 * ragged * (0.6 + 0.8 * tNoise(vec2(pane.x * 1.3, 2.0)))) - pane.y);
+      float crust = smoothstep(0.02, 0.14, (0.05 + 0.22 * ragged * (0.6 + 0.8 * tNoise(vec2(pane.x * 1.3, 2.0)))) - sill);
       crust = max(crust, smoothstep(0.02, 0.10, 0.02 + 0.10 * ragged - (1.60 - pane.y)) * 0.8);
-      vec3 fl = beads(pane + 0.11, 0.030, 0.34, uSkyT * 0.45);
-      float flake = fl.z * smoothstep(0.95, 0.35, length(fl.xy) + 0.45 * (tNoise(pane * 420.0) - 0.5) + 0.18 * sin(atan(fl.y, fl.x) * 6.0)) * close;
-      float s = max(crust * (0.80 + 0.20 * tNoise(pane * 160.0)), flake * 0.92) * smoothstep(0.0, 0.6, uSnow);
+      // Wet clumps of flakes, no two alike: ragged at the rim, thin in places, turning to water as they go.
+      vec3 fl = beads(pane + 0.11, 0.034, 0.30, uSkyT * 0.45), f2 = beads(pane + 3.7, 0.013, 0.34, uSkyT * 0.7);
+      float grain = tNoise(pane * 900.0), rag = tNoise(pane * 330.0) - 0.5;
+      float flake = max(fl.z * smoothstep(0.98, 0.50, length(fl.xy * vec2(1.0, 1.25)) + 0.95 * rag + 0.30 * (grain - 0.5)) * (0.55 + 0.35 * grain),
+        f2.z * smoothstep(0.95, 0.45, length(f2.xy) + 0.8 * rag) * 0.60) * close;
+      float s = max(crust * (0.80 + 0.20 * tNoise(pane * 160.0)), flake) * smoothstep(0.0, 0.6, uSnow);
       float back = inside > 0.5 ? 0.80 : 1.0;                    // seen from the warm side the snow is lit from behind
       vec3 white = vec3(0.86, 0.90, 0.96) * (uSkyE * 1.05 + uSunE * 0.35 + vec3(0.16, 0.15, 0.13) * uNight) * back;
       white *= 0.86 + 0.20 * tNoise(pane * 70.0);
       c = mix(c, white, s / max(s + a * (1.0 - s), 1e-3)); a = s + a * (1.0 - s);
       // ice ferns creep in from the frame
-      float ice = uSnow * close * 0.55 * smoothstep(0.55, 0.95, tNoise(pane * 5.0) * 0.5 + tNoise(pane * vec2(38.0, 60.0)) * 0.3 + smoothstep(0.5, 0.0, pane.y) * 0.45);
+      float ice = uSnow * close * 0.55 * smoothstep(0.55, 0.95, tNoise(pane * 5.0) * 0.5 + tNoise(pane * vec2(38.0, 60.0)) * 0.3 + smoothstep(0.5, 0.0, sill) * 0.45);
       c = mix(c, uSkyE * 0.95 + vec3(0.14) * uNight, ice / max(ice + a, 1e-3)); a = ice + a * (1.0 - ice);
     }
     gl_FragColor = vec4(mix(aerial(c, eye), c, inside), a);
@@ -358,6 +364,15 @@ function geometryOf(THREE, mesh, wanted) {
     if (A) ao.set(A.array, v * 2);
     if (U) uv.set(U.array, v * 2);
     for (const i of p.index) idx[k++] = i + v;
+    // How high a pane begins, in centimetres: snow gathers at its foot.
+    if (CLEAR.includes(p.material)) {
+      const foot = new Float32Array(n).fill(Infinity), at = i => P.array[i * P.size + 1] * mesh.scale;
+      for (let t = 0; t < p.index.length; t += 3) {
+        const three = [p.index[t], p.index[t + 1], p.index[t + 2]], low = Math.min(...three.map(at));
+        for (const i of three) foot[i] = Math.min(foot[i], low);
+      }
+      for (let i = 0; i < n; i++) kind[(v + i) * 4 + 2] = Math.max(0, Math.min(255, Math.round(foot[i] * 100)));
+    }
     v += n;
   }
   const g = new THREE.BufferGeometry(), set = (name, a, size, norm) => g.setAttribute(name, new THREE.BufferAttribute(a, size, norm));
@@ -423,7 +438,7 @@ export function makeTramSet({ THREE, uniforms, model, cap, name, detailed }) {
     }
     const c = document.createElement('canvas');
     c.width = ROW_W; c.height = ROW_H * cap;
-    signs = { canvas: c, g: c.getContext('2d'), rows: new Array(cap).fill(''), texture: new THREE.CanvasTexture(c) };
+    signs = { canvas: c, g: c.getContext('2d'), rows: new Array(cap).fill(''), texture: new THREE.CanvasTexture(c) };   // #24: data texture, not display colour: the lamps' coverage
     signs.texture.minFilter = THREE.LinearMipmapLinearFilter;
     signs.texture.anisotropy = 4;
     shared.uSigns.value = signs.texture;

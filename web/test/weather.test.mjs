@@ -406,14 +406,20 @@ test('the water shimmers in TERRAIN_FRAG\'s water branch, before the edge and di
   assert.match(glsl.TERRAIN_FRAG, lines(
     '} else {',
     'c = shimmer(c, vWorld.xz, length(vWorld - cameraPosition));',
-    'c *= lighting(vec3(0.0, 1.0, 0.0), sunShadow(vWorld));',
+    'float lit = sunShadow(vWorld, vec3(0.0, 1.0, 0.0));',
+    'if (uReal > 0.0) real = realWater(vWorld, eye, lit);',
+    'c *= lighting(vec3(0.0, 1.0, 0.0), lit);',
+    '}',
+    'if (uReal > 0.0) {',
+    'real = mix(skyLin(normalize(vec3(eye.x, 0.0, eye.z))), aerial(real, eye), fadeAt(vWorld.xz));',
+    'c = mix(c, real, uReal);',
     '}',
     'outColor = vec4(c, 1.0);',
     '#define gl_FragColor outColor',
     '#include <tonemapping_fragment>',
     '#include <colorspace_fragment>',
-    'outColor.rgb = mix(outColor.rgb, outColor.rgb * vec3(0.30, 0.36, 0.56), uNight);',
-    'outColor.rgb = displayFog(outColor.rgb, length(vWorld - cameraPosition), fadeAt(vWorld.xz));',
+    'outColor.rgb = mix(outColor.rgb, outColor.rgb * vec3(0.30, 0.36, 0.56), uNight * (1.0 - uReal));',
+    'outColor.rgb = mix(displayFog(outColor.rgb, length(vWorld - cameraPosition), fadeAt(vWorld.xz)), outColor.rgb, uReal);',
   ));
   // two fields, tiled and moved by whole tiles per turn of uWave, faded where they would alias and far off
   assert.equal([...glsl.WAVE_GLSL.matchAll(/rippleField\(w, vec2\([-\d., ]+\), [\d.]+, -?\d+\.0\)/g)].length, 2);
@@ -440,19 +446,25 @@ test('snow and rain in the buildings\' FRAG: roofs only, after the light and bef
     '#else',
   ));
   assert.match(glsl.FRAG, lines(
-    'vec3 c = base * lighting(n, sunShadow(vWorld)) * foot;',
+    'float sunlit = sunShadow(vWorld, n);',
+    'vec3 c = base * lighting(n, sunlit) * foot;',
     'float flatTop = smoothstep(0.85, 0.95, n.y);',
     'c *= 1.0 - ${glf(WET.roof)} * uWet * flatTop;',
     'if (uSnow > 0.0) {',
     'float lie = uSnow * ${glf(SNOW.roof)} * flatTop * step(-0.5, vLit) * mix(${glf(SNOW.patch)}, 1.0, drift(vWorld.xz));',
     'c = mix(c, mix(uSnowInk, uHoverTo, 0.35 * max(vLit, 0.0)), lie);',
     '}',
+  ));
+  // then the real look, which brings its own snow and rain, and the shared tail
+  assert.match(glsl.FRAG, lines(
+    'c = mix(c, r, uReal);',
+    '}',
     'outColor = vec4(c, 1.0);',
     '#define gl_FragColor outColor',
     '#include <tonemapping_fragment>',
     '#include <colorspace_fragment>',
-    'outColor.rgb = mix(outColor.rgb, outColor.rgb * vec3(0.30, 0.36, 0.56), uNight);',
-    'outColor.rgb = displayFog(outColor.rgb, d, mix(1.0, fadeAt(vWorld.xz), uEdgeBuildings));',
+    'outColor.rgb = mix(outColor.rgb, outColor.rgb * vec3(0.30, 0.36, 0.56), uNight * (1.0 - uReal));',
+    'outColor.rgb = mix(displayFog(outColor.rgb, d, mix(1.0, fadeAt(vWorld.xz), uEdgeBuildings)), outColor.rgb, uReal);',
   ));
   // the hover mark travels to the roof's snow: the same 35% as the vertex shader's hover mix; the quest's red building is
   // marked after the hover, so the pointer over it never brings the snow back onto its roof
@@ -461,7 +473,9 @@ test('snow and rain in the buildings\' FRAG: roofs only, after the light and bef
     'if (uBlind > 0.5 && vGid == uSelected) vLit = -1.0;'));
   assert.equal([...glsl.VERT.matchAll(/vLit = /g)].length, 3);
   assert.match(glsl.TERRAIN_FRAG, lines('vec3 nG = normalize(vNormal);',
-    'c *= lighting(nG, sunShadow(vWorld)) / ${glf(GROUND_SUN)};', 'c = weatherGround(c, vWorld.xz);'));
+    'float lit = sunShadow(vWorld, nG);',
+    'if (uReal > 0.0) real = underCarpet(vWorld.xz) ? realStreet(c, vWorld, nG, lit, eye) : realGround(c, vWorld, nG, lit, length(eye));',
+    'c *= lighting(nG, lit) / ${glf(GROUND_SUN)};', 'c = weatherGround(c, vWorld.xz);'));
   assert.match(glsl.WEATHER_GLSL, /\$\{glf\(SNOW\.ground\)\}/);
 });
 
@@ -484,8 +498,8 @@ test('the weather\'s uniforms are declared up front, and the hooks: one sky, the
   assert.doesNotMatch(src, /uFogColor\.value\.set\(THEME\.sky\)|setClearColor\(THEME\.sky, 1\)/);
   // #23: the loop's cheap block carries the fog every tick (the weather's own numbers, before any tiering), and the
   // easing step moves only on drawn frames — source order, not adjacency, is the invariant.
-  for (const [i, line] of ['if (weather.step(dt, dist, controls.target)) applySky();', 'const [fogNear, fogFar] = weather.fog();',
-    'uniforms.uFog.value.set(dist * fogNear, dist * fogFar);'].entries()) assert.ok(src.includes(line), `loop hook ${i}: ${line}`);
+  for (const [i, line] of ['if (weather.step(dt, ride ? 26 : dist, ride ? camera.position : controls.target)) applySky();', 'const [fogNear, fogFar] = weather.fog();',
+    'uniforms.uFog.value.set((ride ? RIDE_FOG : dist) * fogNear, (ride ? RIDE_FOG : dist) * fogFar);'].entries()) assert.ok(src.includes(line), `loop hook ${i}: ${line}`);
   // the flakes are judged by the frame rate without its gaps (frameRate, tested above)
   assert.match(src, /fps: \(\) => frameRate\(frameMs\)/);
 });

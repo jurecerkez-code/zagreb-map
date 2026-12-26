@@ -389,7 +389,7 @@ function signs(THREE) {
     // the texture's first row is its foot: word 0 stands lowest
     g.fillText(w, Math.floor(i / 10) * 512 + 256, 640 - (i % 10) * 64 - 30);
   });
-  const t = new THREE.CanvasTexture(c);
+  const t = new THREE.CanvasTexture(c);   // #24: data texture, not display colour: the letters' coverage
   t.minFilter = THREE.LinearMipmapLinearFilter;
   t.anisotropy = 4;
   return t;

@@ -67,12 +67,17 @@ function rotations(clip, t, J) {
     const a = J[side > 0 ? B.thighL : B.thighR], h = J[side > 0 ? B.footL : B.footR];
     return -side * Math.atan2(Math.abs(h[0]) - Math.abs(a[0]), a[1] - h[1]);
   };
+  // The rest pose's elbows are bent already, by this much; a pose's `elbow` is the whole angle, so it comes off first.
+  const bent = side => {
+    const f = J[side > 0 ? B.foreL : B.foreR], h = J[side > 0 ? B.handL : B.handR];
+    return Math.atan2(h[2] - f[2], Math.hypot(h[0] - f[0], h[1] - f[1]));
+  };
   // out: how far the arm hangs off the side; fwd: the shoulder's flexion; elbow: its own; turn: the forearm's turn inward.
   const arm = (side, out, fwd, elbow, turn = 0) => {
     const [a, f] = side > 0 ? [B.armL, B.foreL] : [B.armR, B.foreR], lower = Z(down(side) + side * out * RAD), back = Z(-down(side) - side * out * RAD);
     R[a] = mul(mul(X(-fwd * RAD), Y(-side * turn * RAD)), lower);
     const ax = on(back, [1, 0, 0]);
-    R[f] = axis(ax[0], ax[1], ax[2], -elbow * RAD);
+    R[f] = axis(ax[0], ax[1], ax[2], bent(side) - elbow * RAD);
   };
   const leg = (side, hip, knee, ankle, toe, spread = 1.5, out = 5) => {
     const [a, b, c, d] = side > 0 ? [B.thighL, B.shinL, B.footL, B.toeL] : [B.thighR, B.shinR, B.footR, B.toeR];
@@ -158,8 +163,8 @@ export function strideOf(J, parents, frames = 24) {
   let way = 0, last = null;
   for (let i = 0; i <= frames; i++) {
     const { soles } = poseBones(J, parents, 'walk', i / frames), all = soles.flat();
-    const low = all.reduce((a, p, k) => (p[1] < all[a][1] ? k : a), 0);
-    if (last) way += Math.max(0, last[low][2] - all[low][2]);
+    // Of what touches the ground, the part that goes back fastest bears the weight; a toe that scuffs past does not.
+    if (last) way += Math.max(0, ...all.map((p, k) => (p[1] < 0.02 && last[k][1] < 0.03 ? last[k][2] - p[2] : 0)));
     last = all;
   }
   return way;
