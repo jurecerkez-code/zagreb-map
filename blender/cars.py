@@ -317,8 +317,13 @@ def grow(poly, m):
 def drawings(c, sheet):
     L, W, sill = c["L"], c["W"], c["sill"]
     H = max(z for _, z in c["top"])
-    belt = lambda x: float(curve(c["belt"], [x])[0])
-    top = lambda x: float(curve(c["top"], [x])[0])
+
+    def belt(x):
+        return float(curve(c["belt"], [x])[0])
+
+    def top(x):
+        return float(curve(c["top"], [x])[0])
+
     side = []
     side.append((TRIM, [(0.02, 0), (L - 0.02, 0), (L - 0.02, sill + 0.05), (0.02, sill + 0.05)], 0.85))
     for a in c["axles"]:                                         # the arch's own lip

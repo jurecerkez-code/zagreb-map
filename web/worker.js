@@ -384,8 +384,23 @@ function buildV2(t) {
   return out;
 }
 
+// Thirteen buildings round the square carry a part 35.8 m high that belongs to the one tower among them (the Neboder): a
+// slip in the city's model. Under the others real roofs lie and the plate goes (withoutLid), but the Dolac market is an open
+// terrace, and the plate is its paving: it goes down to the height the model gives the terrace, its first part.
+export const SLIP_M = 35.8, OPEN_SQUARES = new Set([89781]);
+export function openSquares(t) {
+  for (let b = 0; b < t.nB; b++) {
+    if (!OPEN_SQUARES.has(t.gid[b])) continue;
+    const first = t.partStart[b], level = t.height[first], dm = Math.round(level * 10);
+    for (let p = first + 1; p < t.partStart[b + 1]; p++) if (Math.abs(t.height[p] - SLIP_M) < 0.05) t.height[p] = level;
+    const r = t.roofs?.[b];
+    if (r) for (let i = 0; i < r.ry.length; i++) if (r.ry[i] >= SLIP_M * 10 - 1) r.ry[i] = dm;
+  }
+  return t;
+}
+
 self.onmessage = ({ data: { buf, id } }) => {
-  const m = build(parse(buf));
+  const m = build(openSquares(parse(buf)));
   const transfer = [m.pos.buffer, m.bld.buffer, m.wall.buffer, m.idx.buffer, m.attr.buffer];
   if (m.flatIdx) transfer.push(m.flatIdx.buffer);
   self.postMessage({ id, ...m }, transfer);

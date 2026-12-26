@@ -17,7 +17,7 @@ export function busyStops(rows, { at = { x: 0, z: 0 }, reach = 2600, limit = 6 }
   return [...n].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'hr')).slice(0, limit).map(([s]) => s);
 }
 
-export function makeBoarding({ T, esc, rows, at, board, source, wakes = () => null }) {
+export function makeBoarding({ T, esc, rows, at, board, source, wakes = () => null, loading = () => false, home = document.body }) {
   const cta = document.createElement('button');
   cta.type = 'button';
   cta.className = 'board-open';
@@ -27,7 +27,8 @@ export function makeBoarding({ T, esc, rows, at, board, source, wakes = () => nu
   const dlg = document.createElement('dialog');
   dlg.className = 'about board';
   dlg.setAttribute('aria-labelledby', 'board-title');
-  document.body.append(cta, dlg);
+  home.prepend(cta);
+  document.body.append(dlg);
   let stop = '', timer = 0, stops = [];
 
   const time = s => (s < 60 ? `${Math.max(0, Math.round(s))} s` : `${Math.round(s / 60)} min`);
@@ -44,9 +45,9 @@ export function makeBoarding({ T, esc, rows, at, board, source, wakes = () => nu
     const wake = list.length ? null : wakes();
     dlg.innerHTML = `<button type="button" class="about-close" aria-label="${esc(T('ui.close'))}">×</button>
       <article><h2 id="board-title">${esc(T('ui.board.title'))}</h2>
-      <p class="board-src ${src.live ? 'live' : ''}">${esc(src.live ? T('ui.board.live', { time: src.time }) : T('ui.board.tt'))}</p>
+      <p class="board-src ${src.live ? 'live' : ''}">${esc(loading() ? '' : src.live ? T('ui.board.live', { time: src.time }) : T('ui.board.tt'))}</p>
       <div class="board-stops" role="group" aria-label="${esc(T('ui.board.stops'))}">${['', ...stops].map(s => `<button type="button" data-stop="${esc(s)}" aria-pressed="${s === stop}">${esc(s || T('ui.board.all'))}</button>`).join('')}</div>
-      ${list.length ? `<ul>${list.map(row).join('')}</ul>` : `<p class="board-none">${esc(all.length ? T('ui.board.none') : wake ? T('ui.board.asleep', { time: wake }) : T('ui.board.none.now'))}</p>`}</article>`;
+      ${list.length ? `<ul>${list.map(row).join('')}</ul>` : `<p class="board-none">${esc(all.length ? T('ui.board.none') : wake ? T('ui.board.asleep', { time: wake }) : T(loading() ? 'ui.board.loading' : 'ui.board.none.now'))}</p>`}</article>`;
     // the list is written anew every second: the key that had the keyboard keeps it
     if (keep?.trip) dlg.querySelector(`[data-trip="${keep.trip}"]`)?.focus();
     else if (keep?.stop !== undefined) [...dlg.querySelectorAll('[data-stop]')].find(b => b.dataset.stop === keep.stop)?.focus();

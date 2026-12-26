@@ -15,6 +15,7 @@ import { makeT, legacy, pickLang } from './i18n.js';
 import { plaquesByGid, plaqueSection } from './plaque.js';
 import { makeFacts } from './facts.js';
 import { makeArmsRoof } from './arms-roof.js';
+import { makeDolac } from './dolac.js';
 import { sunFor, sunVector, sunIsNight } from './sun.js';
 import { archaeologySection } from './archaeology.js';
 import { photoSlides, photoFigure } from './photos.js';
@@ -89,7 +90,7 @@ THREE.ColorManagement.enabled = true;
 const looks = createLooks();
 // Noncritical city work waits for the reveal, with each idle job registered once.
 const afterReveal = makeStartupQueue({
-  order: ['restPacks', 'terrain', 'attributes', 'roads', 'trees', 'foto', 'cityHeight', 'monuments', 'facts', 'funicular', 'tour', 'trams'],
+  order: ['looksOfReal', 'restPacks', 'terrain', 'attributes', 'roads', 'trees', 'foto', 'cityHeight', 'monuments', 'facts', 'funicular', 'tour', 'trams'],
   idle: () => new Promise(resolve => {
     if ('requestIdleCallback' in window) requestIdleCallback(resolve, { timeout: 1500 });
     else setTimeout(resolve, 0);
@@ -372,9 +373,14 @@ controls.enableDamping = true;
 // restart note is in doWhatLetsItIdle below. A controls change (a drag, a key) also clears the pick's rest cache,
 // since a moved camera answers a different building for the same resting pointer.
 let dirtyUntil = 0;
+let frameDue = -1;   // when the next frame is drawn; Infinity while nothing on the map moves (#23)
 let pickKey = '';   // the resting pointer + tile count the last hover pick answered (see the pick block)
 let pickGid = -1, pickRestAt = 0, pickBusy = false, pickReq = 0;   // rest state for the async hover pick (#23)
-const invalidate = (ms = 0) => { dirtyUntil = Math.max(dirtyUntil, performance.now() + ms); };
+const invalidate = (ms = 0) => { dirtyUntil = Math.max(dirtyUntil, performance.now() + ms); frameDue = -1; };   // it wakes a sleeping map too
+// Something has come in from the network: it wants frames too, but while the city is loading no more than the device
+// can spare (`steady` in the loop). The visitor's own hand asks through invalidate and always gets the full rate.
+let arrivedUntil = 0, settled = false, drew = false, drawnMs = 16;
+const arrive = (ms = 0) => { arrivedUntil = Math.max(arrivedUntil, performance.now() + ms); if (frameDue === Infinity) frameDue = -1; };
 controls.addEventListener('change', () => { invalidate(150); pickKey = ''; pickReq++; });
 addEventListener('resize', () => invalidate(200));
 // Like a web map: drag moves the city; Ctrl/Cmd with the left button, or the right button, turns and tilts it.
@@ -402,7 +408,10 @@ addEventListener('keydown', e => { controls.keys = typingIn(e.target) ? NO_KEYS 
 
 // The hero view (city.HOME). A portrait screen sees a narrower slice, so the camera steps back until the
 // same width fits, up to 2.2 times as far.
-function goHome(h = config.home) {
+// Zagreb opens on what everybody knows it by, the cathedral, the Upper Town and the square, with the light on the side the
+// camera sees (the data's own view looks south, into the shade).
+const HOME = config.city === 'zagreb' ? { azimuth: 20, elevation: 32, span: 1100, x: 150, z: -190 } : config.home;
+function goHome(h = HOME) {
   const az = THREE.MathUtils.degToRad(h.azimuth), el = THREE.MathUtils.degToRad(h.elevation);
   const d = h.span * 0.9 * Math.min(2.2, Math.max(1, 0.95 * innerHeight / innerWidth));
   const y = surfaceAt(h.x, h.z);
@@ -666,7 +675,7 @@ function updateLabels(dist) {
   let shown = 0;
   for (const l of labels) {
     const d = Math.hypot(l.x - camera.position.x, l.z - camera.position.z);
-    let show = shown < MAX_LABELS && d < (l.L.tier === 1 ? far : near) && dist < (l.L.tier === 1 ? 3200 : 1300);
+    let show = shown < MAX_LABELS && d < (l.L.tier === 1 ? far : near) && dist < (l.L.tier === 1 ? 3200 : uniforms.uReal.value > 0.5 ? 800 : 1300);
     const sep = (l.L.tier === 1 ? h1 : h2) * 5;
     if (show && !clear(l, sep)) show = false;
     if (show) {
@@ -756,7 +765,7 @@ const uniforms = {
   // Vegetation ground cover (web/veg.js): the mapped green classes painted into the terrain as one RGBA texture,
   // rebuilt per look. uVegN/uVegOrigin/uVegCell place it in world xz; alpha 0 means "no mapped green here".
   uVegTex: { value: null }, uVegN: { value: new THREE.Vector2(1, 1) }, uVegOrigin: { value: new THREE.Vector2(0, 0) },
-  uVegCell: { value: 16 }, uVegOn: { value: 0 },
+  uVegCell: { value: 16 }, uVegOn: { value: 0 }, uLeafy: { value: 1 },   // uLeafy: how green the woods are, by the season
   // The shadow height field (pipeline/s08_zagreb_height.py) and the night flag.
   uHgt: { value: null }, uHgtN: { value: new THREE.Vector2(1, 1) }, uHgtO: { value: new THREE.Vector2(0, 0) },
   uHgtCell: { value: 16 }, uHgtOn: { value: 0 }, uNight: { value: 0 },
@@ -1306,7 +1315,7 @@ function setFaint(on) {
 // picked buildings come first. Off during a quest (a year riddle must not print its answer) and a story.
 function makeRoofYearsLayer() {
   roofYears = makeRoofYears(THREE, { attrs, stride: config.attrStride, count: config.stats.buildings, camera, renderer, uniforms,
-    textOf: g => { const b = building(g); return b.yflag === YFLAG.UNKNOWN || b.yflag === YFLAG.PERIOD ? '' : yearLine(b, '', T); },
+    textOf: g => { const b = building(g); return b.yflag === YFLAG.UNKNOWN || b.yflag === YFLAG.PERIOD ? '' : boundClass(b) ? T(`roof.bound.${boundClass(b)}`) : yearLine(b, '', T); },
     hidden: g => g !== forcedGid && hiddenByMap(building(g)),
     blocked: () => uniforms.uBlind.value > 0 || (!!quest && !questEl.hidden) || faintOn || document.body.classList.contains('scene-on'),
     priority: () => [pinnedGid, forcedGid], theme: () => THEME, font: () => FONT, fontReady: () => fontReady });
@@ -1388,6 +1397,13 @@ async function gunzip(buf) {
 
 // The city's height field (pipeline/s08_zagreb_height.py), for the sun's shadows: the tallest thing in each 16 m cell,
 // the ground or a roof. Two bytes per cell, nearest sampled: exact at a cell's edge, which is all a shadow walk needs.
+// The gardens between the houses (web/canopy.js) are read from four things that come in at different times.
+const landIn = { heights: null, photo: null };
+function plantGardens() {
+  if (!veg || !roads?.ways || !landIn.heights || !landIn.photo) return;
+  veg.gardens({ heights: landIn.heights, photo: landIn.photo, ways: roads.ways, pts: roads.points, groundAt: (x, z) => ground.surfaceAt(x, z, 1, uCutK.value) });
+  arrive(300);
+}
 async function loadCityHeight() {
   const [meta, buf] = await Promise.all([
     getJson(`${DATA}city_height.json`),
@@ -1409,6 +1425,8 @@ async function loadCityHeight() {
   uniforms.uHgtCell.value = meta.cell;
   uniforms.uHgtOn.value = QUERY.get('shadows') === '0' ? 0 : 1;
   sunState.height = meta;
+  landIn.heights = dm;
+  plantGardens();
 }
 
 
@@ -1661,7 +1679,7 @@ function addTile(m) {
   mesh.userData = { draw: mesh.material, pick: makeMaterial(tex, true, born), depth: makeDepthMaterial(tex, born), attr: m.attr, nB: m.nB };   // attr, nB: the pick's outline
   mesh.layers.set(1);   // the pick pass renders layer 1 only (#23); the story's faints stay on 0 with everyone else
   mesh.layers.enable(STILL_LAYER); mesh.layers.enable(SOLID_LAYER);   // it casts a shadow (web/real.js), and nobody walks through it (web/street.js)
-  invalidate(1300);     // the tile's drop-in weighs in at about a second: frames until the dust settles (#23)
+  arrive(1300);     // the tile's drop-in weighs in at about a second: frames until the dust settles (#23)
   mesh.scale.setScalar(0.1);
   mesh.position.set(m.origin[0], 0, m.origin[1]);
   if (m.flatIdx) {
@@ -1792,7 +1810,8 @@ for (const w of pool) {
     if (!mapRevealed && loaded >= revealAt && !failedId) {   // a failure stays
       mapRevealed = true;
       document.getElementById('loading').hidden = true;
-      afterReveal.release();
+      const rest = afterReveal.release();
+      rest.then(() => { settled = true; });
       startMapUpdates();
       for (const pump of pumpers) pump();   // the lanes stopped at the reveal's edge: the rest of the city starts now
       document.getElementById('ready').textContent = T('ui.ready');   // the live region's "done" (finding 7)
@@ -1883,20 +1902,23 @@ const WATER_VERT = /* glsl */`
 // The real look's ground and water (web/real.js): the photographed mean with grass blades and grit near the eye, snow and
 // rain on it, and a river that mirrors the sky.
 const GROUND_GLSL = /* glsl */`
+  vec3 crowns(vec3 c, vec3 p, float d) {
+    // A wood: the ground is crowns, each with a lit and a shaded side; bare oak and beech in winter, a fir among them here
+    // and there, green the rest of the year.
+    float wood = woodsHere * smoothstep(60.0, 400.0, d);
+    vec2 q = p.xz / 8.5, l = normalize(uSun.xz + 1e-4) * 0.42;
+    float h0 = wNoise(q) + 0.5 * wNoise(q * 2.3 + 4.0), h1 = wNoise(q + l) + 0.5 * wNoise((q + l) * 2.3 + 4.0), stand = wNoise(p.xz / 160.0) * 0.6 + wNoise(p.xz / 47.0) * 0.4;
+    vec3 bare = mix(vec3(0.088, 0.066, 0.050), vec3(0.128, 0.100, 0.076), stand), leaf = mix(vec3(0.034, 0.058, 0.020), vec3(0.060, 0.088, 0.030), stand);
+    vec3 crown = mix(mix(bare, leaf, uLeafy), vec3(0.020, 0.036, 0.022), smoothstep(0.60, 0.74, wNoise(p.xz / 71.0 + 9.0)) * 0.8);
+    crown *= mix(1.0, clamp(1.05 + 1.5 * (h0 - h1), 0.35, 1.9), 1.0 - smoothstep(3500.0, 9000.0, d));
+    return mix(c, crown, wood);
+  }
   vec3 realGround(vec3 c, vec3 p, vec3 n, float vis, float d) {
     float green = max(turfHere, smoothstep(0.0, 0.05, c.g - max(c.r, c.b)));
     float near = 1.0 - smoothstep(40.0, 420.0, d), close = 1.0 - smoothstep(8.0, 60.0, d);
     float patchy = wNoise(p.xz / 9.0) * 0.6 + wNoise(p.xz / 2.3) * 0.4;
     c *= mix(1.0, mix(0.84, 1.14, patchy), near);
     c *= mix(1.0, mix(0.80, 1.20, wHash(floor(p.xz * mix(9.0, 22.0, green)))), close * 0.6);
-    // A wood: where the photograph is dark green the ground is crowns, each with a lit and a shaded side.
-    float wood = green * (1.0 - smoothstep(0.05, 0.13, dot(c, vec3(0.3, 0.6, 0.1)))) * smoothstep(120.0, 500.0, d) * (1.0 - smoothstep(4500.0, 9000.0, d));
-    if (wood > 0.01) {
-      vec2 q = p.xz / 8.5, l = normalize(uSun.xz + 1e-4) * 0.42;
-      float h0 = wNoise(q) + 0.5 * wNoise(q * 2.3 + 4.0), h1 = wNoise(q + l) + 0.5 * wNoise((q + l) * 2.3 + 4.0);
-      c *= mix(1.0, clamp(1.05 + 1.5 * (h0 - h1), 0.35, 1.9), wood);
-      c = mix(c, c * vec3(1.12, 1.06, 0.72), wood);
-    }
     c *= 1.0 - 0.38 * uWet;
     if (uSnow > 0.0) c = mix(c, vec3(0.84, 0.87, 0.92), uSnow * mix(0.55, 0.96, drift(p.xz)));
     return c * realLight(n, vis, 1.0);
@@ -1921,8 +1943,9 @@ const TERRAIN_FRAG = /* glsl */`
   uniform float uFoto, uFotoGround;
   uniform sampler2D uVegTex;
   uniform vec2 uVegN, uVegOrigin;
-  uniform float uVegCell, uVegOn;
+  uniform float uVegCell, uVegOn, uLeafy;
   uniform float uNight, uHgtShow;
+  float woodsHere = 0.0;                                        // how much of a wood the mapped green is here
   // uHgt and the shadow walk are shared with FRAG by SHADOW_GLSL, included below.
   uniform float uShade, uKind;   // uKind: 0 ground, 1 wall, 2 water
   ${GRID_GLSL}
@@ -1974,10 +1997,19 @@ const TERRAIN_FRAG = /* glsl */`
           // A town's grass: worn and dry in patches, never one green.
           float worn = 0.45 * wNoise(vWorld.xz / 23.0) + 0.35 * wNoise(vWorld.xz / 5.3 + 3.0) + 0.20 * wNoise(vWorld.xz / 1.1);
           vec3 turf = mix(vec3(0.044, 0.064, 0.020), vec3(0.098, 0.099, 0.046), smoothstep(0.25, 0.80, worn));
-          turf *= clamp(dot(vg.rgb, vec3(0.2126, 0.7152, 0.0722)) / 0.27, 0.55, 1.15);
-          turfHere = vg.a * uReal * (1.0 - smoothstep(700.0, 2200.0, length(eye)));
+          turf *= mix(0.95, clamp(dot(vg.rgb, vec3(0.2126, 0.7152, 0.0722)) / 0.27, 0.55, 1.15), vg.a);
+          turfHere = vg.a * uReal;
           c = mix(c, turf, turfHere);
+          // Gardens between the houses, on no map: where the photograph's mean is green, in patches (web/canopy.js gardenShare).
+          vec3 seen = pow(photoGround.rgb, vec3(1.0 / 2.2));
+          float top = max(0.01, max(seen.r, seen.b)), share = clamp((seen.g / top - 0.95) / 0.07, 0.0, 1.0) * clamp((0.408 - max(top, seen.g)) / 0.063, 0.0, 1.0);
+          float plot = 0.55 * wNoise(vWorld.xz / 19.0) + 0.45 * wNoise(vWorld.xz / 6.5 + 7.0);
+          float garden = (1.0 - vg.a) * uReal * smoothstep(-0.05, 0.05, share * 1.1 - 0.02 - plot * 0.8);
+          c = mix(c, turf, garden);
+          turfHere = max(turfHere, garden);
+          woodsHere = vg.a * (1.0 - smoothstep(0.13, 0.22, dot(vg.rgb, vec3(0.2126, 0.7152, 0.0722)))) * uReal;
         }
+        if (woodsHere > 0.01) c = crowns(c, vWorld, length(eye));
         vec3 nG = normalize(vNormal);
         float lit = sunShadow(vWorld, nG);
         if (uReal > 0.0) real = underCarpet(vWorld.xz) ? realStreet(c, vWorld, nG, lit, eye) : realGround(c, vWorld, nG, lit, length(eye));
@@ -2043,6 +2075,7 @@ async function loadPhotoColours() {
     };
     uniforms.uRoof.value = mk(photos.roof);
     uniforms.uGround.value = mk(photos.ground);
+    if (TERRAIN) { landIn.photo = { ...photos.ground, x0: TERRAIN.x0, z0: TERRAIN.z0, cell: TERRAIN.cell }; plantGardens(); }
     uniforms.uFoto.value = looks.current === 'foto' ? 1 : 0;
     uniforms.uFotoGround.value = uniforms.uFoto.value && fotoGroundOn() ? 1 : 0;
   } catch (e) {
@@ -2058,9 +2091,8 @@ async function loadPhotoColours() {
 // permission), so a city without them must not spend a frame, a request or a 404 on the feature.
 let clipmap = null, clipTried = false;
 const clipWanted = () => looks.current === 'foto' && uniforms.uFoto.value > 0.5;
-// An idle map sets frameDue to Infinity (the scheduler's sleep); a tile that arrives has to wake it, or the canvas it
-// was drawn into never reaches the GPU. invalidate() alone only raises the rate of a frame that is already due.
-const wakeClipmap = () => { frameDue = -1; invalidate(); };
+// A tile that arrives has to wake an idle map, or the canvas it was drawn into never reaches the GPU.
+const wakeClipmap = () => invalidate();
 async function loadClipmap() {
   // ?ortho=/data/ortho/ points a probe at tiles that are not published; data/current.json's ortho.base is the deploy
   const base = new URLSearchParams(location.search).get('ortho') || current.ortho?.base;
@@ -3736,7 +3768,10 @@ function setLayer(L) {
   renderPanel(); drawHist();
 }
 
+document.querySelector('.modes [data-real]').onclick = () => { if (playing) stopPlay(); setReal(true); };
+document.querySelector('.grow-open').onclick = () => { setReal(false); startPlay(); playBtn.focus({ preventScroll: true }); };
 document.querySelectorAll('.modes button[data-mode]').forEach(b => b.onclick = () => {
+  if (realOn()) setReal(false);
   uniforms.uMode.value = +b.dataset.mode;
   // Only the period legend can show a period alone: any other mode lets go of it, so the map (uMask also applies in
   // Floors), the legend and the count agree.
@@ -4527,7 +4562,7 @@ addEventListener('keydown', e => {
 const boarding = makeBoarding({ T, esc, rows: () => (trams?.on ? trams.boarding().map(r => ({ ...r, colour: lineInk(r.colour) })) : []), board: trip => startRide({ trip }),
   at: () => (camera.position.distanceTo(controls.target) < 2500 ? controls.target : { x: 0, z: 0 }),
   source: () => ({ live: !!trams?.live, time: trams?.liveAt ? new Date(trams.liveAt * 1000).toLocaleTimeString(LANG === 'hr' ? 'hr-HR' : 'en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Zagreb' }) : '' }),
-  wakes: () => trams?.wakes() ?? null });
+  loading: () => !trams && !tramsFailed, wakes: () => trams?.wakes() ?? null, home: document.querySelector('.home-acts') });
 function stepBoatTip() {
   const t = boatTip.shown;
   if (!t) return;
@@ -4551,7 +4586,7 @@ function resize() {
 addEventListener('resize', resize);
 function applyStaticText() {
   document.documentElement.lang = LANG;
-  document.querySelector('.dek').textContent = config.subtitle?.[LANG] || config.subtitle?.en || '';
+  document.querySelector('.dek').textContent = T('ui.dek');
   const labSummary = document.getElementById('lab-spec-summary');
   if (labSummary) labSummary.textContent = labSpecification(config, T);
   document.querySelector('meta[name="description"]')?.setAttribute('content', T('ui.description'));
@@ -4772,23 +4807,34 @@ scene.add(sky.mesh);
 // Plaster, stone and glass under the light over Zagreb now, or the colours of the periods: uReal dissolves between the
 // two. The facades' atlas (200 KB) is fetched the first time it is asked for.
 const REAL_KEY = 'zagreb-real';
-let realWant = 0, facadesAsked = false, armsRoof = null;
+let realWant = 0, facadesAsked = false, armsRoof = null, dolac = null;
 const realOn = () => realWant === 1;
+// The map opens as the city is, unless the visitor last looked at it by year or the address asks for something that
+// only the coloured map shows. ?real=1 and ?real=0 say it outright.
+const COLOURED = ['layer', 'theme', 'photos', 'scene', 'hgtshow'];
+function opensReal() {
+  if (QUERY.has('real')) return QUERY.get('real') !== '0';
+  if (COLOURED.some(k => QUERY.has(k))) return false;
+  try { return localStorage.getItem(REAL_KEY) !== '0'; } catch { return true; }
+}
 function setReal(on, { remember = true, now = false } = {}) {
   realWant = on ? 1 : 0;
   if (on && !facadesAsked) {
     facadesAsked = true;
-    loadFacades(THREE, 'models/', uniforms, { size: phone.matches ? 256 : 512, anisotropy: Math.min(8, renderer.capabilities.getMaxAnisotropy()) })
-      .then(() => invalidate(300)).catch(optional('The facades'));
+    // at the start the plain city comes first, its facades with the rest that can wait
+    afterReveal.add('looksOfReal', () => Promise.all([loadFacades(THREE, 'models/', uniforms, { size: phone.matches ? 256 : 512, anisotropy: Math.min(8, renderer.capabilities.getMaxAnisotropy()) })
+      .then(() => arrive(300)).catch(optional('The facades')),
     getJson('models/wall-kinds.json').then(k => {
       seenLooks = readLooks(k);
       dressTiles();
       armsRoof = makeArmsRoof({ THREE, uniforms, glazed: k.glazed }); scene.add(armsRoof.mesh);
-    }).catch(optional('The looks'));
+      dolac = makeDolac({ THREE, uniforms }); scene.add(dolac.mesh);
+    }).catch(optional('The looks'))]));
   }
   if (now || calm.matches) uniforms.uReal.value = realWant;
   document.body.classList.toggle('real', realOn());
-  document.querySelectorAll('[data-real]').forEach(b => b.setAttribute('aria-pressed', String((b.dataset.real === '1') === realOn())));
+  document.querySelector('.modes [data-real]').setAttribute('aria-pressed', String(realOn()));
+  document.querySelectorAll('.modes [data-mode]').forEach(b => b.setAttribute('aria-pressed', String(!realOn() && +b.dataset.mode === uniforms.uMode.value)));
   if (remember) try { localStorage.setItem(REAL_KEY, realOn() ? '1' : '0'); } catch {}
   syncDaylight();
   invalidate(900);
@@ -4833,7 +4879,7 @@ function stepLife(now) {
     lifeAsked = true;
     makeStreet({ THREE, renderer, scene, uniforms, surfaceAt, ways: roads.ways, pts: roads.points, trams: () => trams,
       before: tilesAsDepth, after: tilesAsDrawn, small: phone.matches })
-      .then(l => { life = l; invalidate(300); }).catch(optional('The life in the streets'));
+      .then(l => { life = l; arrive(300); }).catch(optional('The life in the streets'));
   }
   life?.step(now, camera, ride ? camera.position : controls.target, { shown: want, riding: ride ? { trip: ride.trip, seat: ride.seat ?? -1 } : null });
 }
@@ -4882,6 +4928,7 @@ looks.atmospheres.subscribe(kind => {
 });
 pageLookOnly(); // applyLook takes over, the page's own colours included
 looks.subscribe(applyLook);
+looks.subscribe(() => { if (realOn()) setReal(false); });   // a palette is picked to be seen
 
 applyStaticText();
 renderPanel();
@@ -4911,6 +4958,8 @@ async function loadTrees() {
     v.setSeason(Number(QUERY.get('month')) || undefined);
     v.setWind(QUERY.get('wind') === '0' || calm.matches ? 0 : undefined);
     syncVegNight();
+    plantGardens();
+    arrive(600);
     if (vegDebug) vegDebug.textContent = `veg: ${v.trees.toLocaleString()} trees, ${v.triangles.toLocaleString()} green tris, ${v.on ? 'ON' : 'OFF'}`;
   } catch (error) {
     if (vegDebug) vegDebug.textContent = `veg: FAILED ${error && error.message ? error.message : error}`;
@@ -4921,17 +4970,25 @@ async function loadTrees() {
 // ?tram=0 turns it off. They show by the boats' rule (boatsShown): at Today only, never while the years play or in a
 // story. No tram ran in 1850.
 const tramsOn = new URLSearchParams(location.search).get('tram') !== '0';
-const tramsShown = () => !!trams && boatsShown({ on: tramsOn, year: uniforms.uYear.value, yearMax: config.yearMax, playing,
+const tramsTime = () => boatsShown({ on: tramsOn, year: uniforms.uYear.value, yearMax: config.yearMax, playing,
   story: document.body.classList.contains('scene-on') });
+const tramsShown = () => !!trams && tramsTime();
+let tramsFailed = false;
+// The button is there from the start, so nothing moves under a finger when the trams come in; its sheet says so.
+const offerRide = () => boarding.show(!ride && (trams ? tramsShown() : !tramsFailed && tramsTime()));
+offerRide();
 async function loadTrams() {
   try {
     trams = await makeTrams({ THREE, base: TRAMS_DATA, scene, camera, surfaceAt, uniforms, on: tramsOn });
     window.__trams = () => trams;      // a dev hook: what the layer drew and what is under a point, for probes
     trams.setNight(!!uniforms.uNight.value);   // unlit materials glow in the Night mode without this
     trams.step(tramsShown());
+    arrive(300);
   } catch (error) {
+    tramsFailed = true;
     console.warn('The trams did not load.', error);
   }
+  offerRide();
 }
 // The streets (pipeline/s17_zagreb_roads.py): 95,754 ways and 5,821 lamps, laid under the buildings, and lit in the
 // Night mode. Their mesher is web/roads-worker.js (#27): it needs the terrain's (t, cut) texture to pin every
@@ -4946,6 +5003,8 @@ async function startRoads(baseGrid) {
     window.__roads = () => roads;
     roads.setNight(!!uniforms.uNight.value);
     console.log('streets', roads.drawn);
+    plantGardens();
+    arrive(300);
   } catch (error) {
     console.warn('The streets did not load.', error);
   }
@@ -5073,7 +5132,7 @@ if (new URLSearchParams(location.search).has('debug')) {
 }
 
 let frame = 0;
-let frameDue = -1, weatherMoved = false, lastDueAt = 0;   // #23 scheduling: timestamps belong to drawn frames
+let weatherMoved = false, lastDueAt = 0, due = 0;   // #23 scheduling: timestamps belong to drawn frames; due counts them, for the steps only some need
 // One drawn scene: the dome is the background at every distance, so it takes the camera's place before the draw.
 // The loop and a capture both come through here; a direct renderer.render would draw the dome where the last frame
 // left it, and a camera that moved since then (the home view's flight) would lose its sky.
@@ -5082,6 +5141,7 @@ function drawScene() {
   layCarpet();
   castShadows();
   armsRoof?.step(camera);
+  dolac?.step(camera);
   // From a seat the city wears no pins: the marks, names and years of the map step aside for the draw alone.
   const marks = ride ? [labelGroup, plaqueGroup, facts?.group, metroLayer?.group, roofYears?.group].filter(g => g?.visible) : [];
   for (const g of marks) g.visible = false;
@@ -5092,6 +5152,7 @@ renderer.setAnimationLoop(now => {
   frame++;
   const dt = lastFrameAt ? (now - lastFrameAt) / 1000 : 0;
   if (lastFrameAt) { frameMs.push(now - lastFrameAt); if (frameMs.length > 60) frameMs.shift(); }
+  if (drew) { drawnMs += (now - lastFrameAt - drawnMs) * 0.5; drew = false; }   // what a drawn frame costs this device
   lastFrameAt = now;
 
   // The cheap steps: they move the camera or the compass only, and cost a handful of microseconds.
@@ -5135,15 +5196,25 @@ renderer.setAnimationLoop(now => {
   // The rate decision (#23): how often what is drawn actually changes.
   const fast = now < dirtyUntil || playing || (typeof flight !== 'undefined' && !!flight) ||
     (typeof reliefTween !== 'undefined' && !!reliefTween) || !!ride || postcard.on || uniforms.uReal.value !== realWant;
+  // While the city loads, a slow device draws a quarter of the time and loads for the rest; a fast one never notices.
+  const loading = !settled || loaded < config.tiles.length, steady = drawnMs < 40 ? 0 : Math.min(6000, 4 * drawnMs);
   let tier;
-  if (fast) tier = 0;
-  else if (loaded < config.tiles.length && (weatherMoved || life?.busy)) tier = mapRevealed ? Math.min(500, Math.max(33, 3 * Math.max(...frameMs.slice(-6)))) : Infinity;   // the city first
+  if (fast || (!loading && now < arrivedUntil)) tier = 0;
+  else if (loading && now < arrivedUntil) tier = steady;
+  else if (loading && (weatherMoved || life?.busy)) tier = mapRevealed ? Math.max(33, steady) : Infinity;   // the city first
   else if (weatherMoved) tier = 33;              // snow falls, rain runs, the water shimmers: 30 fps
   else if (life?.busy && !calm.matches) tier = 33;   // people walk past: 30 fps
   else if (trams && tramsShown() && trams.inView(camera)) tier = 50;   // a tram in frame keeps 20 fps
   else tier = Infinity;                          // a still map changes nothing: 0 fps, the GPU idles
-  if (now < frameDue) { stepHoverTips(); return; }   // a rest: nothing drawn changes until the next due frame
+  if (now < frameDue) {   // a rest: nothing drawn changes until the next due frame, unless a tram has come into the view
+    stepHoverTips();
+    if (frameDue === Infinity && frame % 60 === 0 && trams && tramsShown()) { trams.step(true); if (trams.inView(camera)) frameDue = -1; }
+    return;
+  }
   frameDue = now + tier;
+  drew = true;
+  due++;
+  const last = tier === Infinity;   // the map comes to rest with this frame: what is stepped only now and then is stepped now
   if (!quality.locked) quality.frame(now);   // drawn frames only: the ladder judges real cadence, not an idling vsync
   const dueDt = lastDueAt ? (now - lastDueAt) / 1000 : dt;   // the dt a due-frame step actually spans
   lastDueAt = now;
@@ -5155,15 +5226,15 @@ renderer.setAnimationLoop(now => {
   weatherMoved = weather.kind !== 'none';
   // A name is sized and placed from that same distance, so a ride (stepRide) borrows the app's closest zoom, which is
   // the street view the ride is.
-  if (frame % 6 === 0) { updateLabels(ride ? controls.minDistance : dist); updatePlaqueMarkers(); updateMetro(dist); stepPick(); }
-  if (frame % 6 === 3) roofYears?.update();
-  if (monuments && frame % 20 === 9) { monuments.place(); monuments.group.visible = monumentsOn && !faintOn && !document.body.classList.contains('scene-on'); }
+  if (last || due % 6 === 0) { updateLabels(ride ? controls.minDistance : dist); updatePlaqueMarkers(); updateMetro(dist); stepPick(); }
+  if (last || due % 6 === 3) { roofYears?.update(); facts?.step(); }
+  if (monuments && (last || due % 20 === 9)) { monuments.place(); monuments.group.visible = monumentsOn && !faintOn && !document.body.classList.contains('scene-on'); }
   roofYears?.step(dueDt);
   ferries?.step(now / 1000, dist, boatsNow());
   veg?.near(ride ? camera.position : controls.target, camera, ride ? 0 : dist);
   veg?.step(dueDt);       // the Sljeme cable car's cabins along the mapped line
   if (!ride) trams?.step(tramsShown());   // the trams: the timetable now, or ZET's live position where the feed has one
-  if (frame % 30 === 0) boarding.show(!ride && tramsShown());
+  if (last || due % 30 === 0) offerRide();
   stepLife(now);               // people and cars, on the pavements and streets round the eye
   facts?.setYear(uniforms.uYear.value);   // an event appears once the timeline reaches its year
   if (playing) {
@@ -5220,14 +5291,16 @@ function applyHover(x, y, gid) {
 
 // History scenes (web/scene-player.js): the Stories button and ?scene=<id>, both only with FEATURES.scenes. The year goes through the timeline's own
 // setHandle, the from-handle first to rest so the to-handle can reach the scene's year.
+setReal(opensReal(), { remember: false, now: true });
+let storyReal = false;                 // the look a story gives back: it is told in the colours of the years
 const scenePlayer = mountScenePlayer({ THREE, scene: storyGroup, faint: setFaint, camera, controls, origin: config.origin, surfaceAt, calm,
   lang: () => LANG, setLang: FEATURES.lang ? setLang : null, stopFlight: () => { flight = null; },
   layers: list => { storyLayers = new Set(list); if (metroLayer) metroLayer.group.visible = metroShown();
     updateMetro(camera.position.distanceTo(controls.target)); },
   button: document.querySelector('.stories-open'), enabled: !!FEATURES.scenes,
-  year: { save: () => [uniforms.uYearFrom.value, uniforms.uYear.value],
+  year: { save: () => { storyReal = realOn(); if (storyReal) setReal(false, { remember: false }); return [uniforms.uYearFrom.value, uniforms.uYear.value]; },
     set: y => { stopPlay(); setHandle('uYearFrom', FROM_REST); setHandle('uYear', y); },
-    restore: ([from, to]) => { stopPlay(); uniforms.uYearFrom.value = from; uniforms.uYear.value = to; drawHist(); } } });
+    restore: ([from, to]) => { stopPlay(); uniforms.uYearFrom.value = from; uniforms.uYear.value = to; drawHist(); if (storyReal) setReal(true, { remember: false }); } } });
 
 window.__dbg = { get veg() { return veg; }, get facts() { return facts; }, pinFact, setFacts, setSun,
   get sun() { return sunState; }, applySunMode, get sunMode() { return sunMode; },
@@ -5252,7 +5325,7 @@ window.__dbg = { get veg() { return veg; }, get facts() { return facts; }, pinFa
     flying: clipmap.flying.size, cached: clipmap.bitmaps.size,
     indexBytes: clipmap.index.bytes, tileBytes: clipmap.index.levels.reduce((n, l) => n + l.bytes, 0), credit: clipmap.index.credit } : null),
   clipTilesOn: () => clipWanted(),
-  rate: () => (performance.now() < dirtyUntil || playing || (typeof flight !== 'undefined' && !!flight) ||
+  rate: () => (performance.now() < Math.max(dirtyUntil, arrivedUntil) || playing || (typeof flight !== 'undefined' && !!flight) ||
     (typeof reliefTween !== 'undefined' && !!reliefTween) || !!ride || postcard.on) ? 60
     : weatherMoved ? 30 : (trams && tramsShown() && trams.inView(camera)) ? 20 : 0,
   rendered: () => renderer.info.render.frame,

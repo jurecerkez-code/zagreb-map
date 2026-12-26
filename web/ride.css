@@ -1,14 +1,12 @@
 /* The tram ride (web/ride-hud.js, web/boarding.js): the button on the map, the sheet of trams, and the few things a
    passenger reads over the street. Dark glass in every look, since what lies under it is always the city itself. */
-.board-open { position: fixed; z-index: 9; left: 50%; bottom: calc(env(safe-area-inset-bottom, 0px) + 118px); transform: translateX(-50%);
-  display: inline-flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 24px 0 18px; border: 0; border-radius: 999px; cursor: pointer;
+.board-open { display: inline-flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 24px 0 18px; border: 0; border-radius: 999px; cursor: pointer;
   background: #1450b4; color: #fff; font: 700 16px/1 var(--font, inherit); letter-spacing: -.005em;
   box-shadow: 0 0 0 1px rgba(255, 255, 255, .22) inset, 0 8px 28px rgba(6, 16, 50, .42); transition: background .15s, transform .15s; }
 .board-open[hidden] { display: none; }
 .board-open svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-.board-open:hover { background: #1a60d2; transform: translateX(-50%) translateY(-1px); }
+.board-open:hover { background: #1a60d2; transform: translateY(-1px); }
 .board-open:focus-visible, .ride-hud button:focus-visible, .ride-exit:focus-visible, .board button:focus-visible { outline: 3px solid #ffd34d; outline-offset: 2px; }
-.scene-on .board-open, .postcard-on .board-open, .walk-on .board-open { display: none; }
 
 .board { width: min(520px, calc(100vw - 24px)); }
 .board h2 { margin: 0 40px 4px 0; font-size: 22px; line-height: 1.2; }
@@ -31,7 +29,7 @@
 
 /* While riding the map's own furniture is put away; the sources stay, small. */
 .riding .masthead, .riding .modes, .riding .search, .riding .corner, .riding .panel, .riding .timeline, .riding .howto, .riding .veil, .riding .quest,
-.riding .crosshair, .riding .board-open { display: none !important; }
+.riding .crosshair { display: none !important; }
 .riding #scene { cursor: grab; touch-action: none; }
 .riding #scene:active { cursor: grabbing; }
 .riding .credits { bottom: calc(env(safe-area-inset-bottom, 0px) + 4px); right: 10px; opacity: .72; font-size: 10px; }
@@ -86,7 +84,6 @@
 .ride-exit[hidden] { display: none; }
 
 @media (max-width: 760px) {
-  .board-open { bottom: calc(env(safe-area-inset-bottom, 0px) + 216px); }
   .ride-hud { bottom: calc(env(safe-area-inset-bottom, 0px) + 24px); padding: 0 8px; }
   .ride-bar { flex-direction: column; align-items: stretch; gap: 6px; width: 100%; padding: 10px; }
   .ride-tools { justify-content: space-between; }

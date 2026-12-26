@@ -44,6 +44,7 @@
 <link rel="stylesheet" href="styles.css">
 <link rel="stylesheet" href="scene-player.css">
 <link rel="stylesheet" href="zagreb-lab.css">
+<link rel="stylesheet" href="home.css">
 <link rel="stylesheet" href="ride.css">
 </head>
 <body>
@@ -56,21 +57,16 @@
 
 <header class="masthead">
   <div>
-    <p id="lab-code" data-i18n="ui.lab.city">GRAD ZAGREB · ZG3D 2022 · LOD2.2</p>
     <h1>Zagreb</h1>
     <p class="dek">Zagreb, building by building · zgradu po zgradu</p>
-    <div id="lab-spec" class="lab-spec" aria-label="Zagreb Lab worksheet specification">
-      <span id="lab-spec-summary"></span><span>ZAGREB LAB · 048</span>
-      <span><b data-i18n="ui.lab.ground">Ground</b> <code>#0B0D33</code></span>
-      <span><b data-i18n="ui.lab.ink">Ink</b> <code>#ECEBF7</code></span>
-      <span><b data-i18n="ui.lab.font">Font</b> <code>Inter</code></span>
-    </div>
   </div>
 </header>
 
-<!-- v1.1 controls (Context layers, Quests, EN/SV) start hidden; app.js shows them when config.features says so. -->
+<!-- The two looks of the map (app.js setReal): the city as it is, or in the colours of its years or floors.
+     v1.1 controls (Context layers, Quests, EN/SV) start hidden; app.js shows them when config.features says so. -->
 <nav class="modes" aria-label="Colour the city by" data-i18n-aria="ui.modes">
-  <button data-mode="0" aria-pressed="true" data-i18n="ui.mode.period">Period</button>
+  <button data-real="1" aria-pressed="false" data-i18n="ui.mode.real">As it is</button>
+  <button data-mode="0" aria-pressed="true" data-i18n="ui.mode.period">By year</button>
   <button data-mode="3" aria-pressed="false" hidden data-i18n="ui.mode.layers">Context layers</button>
   <button data-mode="1" aria-pressed="false" data-i18n="ui.mode.floors">Floors</button>
   <button class="quests-open" aria-haspopup="dialog" hidden><svg viewBox="0 0 24 8" aria-hidden="true"><path d="M1 1l6 6M7 1L1 7M9 1l6 6M15 1L9 7M17 1l6 6M23 1l-6 6"/></svg><span>Quests</span></button>
@@ -114,6 +110,13 @@
     <dialog id="lab-more" class="lab-more" aria-labelledby="lab-more-title">
       <div class="lab-more-head"><h2 id="lab-more-title" data-i18n="ui.lab.more">More</h2><button class="lab-more-close" aria-label="Close" data-i18n-aria="ui.close">×</button></div>
       <div id="lab-more-items" class="lab-more-items"></div>
+      <div id="lab-spec" class="lab-spec" aria-label="Zagreb Lab worksheet specification">
+        <p id="lab-code" data-i18n="ui.lab.city">GRAD ZAGREB · ZG3D 2022 · LOD2.2</p>
+        <span id="lab-spec-summary"></span><span>ZAGREB LAB · 048</span>
+        <span><b data-i18n="ui.lab.ground">Ground</b> <code>#0B0D33</code></span>
+        <span><b data-i18n="ui.lab.ink">Ink</b> <code>#ECEBF7</code></span>
+        <span><b data-i18n="ui.lab.font">Font</b> <code>Inter</code></span>
+      </div>
     </dialog>
     <!-- History scenes (web/scene-player.js): its list drops below the buttons. -->
     <button class="stories-open" aria-haspopup="true" data-i18n="ui.stories">Stories</button>
@@ -154,6 +157,10 @@
   <button class="about-close" aria-label="Close" data-i18n-aria="ui.close">×</button>
   <article id="walks-body"></article>
 </dialog>
+<!-- What to do first: the tram (web/boarding.js puts its button here once the trams are in) and the growth film. -->
+<div class="home-acts">
+  <button type="button" class="grow-open"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5v11l9-5.5z"/></svg><span data-i18n="ui.grow">Watch the city grow</span></button>
+</div>
 <p class="howto">Drag to move. Right-drag or Ctrl-drag to turn. Scroll or press + / − to zoom.</p>
 <!-- The corner credit (Plan 4b, web/credits.js): always shown on a desktop; on a phone it folds to (i) after 5 s. -->
 <div class="credits">

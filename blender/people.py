@@ -345,6 +345,7 @@ def pieces(d: Data, p: dict, atlas: Atlas, wbase: np.ndarray):
     m, fv, fu, uv = tex[p["skin"]], d.base["faceVerts"].reshape(-1, 4), d.base["faceUVs"].reshape(-1, 4), d.base["uvs"].reshape(-1, 2)
     hidden[(region == 1) | ((region == 2) & (v[:, 1] > v[region == 1][:, 1].min() - 0.25))] = False   # the neck runs on into the collar
     show = (~hidden[fv]).any(1) & (fv < 13380).all(1)
+    head = face = None                                           # the first round sets them, the hands borrow them
     for parts, share in (((0, 1, 2), 0.24), ((5, 6), 0.07)):
         k = np.where(show & np.isin(region[fv[:, 0]], parts))[0]
         c = uv[fu[k]].reshape(-1, 2)

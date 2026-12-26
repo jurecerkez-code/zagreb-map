@@ -1,0 +1,93 @@
+/* The first screen: the city, and as little over it as it can do with. Two ways to look at it share one frame, so that
+   nothing jumps when they are switched: "As it is" (body.real) has the name, the switch, the tools and two things to do;
+   "By year" adds what years need, the legend, the count and the timeline. Loaded after zagreb-lab.css, whose colours,
+   type and controls it keeps; the worksheet's own labels (its numbers, its ground and ink) are in the More sheet. */
+:root[data-ui] [data-registration]::before, :root[data-ui] .modes::before { display: none; content: none; }
+
+:root[data-ui] .masthead { top: calc(env(safe-area-inset-top, 0px) + 20px); left: 24px; right: auto; width: auto; max-width: min(400px, 34vw); }
+:root[data-ui] .masthead h1 { margin: 0; padding: 0; background: none; font: 650 34px/1 var(--display, Inter), system-ui, sans-serif; letter-spacing: -.035em; text-transform: none; }
+:root[data-ui] .masthead .dek { display: block; max-width: none; margin: 7px 0 0; font: 500 14px/1.4 var(--display, Inter), system-ui, sans-serif; }
+:root[data-ui="lab"] .masthead h1, :root[data-ui="lab"] .masthead .dek, .real .masthead h1, .real .masthead .dek { color: #fff; text-shadow: 0 1px 3px rgba(5, 8, 30, .55), 0 0 18px rgba(5, 8, 30, .45); }
+
+:root[data-ui] .modes { top: calc(env(safe-area-inset-top, 0px) + 18px); padding: 4px; border: 1px solid var(--ui-line); border-radius: 999px; background: var(--ui-glass);
+  -webkit-backdrop-filter: blur(14px) saturate(140%); backdrop-filter: blur(14px) saturate(140%); }
+:root[data-ui] .modes button { min-height: 38px; padding: 0 18px; border: 0; background: transparent; color: var(--ui-fg); font: 600 14px/1 var(--display, Inter), system-ui, sans-serif; letter-spacing: 0; text-transform: none; }
+:root[data-ui] .modes button:hover { background: var(--surface-overlay); }
+:root[data-ui] .modes button[aria-pressed="true"] { background: var(--ui-fg); color: var(--ui-bg); }
+
+/* The tools stand on the same spot in both looks; the count hangs under them. */
+:root[data-ui] .corner { top: calc(env(safe-area-inset-top, 0px) + 18px); right: 24px; flex-direction: column-reverse; gap: 10px; }
+:root[data-ui="lab"] .corner .buttons { gap: 2px; padding: 4px; border-radius: 999px; }
+:root[data-ui="lab"] .corner .buttons > button { width: auto; min-width: 42px; min-height: 38px; padding: 0 13px; gap: 7px; border: 0; border-radius: 999px; background: transparent;
+  font: 600 14px/1 var(--display), system-ui, sans-serif; letter-spacing: 0; text-transform: none; }
+:root[data-ui="lab"] .corner .buttons > button:hover { background: var(--surface-overlay); }
+:root[data-ui="lab"] .corner .buttons > button[aria-expanded="true"] { background: var(--ui-fg); color: var(--ui-bg); }
+:root[data-ui="lab"] .corner .buttons > button svg { width: 17px; height: 17px; }
+:root[data-ui="lab"] .corner .buttons > .lab-more-open { padding: 0 11px; }
+:root[data-ui="lab"] .corner .tally { padding: 11px 16px; background: var(--ui-glass); text-align: right; }
+:root[data-ui="lab"] .corner .tally::before, :root[data-ui="lab"] .corner .tally::after { display: none; }
+:root[data-ui="lab"] .corner .tally-year { font-size: 40px; font-weight: 300; line-height: 1; }
+:root[data-ui="lab"] .corner .tally-year.named { font-size: 22px; font-weight: 500; line-height: 1.12; max-width: 13em; }
+:root[data-ui="lab"] .corner .tally-count { margin-top: 4px; font-size: 14px; }
+:root[data-ui="lab"] #count { font: 600 14px/1.4 var(--display), system-ui, sans-serif; color: var(--ui-fg); }
+
+:root[data-ui="lab"] .panel { top: calc(env(safe-area-inset-top, 0px) + 104px); left: 24px; width: min(312px, calc(100vw - 48px)); max-height: calc(100dvh - 104px - 150px); }
+:root[data-ui="lab"] .panel.collapsed { width: auto; }
+:root[data-ui="lab"] .panel .swatches { gap: 2px; }
+:root[data-ui="lab"] .panel .swatch { padding: 7px 8px; border-color: transparent; background: transparent; }
+:root[data-ui="lab"] .panel .swatch[aria-pressed="true"] { border-color: transparent; background: transparent; }
+:root[data-ui="lab"] .panel .swatch:hover { background: var(--ui-surface); }
+:root[data-ui="lab"] .panel .swatch.unknown::after { display: none; }
+:root[data-ui="lab"] .veil-top { height: 128px; background: linear-gradient(rgba(8, 10, 34, .58), rgba(8, 10, 34, .26) 55%, transparent); }
+:root[data-ui="lab"] .veil-bottom { height: 170px; background: linear-gradient(transparent, rgba(8, 10, 34, .5)); }
+
+/* The two things to do first: get on a tram, and watch the city grow. */
+.home-acts { position: fixed; z-index: 9; left: 50%; bottom: calc(env(safe-area-inset-bottom, 0px) + 34px); transform: translateX(-50%); display: flex; align-items: center; gap: 10px; }
+.grow-open { display: inline-flex; align-items: center; gap: 9px; min-height: 48px; padding: 0 20px 0 16px; border: 1px solid rgba(255, 255, 255, .2); border-radius: 999px; cursor: pointer;
+  background: rgba(11, 13, 51, .74); color: #fff; font: 600 15px/1 var(--font, inherit); white-space: nowrap; -webkit-backdrop-filter: blur(14px) saturate(140%); backdrop-filter: blur(14px) saturate(140%); }
+.grow-open:hover { background: rgba(30, 35, 96, .86); }
+.grow-open svg { width: 14px; height: 14px; fill: currentColor; }
+.grow-open:focus-visible { outline: 3px solid #ffd34d; outline-offset: 2px; }
+body:not(.real) .grow-open { display: none; }
+body:not(.real) .home-acts { left: 352px; bottom: calc(env(safe-area-inset-bottom, 0px) + 122px); transform: none; }
+
+.real .panel, .real .timeline, .real .tally, .real .layers-open { display: none !important; }
+.real .veil-bottom { height: 120px; }
+.real .credits { bottom: calc(env(safe-area-inset-bottom, 0px) + 10px); right: 12px; }
+.real .credit-line { background: none; color: rgba(255, 255, 255, .86); text-shadow: 0 1px 3px rgba(5, 8, 30, .8); }
+.real .credit-line a { color: inherit; }
+.real .howto { right: auto; left: 24px; bottom: calc(env(safe-area-inset-bottom, 0px) + 12px); max-width: 27vw; padding: 0; background: none; color: rgba(255, 255, 255, .9); font-size: 13px; line-height: 1.4;
+  text-shadow: 0 1px 3px rgba(5, 8, 30, .8); }
+
+/* The worksheet's own specification, at the foot of the More sheet. */
+:root[data-ui] .lab-spec { display: flex; flex-wrap: wrap; gap: 2px 12px; max-width: none; margin: 14px 0 0; padding: 10px 2px 0; border-top: 1px solid var(--ui-line); border-radius: 0; background: none; color: var(--ui-muted); font: 400 12px/1.5 var(--mono); text-transform: none; }
+:root[data-ui] .lab-spec #lab-code { flex: 1 0 100%; padding: 0; background: none; color: inherit; font: inherit; letter-spacing: 0; text-transform: none; }
+
+@media (max-width: 1180px) {
+  body:not(.real) .home-acts { display: none; }
+  :root[data-ui="lab"] .corner .buttons > button .lab-control-label, :root[data-ui="lab"] .corner .buttons > .look-open > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  :root[data-ui="lab"] .corner .buttons > button { padding: 0 11px; }
+}
+@media (max-width: 900px) and (min-width: 721px) {
+  :root[data-ui] .masthead .dek { display: none; }
+}
+@media (max-width: 720px) {
+  :root[data-ui] .masthead { top: calc(env(safe-area-inset-top, 0px) + 18px); left: 14px; max-width: none; }
+  :root[data-ui] .masthead h1 { font-size: 28px; }
+  :root[data-ui] .masthead .dek { display: none; }
+  :root[data-ui] .corner { top: calc(env(safe-area-inset-top, 0px) + 10px); right: 10px; }
+  :root[data-ui="lab"] .corner .buttons > button { min-width: 44px; min-height: 44px; padding: 0 10px; }
+  :root[data-ui="lab"] .corner .tally { margin-top: 62px; padding: 8px 12px; }
+  :root[data-ui="lab"] .corner .tally-year { font-size: 26px; }
+  :root[data-ui="lab"] .corner .tally-year.named { font-size: 17px; }
+  :root[data-ui] .modes { top: calc(env(safe-area-inset-top, 0px) + 72px); right: 10px; bottom: auto; left: 10px; max-width: none; transform: none; }
+  :root[data-ui] .modes button { flex: 1 1 0; min-height: 44px; padding: 0 8px; }
+  :root[data-ui="lab"] .panel { top: auto; right: 10px; left: 10px; width: auto; bottom: calc(env(safe-area-inset-bottom, 0px) + 104px); max-height: 50dvh; }
+  .home-acts { right: 10px; bottom: calc(env(safe-area-inset-bottom, 0px) + 44px); left: 10px; flex-direction: column; align-items: stretch; transform: none; }
+  .home-acts > button { justify-content: center; min-height: 52px; }
+  body:not(.real) .home-acts { display: none; }
+  .real .credits { top: auto !important; right: 10px; bottom: calc(env(safe-area-inset-bottom, 0px) + 6px); left: 10px; }
+  .real .credit-line { font-size: 10px; line-height: 1.3; }
+}
+/* While something else has the screen. */
+.riding .home-acts, .scene-on .home-acts, .postcard .home-acts { display: none; }

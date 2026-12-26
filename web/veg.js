@@ -14,6 +14,7 @@ import { gunzip } from './gz.js';
 export { gunzip } from './gz.js';
 import { REAL_GLSL, SHADOWMAP_GLSL, STILL_LAYER } from './real.js';
 import { makeTrees, KINDS, VIEWS } from './trees.js';
+import { makeCanopy } from './canopy.js';
 
 // The trees' seasons (#33): the crown keeps the look's own colour and takes a hue shift on top, month by month. Every
 // tint's Rec. 709 luminance is at or above 1, so a season can never darken the picture — the picture gate holds mean
@@ -29,6 +30,7 @@ export const seasonOf = month => SEASONS.find(s => s.months.includes(Number(mont
 // How much the crowns lean at the top in a full wind (fraction of the canopy's own width): a few tenths of a metre,
 // enough to read as moving leaves at 400 m and nothing at 20 km.
 export const WIND = 0.35;
+const BLOCK = 5000;               // metres of a block of trees drawn, or left out, as one
 
 export const VEG_COLOURS = {
   arg: {
@@ -165,7 +167,7 @@ export async function makeVeg({ THREE, renderer = null, base, scene, uniforms, o
     tex.generateMipmaps = true;
     return tex;
   }
-  const treeMat = new THREE.ShaderMaterial({
+  const treeShader = {
     defines: { MSAA: renderer?.getContextAttributes?.().antialias ? '1.0' : '0.0' },
     uniforms: { ...uniforms, uTex: { value: treeSprite() }, uTint: { value: new THREE.Color(0xffffff) },
       uSeason: { value: new THREE.Vector3(1, 1, 1) }, uBare: { value: 0 }, uWind: { value: WIND }, uTime: { value: 0 },
@@ -242,9 +244,11 @@ export async function makeVeg({ THREE, renderer = null, base, scene, uniforms, o
           // The picture of a grown tree (web/trees.js): twigs that let the street through.
           vec2 cell = vec2(${KINDS}.0, ${VIEWS}.0), q = clamp(vUv, 0.004, 0.996);
           vec4 t = mix(texture2D(uShot, (vec2(vShot.x, vShot.y) + q) / cell), texture2D(uShot, (vec2(vShot.x, vShot.y + 1.0) + q) / cell), smoothstep(0.35, 0.65, vShot.z));
-          if (t.a < 0.10) discard;
+          // Far off the twigs are finer than the picture's own pixels: they add up to a brown haze, and never to nothing.
+          float far = smoothstep(120.0, 900.0, length(vWorld - cameraPosition));
+          if (t.a < mix(0.10, 0.05, far)) discard;
           t.rgb /= t.a;
-          cover = min(1.0, t.a * 1.25);
+          cover = min(1.0, t.a * mix(1.25, 2.6, far));
           // Without samples to count (a shadow map, a sharp screen) a fixed grain decides pixel by pixel.
           if (vSunView > 0.5 || MSAA < 0.5) { if (cover < fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))))) discard; cover = 1.0; }
           vec3 n = normalize(vN);
@@ -260,39 +264,50 @@ export async function makeVeg({ THREE, renderer = null, base, scene, uniforms, o
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`,
-  });
+  };
   // Twigs thinner than a pixel cover a part of it: the multisampled canvas counts them (alpha to coverage), and the page
   // behind the canvas never shows through.
-  Object.assign(treeMat, { alphaToCoverage: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.ZeroFactor,
+  const treeMaterial = uniforms => Object.assign(new THREE.ShaderMaterial({ ...treeShader, uniforms }), { alphaToCoverage: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.ZeroFactor,
     blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor });
+  const treeMat = treeMaterial(treeShader.uniforms);
   const plane = new THREE.PlaneGeometry(1, 1);
-  const treeGeo = new THREE.InstancedBufferGeometry();
-  treeGeo.index = plane.index;
-  treeGeo.setAttribute('position', plane.getAttribute('position'));
-  treeGeo.setAttribute('uv', plane.getAttribute('uv'));
   const offsets = new Float32Array(nTrees * 3);
   const scales = new Float32Array(nTrees);
   const colors = new Float32Array(nTrees * 3);
-  for (let i = 0; i < nTrees; i++) {
-    offsets[i * 3] = trees[i * 3];
-    offsets[i * 3 + 1] = trees[i * 3 + 1];
-    offsets[i * 3 + 2] = trees[i * 3 + 2];
-    scales[i] = packedScales ? packedScales[i] : 0.88 + ((i * 7) % 11) * 0.028; // v2's persisted display scale
+  const phases = new Float32Array(nTrees);   // #33: each tree's own phase for the wind, so a row does not lean as one card
+  // Block by block, so that only the blocks on the screen are drawn.
+  const blockOf = i => Math.floor((trees[i * 3] + 65536) / BLOCK) * 4096 + Math.floor((trees[i * 3 + 2] + 65536) / BLOCK);
+  const order = Uint32Array.from({ length: nTrees }, (_, i) => i), blocks = Float64Array.from(order, blockOf);
+  order.sort((a, b) => blocks[a] - blocks[b] || a - b);
+  for (let j = 0; j < nTrees; j++) {
+    const i = order[j];
+    offsets.set(trees.subarray(i * 3, i * 3 + 3), j * 3);
+    scales[j] = packedScales ? packedScales[i] : 0.88 + ((i * 7) % 11) * 0.028; // v2's persisted display scale
     const h = 0.86 + ((i * 13) % 17) * 0.0125;          // ... and the same per-tree hue
-    colors[i * 3] = h; colors[i * 3 + 1] = h * 1.04; colors[i * 3 + 2] = h * 0.92;
+    colors[j * 3] = h; colors[j * 3 + 1] = h * 1.04; colors[j * 3 + 2] = h * 0.92;
+    phases[j] = ((i * 2654435761) % 1000) / 1000;
   }
-  treeGeo.setAttribute('iOffset', new THREE.InstancedBufferAttribute(offsets, 3));
-  treeGeo.setAttribute('iScale', new THREE.InstancedBufferAttribute(scales, 1));
-  treeGeo.setAttribute('iColor', new THREE.InstancedBufferAttribute(colors, 3));
-  // #33: each tree's own phase for the wind, so a row does not lean as one card
-  const phases = new Float32Array(nTrees);
-  for (let i = 0; i < nTrees; i++) phases[i] = ((i * 2654435761) % 1000) / 1000;
-  treeGeo.setAttribute('iPhase', new THREE.InstancedBufferAttribute(phases, 1));
-  treeGeo.instanceCount = nTrees;
-  const treeQuads = new THREE.Mesh(treeGeo, treeMat);
-  treeQuads.frustumCulled = false;
-  treeQuads.layers.enable(STILL_LAYER);   // it casts a shadow (web/real.js)
-  group.add(treeQuads);
+  for (let a = 0; a < nTrees;) {
+    let b = a;
+    const box = new THREE.Box3(), p = new THREE.Vector3();
+    for (; b < nTrees && blocks[order[b]] === blocks[order[a]]; b++) box.expandByPoint(p.fromArray(offsets, b * 3));
+    const geo = new THREE.InstancedBufferGeometry();
+    geo.index = plane.index;
+    geo.setAttribute('position', plane.getAttribute('position'));
+    geo.setAttribute('uv', plane.getAttribute('uv'));
+    for (const [name, all, size] of [['iOffset', offsets, 3], ['iScale', scales, 1], ['iColor', colors, 3], ['iPhase', phases, 1]]) geo.setAttribute(name, new THREE.InstancedBufferAttribute(all.subarray(a * size, b * size), size));
+    geo.instanceCount = b - a;
+    geo.boundingSphere = box.expandByScalar(12).getBoundingSphere(new THREE.Sphere());
+    const quads = new THREE.Mesh(geo, treeMat);
+    quads.name = 'trees';
+    quads.layers.enable(STILL_LAYER);     // it casts a shadow (web/real.js)
+    group.add(quads);
+    a = b;
+  }
+  // The woods and parks between the mapped trees, in the real look.
+  const canopy = surfaceAt ? makeCanopy({ THREE, mask, m, classes, mapped: offsets, surfaceAt, cap: small ? 6000 : 16000,
+    material: treeMaterial({ ...treeMat.uniforms, uNearAt: { value: new THREE.Vector4(0, 0, 0, 0) } }) }) : null;
+  if (canopy) group.add(canopy.mesh);
 
   // ---- the grown trees round the eye
   const CELL = 60, cells = new Map(), NEAR = small ? 45 : 70;
@@ -406,6 +421,7 @@ export async function makeVeg({ THREE, renderer = null, base, scene, uniforms, o
       dressTrees();
       treeMat.uniforms.uSeason.value.set(s.tint[0], s.tint[1], s.tint[2]);
       treeMat.uniforms.uBare.value = s.bare;
+      if (uniforms.uLeafy) uniforms.uLeafy.value = { winter: 0, spring: 0.8, summer: 1, autumn: 0.45 }[s.key];
       return s;
     },
     // 0 stills the wind (reduced motion, ?wind=0); no argument is the default breeze.
@@ -422,6 +438,7 @@ export async function makeVeg({ THREE, renderer = null, base, scene, uniforms, o
     // The grown trees stand round `at` while the eye is low enough to see twigs (dist: metres from it to the point it looks at).
     near(at, camera, dist) {
       if (uniforms.uReal.value > 0) grow();
+      canopy?.look(at.x, at.z, dist, uniforms.uReal.value >= 0.5 && !!grown);
       if (!grown) return;
       const on = uniforms.uReal.value >= 0.5 && dist < 260, from = camera.position, u = treeMat.uniforms.uNearAt.value;
       grown.mesh.visible = on;
@@ -450,5 +467,6 @@ export async function makeVeg({ THREE, renderer = null, base, scene, uniforms, o
       cable.place();
     },
     get cable() { return cable; },
+    gardens(from) { canopy?.gardens(from); },
   };
 }
