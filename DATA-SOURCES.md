@@ -33,6 +33,12 @@ Notes:
 - Excerpts are cut from the article's introduction and link back to it, so the share-alike terms carry with them.
 - The City Museum's building-archaeology register is used with its written permission, not an open licence. The card states the register's facts in the map's own words, from its structured fields, and links each report; it never copies the museum's descriptions or shows a property designation. The register dates building parts and investigations, not the house, so it never changes a building's year or colour. In Swedish: Stadsmuseets byggnadsarkeologiska register används med museets skriftliga tillstånd. Kortet återger registrets uppgifter med egna ord och länkar till rapporterna; det ändrar aldrig husets byggår eller färg.
 
+## The City of Zagreb's orthophoto
+
+Ortofoto 2022 is used with the City's permission: an email of 29 October 2026 from opendata@zagreb.hr answers the project's request. The imagery may be the texture of roofs and ground, credited "Grad Zagreb"; local JPEG tiles are allowed; there are no other conditions.
+
+[Issue #36](https://github.com/jurecerkez-code/zagreb-map/issues/36) asked a person to say whether that covers publishing tiles cut from the orthophoto, and not only showing colours sampled from it. The project's owner confirmed on 26 December 2026 that it does.
+
 ## Coordinate systems
 
 The City's data uses SWEREF 99 18 00 (EPSG:3011), which the pipeline works in. Lantmäteriet and RAÄ publish in SWEREF 99 TM (EPSG:3006); the pipeline reprojects them.

@@ -144,6 +144,8 @@
 # request sent the same morning: the service's imagery may be used as the texture of roofs and ground, credited
 # "Grad Zagreb"; local JPEG tiles may be kept; no other conditions. scripts/sample_ortho.py sampled roof and ground
 # colours for 297,013 of 298,675 buildings from it, and data/raw/ortho/ keeps the tiles that were read.
+# Publishing derived tiles (issue #36): the project's owner, who holds the City's email, confirmed on 26.12.2026 that the
+# permission covers it.
 - id: gz_orthofoto
   url: https://geoportal.zagreb.hr/Public/Ortofoto2022_Public/MapServer/WMSServer
   local_copy: data/raw/ortho
@@ -155,7 +157,7 @@
   licence_url: https://geoportal.zagreb.hr/Public/Ortofoto2022_Public/MapServer/WMSServer
   licence_note: {en: "email 29.10.2026", sv: "e-pošta 29.10.2026."}
   credit_as: {en: "Grad Zagreb", sv: "Grad Zagreb"}
-  terms: "Grad Zagreb, used with permission (email 29.10.2026, opendata@zagreb.hr): the public Ortofoto2022 WMS imagery may be used as the texture of roofs and ground, credited 'Grad Zagreb'; local JPEG tiles are allowed; no other conditions"
+  terms: "Grad Zagreb, used with permission (email 29.10.2026, opendata@zagreb.hr): the public Ortofoto2022 WMS imagery may be used as the texture of roofs and ground, credited 'Grad Zagreb'; local JPEG tiles are allowed; no other conditions. Publishing tiles derived from it: confirmed by the project's owner, 26.12.2026 (issue #36)"
   attribution: "Grad Zagreb orthophoto 2022, © Grad Zagreb, used with permission (email 29.10.2026); roof and ground colours sampled from the imagery (modified)"
   modified: true
   status: confirmed
