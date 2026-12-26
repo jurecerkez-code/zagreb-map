@@ -106,6 +106,15 @@ SEEN: dict[str, tuple[str, int | None, int]] = {
     "aba7685af52242b9": ("a8a08a", INTERWAR, CHURCH_WALL),
     "5a8f77e9a65f1091": ("e6dfc8", HISTORIC, CHURCH_WALL),
 }
+# Houses without a photograph of their own that stand behind another card's: the north side of Ban Jelačić Square in the
+# pictures of the ban (14c37a41b9b690a3) and of Manduševac (8503afe331cc0152). Which house is which was computed, not
+# guessed: from the corners of the footprints and of the pedestal the first picture was taken at (-13.5, -0.5), and only
+# this order of the houses fits it.
+BEHIND: dict[str, tuple[str, int | None, int]] = {
+    "Trg bana Josipa Jelačića 6": ("e3c786", HISTORIC, HOME),
+    "Trg bana Josipa Jelačića 7": ("c9bba8", HISTORIC, HOME),
+    "Trg bana Josipa Jelačića 8": ("c7907a", HISTORIC, HOME),
+}
 # The photograph's key: metres from one row of windows to the next, the building's height over the rows one can count.
 STOREY = {
     "e055746b2d0d24cb": 6.5, "a3e3ef82d1621a5f": 5.5, "c5fe47099b4e4f23": 5.5, "a13c1e2f29fe7fd8": 6.5,
@@ -190,6 +199,9 @@ def main() -> None:
                     seen[other] = [other, *seen[gid][1:]]
                     if gid in copper:
                         copper.append(other)
+    for gid, card in cards.items():
+        if gid not in seen and card.get("addr") in BEHIND:
+            seen[gid] = [gid, *BEHIND[card["addr"]], 0]
     photographed = len(seen)
     # The feet of the monuments, mapped as buildings: stone, not a house with a shop in it.
     plinths = 0

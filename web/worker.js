@@ -175,8 +175,9 @@ const climbs = (p, a, b, c) => (p[3 * b + 2] - p[3 * a + 2]) * (p[3 * c] - p[3 *
 
 // The city's model gives some buildings, St Mark's and the Academy's palace among them, a second roof: one flat plate
 // over the whole footprint, hanging above the pitched roof that is really there or cutting through it. Its triangles go
-// when sloping ones cover half the footprint as well. `foot`: the footprint in m2.
-export function withoutLid(roof, foot) {
+// when sloping ones cover half the footprint as well. `foot`: the footprint in m2. `slip`: where the plate of the main
+// square (below) would hang over this building; that one is known, so it goes where it covers only half the house too.
+export function withoutLid(roof, foot, slip = -1) {
   const { rxz, ry, rtri } = roof, flat = new Map(), tri = [];
   let sloping = 0;
   for (let i = 0; i < rtri.length; i += 3) {
@@ -184,7 +185,7 @@ export function withoutLid(roof, foot) {
     const area = Math.abs((rxz[2 * b] - rxz[2 * a]) * (rxz[2 * c + 1] - rxz[2 * a + 1]) - (rxz[2 * c] - rxz[2 * a]) * (rxz[2 * b + 1] - rxz[2 * a + 1])) / 200;
     if (ry[a] === ry[b] && ry[b] === ry[c]) flat.set(ry[a], (flat.get(ry[a]) ?? 0) + area); else sloping += area;
   }
-  const lid = [...flat].find(([, area]) => area >= 0.8 * foot)?.[0];
+  const lid = [...flat].find(([y, area]) => area >= (Math.abs(y - slip) < 2 ? 0.5 : 0.8) * foot)?.[0];
   if (lid === undefined || sloping < 0.5 * foot) return roof;
   for (let i = 0; i < rtri.length; i += 3) if (!(ry[rtri[i]] === lid && ry[rtri[i + 1]] === lid && ry[rtri[i + 2]] === lid)) tri.push(rtri[i], rtri[i + 1], rtri[i + 2]);
   return { rxz, ry, rtri: tri };
@@ -303,7 +304,7 @@ function buildV2(t) {
   }
   for (let b = 0; b < t.nB; b++) {
     if (!t.roofs[b]) continue;
-    const r = roofs[b] = withoutLid(t.roofs[b], footprint(t, b));
+    const r = roofs[b] = withoutLid(t.roofs[b], footprint(t, b), SLIP_DM - t.ground[b]);
     extraVerts += r.rxz.length / 2;
     extraIdx += r.rtri.length;
     rims[b] = roofRim(r);
@@ -411,9 +412,10 @@ function buildV2(t) {
   return out;
 }
 
-// Thirteen buildings round the square carry a part 35.8 m high that belongs to the one tower among them (the Neboder): a
+// Fifteen buildings round the square carry a part 35.8 m high that belongs to the one tower among them (the Neboder): a
 // slip in the city's model. Under the others real roofs lie and the plate goes (withoutLid), but the Dolac market is an open
 // terrace, and the plate is its paving: it goes down to the height the model gives the terrace, its first part.
+const SLIP_DM = 603;                                             // the same plate, decimetres above the sea
 export const SLIP_M = 35.8, OPEN_SQUARES = new Set([89781]);
 export function openSquares(t) {
   for (let b = 0; b < t.nB; b++) {

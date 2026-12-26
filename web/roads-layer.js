@@ -14,6 +14,7 @@ import { SUN_LIGHT } from './themes.js';
 import { REAL_GLSL, SHADOWMAP_GLSL } from './real.js';
 import { UNDER_CARPET_GLSL } from './carpet.js';
 import { chooseDataFile, decodeRoads2, ROADS2_FORMAT } from './compact-data.js';
+import { allLamps } from './lamps.js';
 
 async function dataJson(url) {
   const response = await fetch(url);
@@ -156,7 +157,7 @@ export async function makeRoads({ THREE, base, baseGrid = null, scene, surfaceAt
         return 1.0;
       }
       float sunShadow(vec3 p, vec3 n) {
-        if (uNight > 0.5) return 1.0;
+        if (uNight > 0.5) { unlit(p, n); return 1.0; }
         vec2 m = mapShadow(p, n);
         return m.y > 0.999 ? m.x : mix(fieldShadow(p), m.x, m.y);
       }
@@ -222,6 +223,22 @@ export async function makeRoads({ THREE, base, baseGrid = null, scene, surfaceAt
   }));
   glow.frustumCulled = false;
   lamps.add(glow);
+  // The real look lights the streets whose lamps nobody has mapped as well (web/lamps.js), from its first night on.
+  let litPts = null, more = null;
+  function lightStreets() {
+    litPts = allLamps(lampPts, meta.ways, nearestPts);
+    const from = lampPts.length / 2, n = litPts.length / 2 - from, geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+    more = new THREE.Points(geo, glow.material);
+    more.frustumCulled = false;
+    seatMore();
+    lamps.add(more);
+  }
+  function seatMore() {
+    const a = more.geometry.attributes.position, from = lampPts.length;
+    for (let i = 0; i < a.count; i++) { const x = litPts[from + i * 2], z = litPts[from + i * 2 + 1]; a.array[i * 3] = x; a.array[i * 3 + 1] = surfaceAt(x, z) + LAMP_H; a.array[i * 3 + 2] = z; }
+    a.needsUpdate = true;
+  }
 
   const poolGeo = new THREE.PlaneGeometry(POOL_R * 2, POOL_R * 2).rotateX(-Math.PI / 2);
   const pools = new THREE.InstancedMesh(poolGeo, new THREE.MeshBasicMaterial({
@@ -245,6 +262,7 @@ export async function makeRoads({ THREE, base, baseGrid = null, scene, surfaceAt
     for (let i = 0; i < lampPts.length / 2; i++) { seatLamp(i); seatPool(i); }
     glowGeo.attributes.position.needsUpdate = true;
     pools.instanceMatrix.needsUpdate = true;
+    if (more) seatMore();
   }
 
   // The worker's tiles land: one geometry per tile with the major classes leading the index (roads-worker.js
@@ -288,6 +306,16 @@ export async function makeRoads({ THREE, base, baseGrid = null, scene, surfaceAt
     relift,   // the streets ride uRelief like the buildings; only the lamps' seats are one breath of CPU
     nearestStreet: (x, z) => nearestStreetDirection(x, z, meta.ways, nearestPts),
     setNight(night) { lamps.visible = !!night && on; },
+    // Under the real look the ground's own shader holds the lamps' light (web/real.js makeSkyMap), and a lamp is as big
+    // as a lamp from the pavement, a spark from the air. dist: from the eye to what it looks at.
+    // Returns every lamp that shines, x and z.
+    lampsAt(real, dist) {
+      if (real && lamps.visible && !more) lightStreets();
+      if (more) more.visible = real;
+      pools.visible = !real;
+      glow.material.size = real ? Math.min(11, Math.max(1.5, dist * 0.011)) : 11;
+      return litPts ?? lampPts;
+    },
     setVisible(v) { group.visible = !!v && on; },
   };
   api.setNight(false);

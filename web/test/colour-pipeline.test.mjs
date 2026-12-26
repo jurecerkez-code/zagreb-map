@@ -45,6 +45,7 @@ test('every real ShaderMaterial writes the required ordered display tail', () =>
     ['people.js', 'const PHONE_FRAG =', 'fragmentShader: PHONE_FRAG', 1, 'o'],
     ['arms-roof.js', 'const FRAG =', 'fragmentShader: FRAG', 1, 'o'],
     ['dolac.js', 'const FRAG =', 'fragmentShader: FRAG', 1, 'o'],
+    ['trg.js', 'const FRAG =', 'fragmentShader: FRAG', 1, 'o'],
     // the tram's body, its lit signs and its glass share one tail by name, checked below
     ['tram-model.js', 'const TAIL =', 'fragmentShader: BODY', 1, 'gl_FragColor'],
     // #33: the sky dome is the background, drawn in display sRGB already (it replaces the clear colour, which carries no
@@ -54,7 +55,8 @@ test('every real ShaderMaterial writes the required ordered display tail', () =>
   ];
   // Discover new shader-bearing files, not just new include calls. Raw display-byte passes are registered explicitly.
   // street.js draws no colour of its own: a depth copy for the kerbs and the black of a contact shadow. eye.js: one pixel, read back as a number.
-  const covered = new Set([...blocks.map(b => b[0]), 'poster.js', 'street.js', 'eye.js']);
+  // real.js: the map of the open sky, heights and shares.
+  const covered = new Set([...blocks.map(b => b[0]), 'poster.js', 'street.js', 'eye.js', 'real.js']);
   for (const file of readdirSync(new URL('..', import.meta.url)).filter(f => f.endsWith('.js'))) {
     if (read(file).includes('new THREE.ShaderMaterial')) assert.ok(covered.has(file), `${file}: register each shader/raw pass here`);
   }

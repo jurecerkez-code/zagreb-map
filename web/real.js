@@ -17,7 +17,7 @@ const step01 = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a
 // its own city; clouds pull the sun into the sky. Values are radiance over pi: a white wall in full sun is `sun`.
 export function daylight({ elevation = 38, night = false, overcast = 0 } = {}) {
   if (night) {
-    return { sun: [0, 0, 0], sky: [0.030, 0.038, 0.062], ground: [0.060, 0.044, 0.030], zenith: [0.006, 0.010, 0.022],
+    return { sun: [0, 0, 0], sky: [0.050, 0.058, 0.086], ground: [0.080, 0.060, 0.042], zenith: [0.006, 0.010, 0.022],
       horizon: [0.050, 0.044, 0.046], glow: [0, 0, 0], haze: 1 / 2600 };
   }
   const t = step01(3, 34, elevation), o = Math.max(0, Math.min(1, overcast));
@@ -28,8 +28,8 @@ export function daylight({ elevation = 38, night = false, overcast = 0 } = {}) {
     sun,
     sky: lerp3(lerp3([0.30, 0.335, 0.42], [0.41, 0.475, 0.585], t), flat.map(v => v * 1.15), o),
     ground: lerp3(lerp3([0.15, 0.12, 0.10], [0.25, 0.22, 0.18], t), flat.map(v => v * 0.36), o),
-    zenith: lerp3(lerp3([0.12, 0.20, 0.40], [0.075, 0.185, 0.46], t), flat.map(v => v * 0.86), o),
-    horizon: lerp3(lerp3([0.80, 0.60, 0.44], [0.52, 0.64, 0.76], t), flat, o),
+    zenith: lerp3(lerp3([0.14, 0.22, 0.40], [0.120, 0.245, 0.49], t), flat.map(v => v * 0.86), o),
+    horizon: lerp3(lerp3([0.80, 0.60, 0.44], [0.60, 0.69, 0.78], t), flat, o),
     glow: lerp3([1.0, 0.52, 0.22], [1.0, 0.86, 0.66], t).map(v => v * (1 - o)),
     haze: 1 / lerp(9000, 17000, t) * (1 + 3.4 * o),
   };
@@ -43,6 +43,7 @@ export function realUniforms(THREE) {
     uSkyT: { value: 0 },                                       // seconds: the clouds drift
     uShM: { value: new THREE.Matrix4() }, uShMap: { value: null }, uShOn: { value: 0 }, uShPx: { value: 1 },
     uDyM: { value: new THREE.Matrix4() }, uDyMap: { value: null }, uDyOn: { value: 0 }, uDyPx: { value: 1 },
+    uSkyMap: { value: null }, uSkyAt: { value: new THREE.Vector4(0, 0, 1, 0) }, uSkyOn: { value: 0 },
   };
 }
 
@@ -55,7 +56,43 @@ export function setDaylight(uniforms, d, gain = 1) {
 // The shadow maps. uShMap holds what stands still (buildings, trees) and is drawn again only when the place, the sun or
 // the city changes; uDyMap holds what moves near the eye and is drawn with every frame of a ride. Beyond them the
 // city's height field answers (app.js SHADOW_GLSL).
+//
+// uSkyMap is the third: how much of the sky a point sees over the houses round it. A narrow street is dark at its foot
+// and light under its eaves, and the corner where a wall meets the pavement is darker still; without it a sunless street is
+// flat, however good its walls are. The city is drawn once from above, and from that height field every texel looks for the
+// horizon in sixteen directions (makeSkyMap below). mapShadow leaves the answer in skyOpen, and realLight reads it there.
+export const SKY_STEP = 12;                    // metres between the two heights the map keeps
 export const SHADOWMAP_GLSL = /* glsl */`
+  #ifndef SKY_OPEN
+  #define SKY_OPEN
+  float skyOpen = 1.0;                         // how much of the sky this point sees: mapShadow writes it, realLight reads it
+  float lampOn = 0.0;                          // and how much the street lamps and lit shops give it after dark
+  #endif
+  uniform highp sampler2D uSkyMap;             // the sky seen from the ground, from ${SKY_STEP} m over it, and the ground's height
+  uniform vec4 uSkyAt;                         // the window's centre x, z, its half-width and its base height
+  uniform float uSkyOn;
+  // The sky over p, whose surface faces n: a wall is asked a step out into the street, and by the half it can see.
+  float skyOver(vec3 p, vec3 n) {
+    lampOn = 0.0;
+    if (uSkyOn < 0.5) return 1.0;
+    float px = 2.0 * uSkyAt.z / float(textureSize(uSkyMap, 0).x), out_ = 1.0 - abs(n.y);
+    vec2 side = n.xz * out_;
+    vec2 uv = (p.xz + side * max(1.1, px * 1.6) - uSkyAt.xy) / uSkyAt.z * 0.5 + 0.5;
+    vec2 e = abs(uv - 0.5);
+    float cover = 1.0 - smoothstep(0.44, 0.495, max(e.x, e.y));
+    if (cover <= 0.0) return 0.85;                     // unseen: a street like any other
+    vec4 s = textureLod(uSkyMap, uv, 0.0);
+    float up = p.y - uSkyAt.w - s.b;
+    if (up < -1.5 && out_ > 0.5) {             // under an eave or a bay: a longer step finds the street
+      s = textureLod(uSkyMap, uv + side * max(1.8, px * 1.6) / uSkyAt.z * 0.5, 0.0);
+      up = p.y - uSkyAt.w - s.b;
+    }
+    lampOn = s.a * cover * mix(1.0, 0.62, out_) * (1.0 - smoothstep(3.5, 11.0, up));
+    float open = mix(s.r, s.g, clamp(up / ${SKY_STEP.toFixed(1)}, 0.0, 1.0));
+    open = mix(open, 1.0, smoothstep(12.0, 34.0, up));
+    open *= 1.0 - 0.6 * smoothstep(1.2, 3.0, -up) * (1.0 - out_);      // under a roof
+    return mix(0.85, min(1.0, open * (1.0 + 0.9 * out_)), cover);
+  }
   uniform highp sampler2DShadow uShMap, uDyMap;
   uniform mat4 uShM, uDyM;
   uniform float uShOn, uShPx, uDyOn, uDyPx;
@@ -71,9 +108,12 @@ export const SHADOWMAP_GLSL = /* glsl */`
       + textureLod(map, vec3(s.xy + px * vec2(0.35, -0.95), s.z), 0.0) + textureLod(map, vec3(s.xy + px * vec2(-0.95, -0.35), s.z), 0.0);
     return vec2(v * 0.25, cover);
   }
+  // For a surface the sun cannot reach: no shadow to look up, but the sky and the lamps over it all the same.
+  float unlit(vec3 p, vec3 n) { skyOpen = skyOver(p, n); return 0.0; }
   // Buildings and movers at p, whose surface faces n (the point steps off its own surface by a texel and a half).
   vec2 mapShadow(vec3 p, vec3 n) {
     vec2 r = vec2(1.0, 0.0);
+    skyOpen = skyOver(p, n);
     if (uShOn > 0.5) r = shadowTap(uShMap, uShM, p + n * uShPx * 1.6);
     if (uDyOn > 0.5) {
       vec2 d = shadowTap(uDyMap, uDyM, p + n * uDyPx * 1.6);
@@ -85,6 +125,11 @@ export const SHADOWMAP_GLSL = /* glsl */`
 
 // Needs uSun declared before it.
 export const REAL_GLSL = /* glsl */`
+  #ifndef SKY_OPEN
+  #define SKY_OPEN
+  float skyOpen = 1.0;                         // how much of the sky this point sees: mapShadow writes it, realLight reads it
+  float lampOn = 0.0;                          // and how much the street lamps and lit shops give it after dark
+  #endif
   uniform float uReal, uHaze, uOver;
   uniform vec3 uSunE, uSkyE, uGrdE, uZen, uHor, uGlow;
   // The clear sky in direction d (y up), without the disc: what windows, rails and wet asphalt mirror.
@@ -95,9 +140,15 @@ export const REAL_GLSL = /* glsl */`
     c += uGlow * (0.16 * pow(s, 5.0) + 0.42 * pow(s, 48.0));
     return c;
   }
-  // The light on a surface: the sun where it reaches, the sky from above, the street's own light from below.
+  // The light on a surface: the sun where it reaches, the sky from above, the street's own light from below. Where houses
+  // hide the sky their own walls stand in for it, warmer and far darker.
+  vec3 houseLight() { return (uSkyE * 0.29 + uSunE * 0.060) * vec3(1.08, 1.0, 0.88); }
+  // Everything but the sun: sky, houses, ground, and at night the lamps, which hang over the street.
+  vec3 ambient(vec3 n) {
+    return mix(uGrdE * mix(0.42, 1.0, skyOpen), mix(houseLight(), uSkyE, skyOpen), n.y * 0.5 + 0.5) + vec3(1.0, 0.70, 0.40) * lampOn * (0.62 + 0.38 * n.y);
+  }
   vec3 realLight(vec3 n, float vis, float ao) {
-    vec3 amb = mix(uGrdE, uSkyE, n.y * 0.5 + 0.5);
+    vec3 amb = ambient(n);
     return uSunE * (max(dot(n, uSun), 0.0) * vis) + amb * ao;
   }
   // The air between the eye and a point: v from the eye to it.
@@ -225,5 +276,141 @@ export function makeSunShadows({ THREE, renderer, scene, uniforms, before, after
     stopMovers() { uniforms.uDyOn.value = 0; },
     off() { uniforms.uShOn.value = uniforms.uDyOn.value = 0; last.key = 'off'; },
     get state() { return { on: uniforms.uShOn.value, radius: last.radius, texel: uniforms.uShPx.value }; },
+  };
+}
+
+// The map behind skyOver. Two passes, both only when the place or the city changes: the houses and the ground from
+// above into a depth texture, then for every texel the horizon in sixteen directions, as seen from the lowest ground
+// about it and from SKY_STEP metres higher. The horizon at slope t hides t²/(1+t²) of the light its direction would send.
+export const HOUSE_LAYER = 8;
+export function makeSkyMap({ THREE, renderer, scene, uniforms, before, after, size = 1024 }) {
+  const NEAR = 1, DEEP = 700, cam = new THREE.OrthographicCamera();
+  cam.layers.set(HOUSE_LAYER);
+  let high = null, sky = null, quad = null;
+  const last = { x: NaN, z: NaN, radius: 0, key: '' };
+  const blank = new THREE.DataTexture(new Uint8Array([255, 255, 0, 0]), 1, 1);
+  blank.needsUpdate = true;
+  uniforms.uSkyMap.value = blank;
+  function make() {
+    high = new THREE.WebGLRenderTarget(size, size, { depthBuffer: true, generateMipmaps: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+    high.depthTexture = new THREE.DepthTexture(size, size, THREE.UnsignedIntType);
+    sky = new THREE.WebGLRenderTarget(size, size, { type: THREE.HalfFloatType, depthBuffer: false, generateMipmaps: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
+    quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
+      glslVersion: THREE.GLSL3, depthTest: false, depthWrite: false,
+      uniforms: { tHigh: { value: high.depthTexture }, uHalf: { value: 1 }, uTop: { value: 0 }, uMid: { value: new THREE.Vector2() }, uDark: { value: 0 } },
+      vertexShader: 'out vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+      // #24: heights and openness, no display colour.
+      fragmentShader: /* glsl */`
+        precision highp float;
+        uniform highp sampler2D tHigh;
+        uniform float uHalf, uTop, uDark;
+        uniform vec2 uMid;
+        in vec2 vUv;
+        out vec4 o;
+        ivec2 N;
+        float at(ivec2 q) { return uTop - ${NEAR.toFixed(1)} - texelFetch(tHigh, clamp(q, ivec2(0), N - 1), 0).r * ${(DEEP - NEAR).toFixed(1)}; }
+        void main() {
+          N = textureSize(tHigh, 0);
+          // The camera looks down with north at its top: v runs from south to north, and the map wants z.
+          ivec2 c = ivec2(gl_FragCoord.xy);
+          c.y = N.y - 1 - c.y;
+          float h = 1e5, px = 2.0 * uHalf / float(N.x);
+          for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) h = min(h, at(c + ivec2(i, j)));
+          float a = 0.0, b = 0.0, shop = 0.0;
+          for (int k = 0; k < 16; k++) {
+            float t = (float(k) + 0.5) * 0.39269908, r = max(1.3, px * 1.9);
+            vec2 d = vec2(cos(t), sin(t));
+            float s0 = 0.0, s1 = 0.0, by = 0.0;
+            for (int i = 0; i < 9; i++) {
+              float u = at(c + ivec2(round(d * r / px))) - h;
+              s0 = max(s0, (u - 0.4) / r);
+              s1 = max(s1, (u - ${SKY_STEP.toFixed(1)}) / r);
+              if (u > 2.6) by = max(by, exp(-r / 2.4));
+              r *= 1.72;
+            }
+            a += 1.0 / (1.0 + s0 * s0);
+            b += 1.0 / (1.0 + s1 * s1);
+            shop += by;
+          }
+          // After dark the shops light the pavement under their windows, the more the nearer the town's middle.
+          vec2 w = uMid + (vUv * 2.0 - 1.0) * uHalf;
+          o = vec4(a / 16.0, b / 16.0, h - uTop + ${(DEEP / 2).toFixed(1)}, uDark * shop / 16.0 * mix(1.70, 0.12, smoothstep(500.0, 2400.0, length(w))));
+        }` }));
+    quad.frustumCulled = false;
+  }
+  // The street lamps, one round of light each, added to the map's alpha: a lamp h metres up (9, with the room its shade gives it) lights the ground r metres
+  // from its foot by (1 + r²/h²)^-1.5.
+  const REACH = 32;
+  let rounds = null;
+  function lampsOver(pts) {
+    if (!rounds) {
+      const geo = new THREE.InstancedBufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), 3));
+      geo.setIndex([0, 1, 2, 0, 2, 3]);
+      geo.setAttribute('aLamp', new THREE.InstancedBufferAttribute(pts, 2));
+      geo.instanceCount = pts.length / 2;
+      rounds = new THREE.Mesh(geo, new THREE.ShaderMaterial({
+        glslVersion: THREE.GLSL3, depthTest: false, depthWrite: false, transparent: true, side: THREE.DoubleSide,
+        blending: THREE.CustomBlending, blendSrc: THREE.ZeroFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneFactor,
+        uniforms: { uMid: quad.material.uniforms.uMid, uHalf: quad.material.uniforms.uHalf },
+        vertexShader: `in vec2 aLamp; uniform vec2 uMid; uniform float uHalf; out vec2 q;
+          void main() { q = position.xy * ${REACH.toFixed(1)}; vec2 at = (aLamp + q - uMid) / uHalf; gl_Position = vec4(at, 0.0, 1.0); }`,
+        // #24: an amount of light, no display colour.
+        fragmentShader: `precision highp float; in vec2 q; out vec4 o;
+          void main() { float r = length(q); o = vec4(0.0, 0.0, 0.0, 1.05 * pow(1.0 + r * r / ${(9 * 9).toFixed(1)}, -1.5) * smoothstep(${REACH.toFixed(1)}, ${(REACH * 0.5).toFixed(1)}, r)); }`,
+      }));
+      rounds.frustumCulled = false;
+    }
+    return rounds;
+  }
+  const eye = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), clear = new THREE.Color();
+  return {
+    draw({ centre, radius, key = '', lamps = null }) {        // lamps: x, z of each, after dark
+      const moved = Math.hypot(centre.x - last.x, centre.z - last.z) > last.radius * 0.22;
+      const scaled = radius > last.radius * 1.12 || radius < last.radius * 0.6;
+      if (!moved && !scaled && key === last.key && uniforms.uSkyOn.value) return false;
+      if (!quad) make();
+      const texel = 2 * radius / size, x = Math.round(centre.x / texel) * texel, z = Math.round(centre.z / texel) * texel, top = centre.y + DEEP / 2;
+      Object.assign(cam, { left: -radius, right: radius, top: radius, bottom: -radius, near: NEAR, far: DEEP });
+      cam.position.set(x, top, z);
+      cam.up.set(0, 0, -1);
+      cam.lookAt(x, top - 1, z);
+      cam.updateMatrixWorld();
+      cam.updateProjectionMatrix();
+      const old = renderer.getRenderTarget(), alpha = renderer.getClearAlpha();
+      renderer.getClearColor(clear);
+      uniforms.uSkyOn.value = 0;                              // a pass must not read the map it writes
+      uniforms.uSkyMap.value = blank;
+      const sun = [uniforms.uShOn.value, uniforms.uDyOn.value];
+      uniforms.uShOn.value = uniforms.uDyOn.value = 0;
+      before();
+      try {
+        renderer.setRenderTarget(high);
+        renderer.clear(true, true, false);
+        renderer.render(scene, cam);
+      } finally { after(); }
+      quad.material.uniforms.uHalf.value = radius;
+      quad.material.uniforms.uTop.value = top;
+      quad.material.uniforms.uMid.value.set(x, z);
+      quad.material.uniforms.uDark.value = lamps ? 1 : 0;
+      renderer.setRenderTarget(sky);
+      renderer.render(quad, eye);
+      if (lamps?.length) {
+        const auto = renderer.autoClear;
+        renderer.autoClear = false;
+        renderer.render(lampsOver(lamps), eye);
+        renderer.autoClear = auto;
+      }
+      renderer.setRenderTarget(old);
+      renderer.setClearColor(clear, alpha);
+      [uniforms.uShOn.value, uniforms.uDyOn.value] = sun;
+      uniforms.uSkyMap.value = sky.texture;
+      uniforms.uSkyAt.value.set(x, z, radius, top - DEEP / 2);
+      uniforms.uSkyOn.value = 1;
+      Object.assign(last, { x: centre.x, z: centre.z, radius, key });
+      return true;
+    },
+    off() { uniforms.uSkyOn.value = 0; },
+    get target() { return sky; },
   };
 }

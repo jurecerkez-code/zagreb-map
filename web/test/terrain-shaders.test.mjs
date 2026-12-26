@@ -23,8 +23,8 @@ glsl.ERA_GLSL = facade.ERA_GLSL;
 glsl.FACADE_GLSL = facade.FACADE_GLSL;
 glsl.SKIN_GLSL = facade.SKIN_GLSL;
 // The real look's modules are strings already built too: the light and the shadow map, the walls, the street underfoot.
-const real = await import('../real.js'), walls = await import('../walls.js'), carpet = await import('../carpet.js');
-for (const m of [real, walls, carpet]) for (const [k, v] of Object.entries(m)) if (k.endsWith('_GLSL')) glsl[k] = v;
+const real = await import('../real.js'), walls = await import('../walls.js'), carpet = await import('../carpet.js'), trg = await import('../trg.js');
+for (const m of [real, walls, carpet, trg]) for (const [k, v] of Object.entries(m)) if (k.endsWith('_GLSL')) glsl[k] = v;
 
 test('buildings stand on their ground: the lift, skirts down the slope, a base-relative foot and hatch, lifted boxes', () => {
   // the lift comes last, after the unknown-year sinking, a layer's rise and the fly-in, so a building sinks into its own ground

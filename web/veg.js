@@ -371,7 +371,9 @@ export async function makeVeg({ THREE, renderer = null, base, scene, uniforms, o
   let greenTexture = null;
   let nightOn = false;                       // the Night mode: unlit materials are not shaded, so they are darkened here
   const NIGHT = 0.36;
+  let painted = 'arg';
   function paintMask(look) {
+    painted = look;
     const c = VEG_COLOURS[look] || VEG_COLOURS.arg;
     const k = nightOn ? NIGHT : 1;
     const lut = srgbLut(THREE, classes, c, k);
@@ -468,5 +470,13 @@ export async function makeVeg({ THREE, renderer = null, base, scene, uniforms, o
     },
     get cable() { return cable; },
     gardens(from) { canopy?.gardens(from); },
+    // A cell of the mask is 16 m wide: a flower bed on a paved square paints a lawn over it. paved(x, z) says where not.
+    pave(paved, { x, z, r }) {
+      const cells_ = v => Math.round(v / m.cell);
+      for (let j = cells_(z - r - m.z0); j <= cells_(z + r - m.z0); j++) for (let i = cells_(x - r - m.x0); i <= cells_(x + r - m.x0); i++) {
+        if (paved(m.x0 + i * m.cell, m.z0 + j * m.cell)) mask[j * m.w + i] = 0;
+      }
+      paintMask(painted);
+    },
   };
 }

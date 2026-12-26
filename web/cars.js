@@ -109,10 +109,10 @@ const FRAG = n => /* glsl */`
     if (dot(n, dir) > 0.25) { n = -n; }
     int car = int(vCar.x + 0.5), bits = int(vCar.y + 0.5);
     vec4 box = uBox[car];
-    float facing = dot(n, uSun), vis = facing > -0.2 ? mapShadow(vWorld, n).x : 0.0;
+    float facing = dot(n, uSun), vis = facing > -0.2 ? mapShadow(vWorld, n).x : unlit(vWorld, n);
     vec3 r = reflect(dir, n);
     float fres = pow(1.0 - clamp(-dot(dir, n), 0.0, 1.0), 5.0);
-    vec3 amb = mix(uGrdE, uSkyE, n.y * 0.5 + 0.5) * vAo, sun = uSunE * vis * max(facing, 0.0);
+    vec3 amb = ambient(n) * vAo, sun = uSunE * vis * max(facing, 0.0);
     vec3 lit, glow = vec3(0.0);
     float metal = vPaint.a;
     if (vKind.y > 0) {

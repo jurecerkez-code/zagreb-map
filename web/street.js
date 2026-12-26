@@ -13,6 +13,7 @@ import { loadPeople, makeCrowd, dress, gripOf, CLIPS } from './people.js';
 import { loadCars, makeFleet, paintOf, LAMPS, BRAKE } from './cars.js';
 import { indexWays } from './carpet.js';
 import { MOVER_LAYER } from './real.js';
+import { MIDDLE, OBSTACLES, somewhere, aim, knot, crowdOf } from './square.js';
 
 const CARS = new Set(['primary', 'secondary', 'tertiary', 'residential', 'unclassified', 'living_street']);
 const WALKS = new Set(['footway', 'pedestrian', 'path', 'steps']);
@@ -449,6 +450,52 @@ export async function makeStreet({ THREE, renderer, scene, uniforms, surfaceAt, 
     return true;
   }
 
+  // ---- the main square (web/square.js)
+  const openAt = (x, z) => solid.over(x, z) < 1.5 && !graph.rails.some(r => near2(r, x, z) < 1.9);
+  function newOnSquare(kind) {
+    if (kind === 'roam') {
+      const at = somewhere(rnd), goal = somewhere(rnd);
+      if (!at || !goal || !openAt(at.x, at.z)) return 0;
+      const n = rnd() < 0.34 ? 2 : 1, pace = 1.0 + 0.45 * rnd();
+      let boss = null;
+      for (let i = 0; i < n; i++) {
+        const id = seq++, who = Math.floor(rnd() * folk.people.length), m = { kind, id, who, look: dress(id, who), pace, v: pace, clip: 'walk', phase: rnd(), x: at.x + i * 0.4, z: at.z + i * 0.4, goal, heading: Math.atan2(goal.z - at.z, goal.x - at.x) };
+        if (i) m.boss = boss; else boss = m;
+        people.push(m);
+      }
+      return n;
+    }
+    const spots = knot(rnd, kind === 'tail', openAt);
+    for (const s of spots) {
+      const id = seq++, who = Math.floor(rnd() * folk.people.length), r = rnd();
+      people.push({ kind, id, who, look: dress(id, who), x: s.x, z: s.z, heading: s.heading, clip: r < (kind === 'tail' ? 0.45 : 0.12) ? 'phone' : r < 0.6 ? 'pockets' : 'stand', phase: rnd() });
+    }
+    return spots.length;
+  }
+  function stepRoamer(m, dt, aside) {
+    if (m.boss) {
+      const b = m.boss;
+      if (b.kind !== 'roam') { m.boss = null; return; }
+      const gx = b.x - Math.sin(b.heading) * 0.66, gz = b.z + Math.cos(b.heading) * 0.66, dx = gx - m.x, dz = gz - m.z, way = Math.min(Math.hypot(dx, dz), 2.2 * dt), l = Math.hypot(dx, dz) || 1;
+      m.x += dx / l * way; m.z += dz / l * way;
+      m.heading = b.heading; m.v = b.v; m.clip = b.clip; m.phase += m.clip === 'walk' ? m.v * dt / crowd.strideOf(m.who) : dt / CLIPS.stand.s;
+      return;
+    }
+    if (m.rest > 0) { m.rest -= dt; m.v = 0; } else {
+      if (Math.hypot(m.goal.x - m.x, m.goal.z - m.z) < 1) { m.goal = somewhere(rnd) ?? m.goal; if (rnd() < 0.3) m.rest = 2 + 9 * rnd(); }
+      aim(m.x, m.z, m.goal, aside);
+      const nx = m.x + aside.x * 1.2, nz = m.z + aside.z * 1.2, shut = inTram(nx, nz, 0.9, 4), wall = !shut && solid.over(nx, nz) > 1.6;
+      if (wall) m.goal = somewhere(rnd) ?? m.goal;
+      m.v += ((shut || wall ? 0 : m.pace) - m.v) * Math.min(1, dt * 4);
+      const h = Math.atan2(aside.z, aside.x), t = Math.atan2(Math.sin(h - m.heading), Math.cos(h - m.heading));
+      m.heading += t * Math.min(1, dt * 3.5);
+      m.x += Math.cos(m.heading) * m.v * dt; m.z += Math.sin(m.heading) * m.v * dt;
+      for (const o of OBSTACLES) { const dx = m.x - o.x, dz = m.z - o.z, d = Math.hypot(dx, dz); if (d < o.r) { m.x = o.x + dx / d * o.r; m.z = o.z + dz / d * o.r; } }
+    }
+    m.clip = m.v > 0.25 ? 'walk' : 'stand';
+    m.phase += m.clip === 'walk' ? m.v * dt / crowd.strideOf(m.who) : dt / CLIPS.stand.s;
+  }
+
   // ---- one step of everybody
   let boxes = [], doors = [], last = 0;
   function tramBoxes() {
@@ -547,7 +594,9 @@ export async function makeStreet({ THREE, renderer, scene, uniforms, surfaceAt, 
         m.x = Q.x; m.z = Q.z;
         m.clip = m.v > 0.25 ? 'walk' : 'stand';
         m.phase += m.clip === 'walk' ? way / crowd.strideOf(m.who) : dt / CLIPS.stand.s;
-      } else if (m.kind === 'wait') {
+      } else if (m.kind === 'roam') stepRoamer(m, dt, aside);
+      else if (m.kind === 'talk' || m.kind === 'tail') m.phase += dt / CLIPS[m.clip].s;
+      else if (m.kind === 'wait') {
         m.phase += dt / CLIPS[m.clip].s;
         if (m.stop.tram && m.patience < 0.8) { m.kind = 'board'; m.clip = 'walk'; m.stop.here--; m.to = m.stop; m.stop = null; }
       } else if (m.kind === 'board') {
@@ -566,6 +615,7 @@ export async function makeStreet({ THREE, renderer, scene, uniforms, surfaceAt, 
   }
 
   const want = { cars: 0, walkers: 0 };
+  let filled = false;                              // the square has its people
   function populate(first) {
     const busy = busyness(hour(), Math.hypot(centre.x, centre.z)), k = small ? 0.5 : 1;
     const roads = carEdges.reduce((n, e) => n + e.len * BUSY[e.cls], 0), walks = walkEdges.reduce((n, e) => n + e.len, 0) + 2 * carEdges.reduce((n, e) => n + e.len, 0);
@@ -575,6 +625,12 @@ export async function makeStreet({ THREE, renderer, scene, uniforms, surfaceAt, 
     let on = 0;
     for (const m of people) on += m.kind === 'ped';
     for (let i = 0; i < (first ? 1500 : 6) && on < want.walkers; i++) on += newWalker(first) ? 1 : 0;
+    if (solid.ready && Math.hypot(centre.x - MIDDLE.x, centre.z - MIDDLE.z) < R) {
+      const here = { roam: 0, talk: 0, tail: 0 }, most = crowdOf(busyness(hour(), 0), small ? 0.45 : 1);
+      for (const m of people) if (m.kind in here) here[m.kind]++;
+      const open = !filled || hidden(MIDDLE.x, MIDDLE.z, 170);              // nobody appears out of thin air
+      if (open) { filled = true; for (const kind in here) for (let i = 0; i < 200 && here[kind] < most[kind]; i++) here[kind] += newOnSquare(kind); }
+    } else filled = false;
     for (const s of stops) {
       const n = Math.round((2 + 9 * s.seed) * busy * (small ? 0.6 : 1));
       if (first || !s.filled) { s.filled = true; for (let i = 0; i < n * 2 && s.here < n; i++) newWaiting(s); }

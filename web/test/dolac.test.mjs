@@ -47,3 +47,16 @@ test('the parasols stand inside the square and never in one another', () => {
     for (const [u, w] of all.slice(i + 1)) assert.ok(Math.hypot(u - x, w - z) > 2.85);
   }
 });
+
+test('the same plate leaves the houses on the square: none of them is a tower of 36 m', async () => {
+  const { withoutLid } = await import('../worker.js');
+  for (const gid of [92279, 89865, 89785, 89777]) {
+    const [t, b] = tileOf(gid), roof = t.roofs[b], ground = t.ground[b];
+    assert.ok(Math.max(...roof.ry) + ground > 600, `${gid}: the source still has the plate`);
+    const v = [t.partStart[b], t.partStart[b] + 1].map(p => t.vertStart[t.ringStart[p]]);
+    let area = 0;
+    for (let i = v[0], j = v[1] - 1; i < v[1]; j = i++) area += t.xz[2 * j] * t.xz[2 * i + 1] - t.xz[2 * i] * t.xz[2 * j + 1];
+    const left = withoutLid(roof, Math.abs(area) / 200, 603 - ground), top = Math.max(...Array.from(left.rtri, i => left.ry[i]));
+    assert.ok(top < 280, `${gid} still rises to ${top / 10} m`);
+  }
+});

@@ -282,10 +282,10 @@ const FRAG = /* glsl */`
     bool skin = vKind.x == 0;
     float aboard = float(vKind.y);
     float facing = dot(n, uSun), vis = 0.0;
-    if (facing > -0.3) vis = mapShadow(vWorld, n).x;
+    vis = facing > -0.3 ? mapShadow(vWorld, n).x : unlit(vWorld, n);
     // Skin and wool let some light round the edge.
     float soft = skin ? 0.28 : 0.12, wrap = max((facing + soft) / (1.0 + soft), 0.0);
-    vec3 amb = mix(uGrdE, uSkyE, n.y * 0.5 + 0.5) * (0.62 + 0.38 * smoothstep(-0.9, 0.4, n.y));
+    vec3 amb = ambient(n) * (0.62 + 0.38 * smoothstep(-0.9, 0.4, n.y));
     amb = mix(amb, (uSkyE * 0.72 + uGrdE * 0.3) * (0.62 + 0.38 * n.y) + vec3(0.92, 0.96, 1.0) * mix(0.10, 0.5, uNight), aboard);
     vec3 sun = uSunE * vis * wrap;
     if (skin) sun *= mix(vec3(1.0, 0.72, 0.62), vec3(1.0), smoothstep(0.0, 0.35, facing));

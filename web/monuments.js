@@ -165,7 +165,7 @@ export function makeMonuments(THREE, { list, uniforms, surfaceAt, camera, render
   group.name = 'monuments';
   const geos = shapes(THREE);
   const mat = new THREE.ShaderMaterial({
-    uniforms: { uYear: uniforms.uYear, uSun: uniforms.uSun, uSunCol: uniforms.uSunCol, uSkyCol: uniforms.uSkyCol,
+    uniforms: { uYear: uniforms.uYear, uReal: uniforms.uReal, uSun: uniforms.uSun, uSunCol: uniforms.uSunCol, uSkyCol: uniforms.uSkyCol,
       uNight: uniforms.uNight, uFog: uniforms.uFog, uFogColor: uniforms.uFogColor,
       uFogDisplay: uniforms.uFogDisplay,
       uYearMax: { value: yearMax }, uStone: { value: new THREE.Color() }, uFig: { value: [new THREE.Color(), new THREE.Color(), new THREE.Color()] },
@@ -173,14 +173,14 @@ export function makeMonuments(THREE, { list, uniforms, surfaceAt, camera, render
     side: THREE.DoubleSide,
     vertexShader: `
       attribute float aPart;
-      attribute vec4 aSpan;   // from year, hidden from, hidden to, material index
-      uniform float uYear, uYearMax;
+      attribute vec4 aSpan;   // from year, hidden from, hidden to, material index (+ 10: the real look has its own model)
+      uniform float uYear, uYearMax, uReal;
       varying vec3 vN; varying float vPart, vMat, vDEye, vY;
       void main() {
-        bool hidden = (aSpan.x > 0.0 && uYear < aSpan.x) || (uYear >= aSpan.y && uYear <= aSpan.z) || (uYear >= uYearMax && aSpan.z >= uYearMax);
+        bool hidden = (aSpan.x > 0.0 && uYear < aSpan.x) || (uYear >= aSpan.y && uYear <= aSpan.z) || (uYear >= uYearMax && aSpan.z >= uYearMax) || (aSpan.w > 9.5 && uReal > 0.5);
         vec4 w = modelMatrix * instanceMatrix * vec4(position, 1.0);
         vN = normalize(mat3(modelMatrix * instanceMatrix) * normal);
-        vPart = aPart; vMat = aSpan.w; vY = position.y;
+        vPart = aPart; vMat = mod(aSpan.w, 10.0); vY = position.y;
         vec4 mv = viewMatrix * w;
         vDEye = length(mv.xyz);
         gl_Position = hidden ? vec4(2.0, 2.0, 2.0, 1.0) : projectionMatrix * mv;
@@ -255,6 +255,14 @@ export function makeMonuments(THREE, { list, uniforms, surfaceAt, camera, render
     mat.uniforms.uFig.value[0].set(C.bronze); mat.uniforms.uFig.value[1].set(C.stone); mat.uniforms.uFig.value[2].set(C.metal);
     mat.uniforms.uWater.value.set(C.water); mat.uniforms.uGold.value.set(C.gold);
   }
+  // Those the real look draws itself (web/trg.js) leave it there; their cards and the map by year keep the small ones.
+  function cede(ids) {
+    list.forEach((m, i) => {
+      if (!ids.includes(m.id)) return;
+      const [k, j] = slot[i], span = meshes[k].geometry.getAttribute('aSpan');
+      span.setW(j, 10 + span.getW(j) % 10); span.needsUpdate = true;
+    });
+  }
   let on = true;
   function setOn(v) { on = !!v; group.visible = on; }
   // The monument under the screen point (x, y), or null: its projected box (base to top, at least 14 px wide),
@@ -300,8 +308,9 @@ export function makeMonuments(THREE, { list, uniforms, surfaceAt, camera, render
     const [meshIndex, j] = pair, original = meshes[meshIndex];
     if (original.userData.idx[j] !== i || !(original instanceof THREE.InstancedMesh)) throw new Error(`no map mesh for ${m.id}`);
     const geometry = original.geometry.clone();
-    const span = original.geometry.getAttribute('aSpan');
-    geometry.setAttribute('aSpan', new THREE.InstancedBufferAttribute(span.array.slice(j * 4, j * 4 + 4), 4));
+    const span = original.geometry.getAttribute('aSpan').array.slice(j * 4, j * 4 + 4);
+    span[3] %= 10;
+    geometry.setAttribute('aSpan', new THREE.InstancedBufferAttribute(span, 4));
     const mesh = new THREE.InstancedMesh(geometry, original.material.clone(), 1), matrix = new THREE.Matrix4();
     original.getMatrixAt(j, matrix); mesh.setMatrixAt(0, matrix); mesh.instanceMatrix.needsUpdate = true;
     mesh.frustumCulled = false;
@@ -311,7 +320,7 @@ export function makeMonuments(THREE, { list, uniforms, surfaceAt, camera, render
   }
   const renderCard = m => cardPreview.render(m, () => previewMesh(m));
   retheme();
-  return { group, list, meshes, place, retheme, setOn, under, screenAt, shownCount, previewMesh, renderCard,
+  return { group, list, meshes, place, retheme, setOn, cede, under, screenAt, shownCount, previewMesh, renderCard,
     get on() { return on; }, draws: () => meshes.length };
 }
 

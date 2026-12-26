@@ -100,13 +100,24 @@ export const STYLE_GLSL = /* glsl */`
   }
 `;
 
+// What the boards over the shops say: trades, never a firm, and never a claim that this one stands in this house.
+export const WORDS = ['KAVA', 'MODA', 'SALON', 'KNJIGE', 'CVIJEĆE', 'ATELIER', 'PEKARA', 'OBUĆA', 'PAPIR', 'DAROVI', 'STUDIO', 'BISTRO', 'GALERIJA', 'NAKIT', 'OPTIKA', 'SATOVI', 'IGRAČKE', 'DOM', 'VINO', 'GLAZBA'];
+// The rooms of blender/shops.py in its order, and the one behind each word.
+export const SHOPS = ['cafe', 'bakery', 'boutique', 'shoes', 'books', 'gifts', 'jewels', 'wine', 'florist', 'gallery'];
+export const SHOP_OF = { KAVA: 'cafe', MODA: 'boutique', SALON: 'boutique', KNJIGE: 'books', 'CVIJEĆE': 'florist', ATELIER: 'gallery', PEKARA: 'bakery', 'OBUĆA': 'shoes', PAPIR: 'books', DAROVI: 'gifts',
+  STUDIO: 'gallery', BISTRO: 'cafe', GALERIJA: 'gallery', NAKIT: 'jewels', OPTIKA: 'jewels', SATOVI: 'jewels', 'IGRAČKE': 'gifts', DOM: 'gifts', VINO: 'wine', GLAZBA: 'books' };
+const WORDS_ROOM = WORDS.map(w => SHOPS.indexOf(SHOP_OF[w]));
+
 // Needs REAL_GLSL (web/real.js), uSun and uNight.
 export const WALLS_GLSL = /* glsl */`
-  uniform highp sampler2DArray uFacC, uFacN;   // colour + tint; normal x, normal up, depth, glass
+  uniform highp sampler2DArray uFacC, uFacN, uShop;   // colour + tint; normal x, normal up, depth, glass; the shops' rooms
   uniform sampler2D uSign;                     // the lettering over the shops: two columns of ten words
   uniform float uFacOn, uSkyT2;
   const vec4 STYLE_SIZE[7] = vec4[7](${STYLES.map(s => `vec4(${f(s.bay)}, ${f(s.floor)}, ${f(s.ground)}, ${f(s.share)})`).join(', ')});
   const ivec4 STYLE_LAYER[7] = ivec4[7](${STYLES.map(s => `ivec4(${s.a}, ${s.b}, ${s.shop}, ${s.door})`).join(', ')});
+  // What shopfronts are painted: iron greys and near blacks, bottle green, navy, oxblood, bronze, oak, cream.
+  const vec3 SHOPFRONT[12] = vec3[12](vec3(0.030, 0.032, 0.035), vec3(0.062, 0.064, 0.066), vec3(0.018, 0.017, 0.016), vec3(0.020, 0.045, 0.032), vec3(0.018, 0.028, 0.055), vec3(0.082, 0.017, 0.015),
+    vec3(0.075, 0.055, 0.036), vec3(0.200, 0.112, 0.055), vec3(0.150, 0.150, 0.148), vec3(0.540, 0.500, 0.420), vec3(0.620, 0.610, 0.580), vec3(0.036, 0.034, 0.032));
   const vec3 PLASTER[35] = vec3[35](${PLASTER.flat().map(h => vec(linear(h))).join(', ')});
   float h11(float p) { p = fract(p * 0.1031); p *= p + 33.33; p *= p + p; return fract(p); }
   float h21(vec2 p) { vec3 q = fract(p.xyx * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
@@ -128,106 +139,83 @@ export const WALLS_GLSL = /* glsl */`
     vec3 o = mix(road, wall, smoothstep(-0.6, 0.6, h.y));
     return mix(o, sky, max(smoothstep(roof - 0.4, roof + 0.4, h.y), smoothstep(90.0, 160.0, t)));
   }
-  const vec3 GOODS[10] = vec3[10](vec3(0.62, 0.58, 0.50), vec3(0.055, 0.050, 0.050), vec3(0.32, 0.17, 0.08), vec3(0.42, 0.40, 0.37), vec3(0.24, 0.035, 0.035),
-    vec3(0.045, 0.075, 0.16), vec3(0.50, 0.36, 0.17), vec3(0.075, 0.12, 0.075), vec3(0.70, 0.69, 0.66), vec3(0.16, 0.15, 0.15));
-  // What a shop shows, by the trade on its board (WORDS): 0 tables, 1 clothes on busts, 2 books, pictures and boxes,
-  // 3 bottles, 4 small things on a plinth, 5 plants. q: metres in the window; the answer's alpha: is anything there.
-  const int WARES[20] = int[20](0, 1, 1, 2, 5, 1, 0, 4, 2, 2, 1, 0, 2, 4, 4, 4, 2, 2, 3, 2);
-  vec4 display(vec2 q, vec2 size, float seed, int wares) {
-    float s = h11(seed * 37.0 + 3.0);
-    vec3 cloth = mix(vec3(0.50, 0.47, 0.41), vec3(0.085, 0.080, 0.080), step(0.55, s));
-    if (wares == 0) {                                          // a table by the window, its lamp over it
-      float w = 1.25, id = floor(q.x / w), x = q.x - (id + 0.5) * w;
-      if (abs(x) < 0.33 && abs(q.y - 0.74) < 0.018) return vec4(0.20, 0.12, 0.06, 1.0);
-      if (abs(x) < 0.02 && q.y < 0.74) return vec4(0.03, 0.03, 0.03, 1.0);
-      if (abs(abs(x) - 0.47) < 0.03 && q.y < 0.92 || abs(abs(x) - 0.38) < 0.11 && abs(q.y - 0.46) < 0.02) return vec4(0.13, 0.075, 0.04, 1.0);
-      if (abs(abs(x) - 0.15) < 0.035 && q.y > 0.75 && q.y < 0.81) return vec4(0.8, 0.8, 0.78, 1.0);
-      if (length(vec2(x, max(q.y - 1.95, 0.0))) < 0.15 && q.y > 1.93) return vec4(3.2, 2.2, 1.1, 1.0);
-      return vec4(0.0);
+  // A shop's room, path-traced in Blender (blender/shops.py): one picture of the walls and what stands against them, one of
+  // the furniture and the people, one of the window's display, each taken by the same camera SHOP_EYE before the glass.
+  // The eye's own ray runs through the box and reads each picture where it lands, so the three slide past one another.
+  // o: metres from the bay's left foot; size: the bay; l: the ray, z into the house; px: metres a pixel covers there.
+  const vec3 SHOP_BOX = vec3(3.4, 3.6, 5.2);
+  const float SHOP_EYE = 4.2;
+  const int ROOMS[20] = int[20](${WORDS_ROOM.join(', ')});
+  vec4 shopSeen(vec3 p, int layer, bool flip, vec2 px) {
+    float k = SHOP_EYE / (SHOP_EYE + p.z);
+    vec2 uv = 0.5 + (p.xy / SHOP_BOX.xy - 0.5) * k;
+    if (flip) uv.x = 1.0 - uv.x;
+    vec2 g = px / SHOP_BOX.xy * k * (1.0 + p.z * 0.15);
+    return textureGrad(uShop, vec3(uv, float(layer)), vec2(g.x, 0.0), vec2(0.0, g.y));
+  }
+  // second: this bay is the shop's other window, seen the other way round and dressed with its neighbour trade's goods.
+  vec3 shopBehind(vec2 o, vec2 size, vec3 l, int room, bool second, float seed, vec2 px) {
+    vec3 k = vec3(SHOP_BOX.x / size.x, SHOP_BOX.y / clamp(size.y * 0.80, 3.1, 4.1), SHOP_BOX.x / size.x);
+    vec3 q = vec3(o, 0.0) * k, r = l * k;
+    q.y = clamp(q.y - 0.42, 0.0, SHOP_BOX.y - 0.02);        // a shop's window has its own floor, a step over the pavement
+    vec3 inv = 1.0 / (abs(r) + 1e-4);
+    float t = min(min((r.x > 0.0 ? SHOP_BOX.x - q.x : q.x) * inv.x, (r.y > 0.0 ? SHOP_BOX.y - q.y : q.y) * inv.y), SHOP_BOX.z * inv.z);
+    bool flip = second, dark = uNight > 0.5;
+    px *= k.xy;
+    // By day a shop is dimmer than its street and its window is lit from both sides; by night it is what lights the pavement.
+    float lamps = dark ? mix(0.10, 1.10, step(0.30, seed)) : 0.40 + 0.20 * uOver;
+    vec3 day = uSkyE * (0.20 + 0.55 * skyOpen);
+    vec3 p = q + r * t;
+    vec3 c = shopSeen(p, room * 3, flip, px).rgb * (lamps + day * 0.30 * exp(-p.z * 0.45));
+    for (int i = 1; i <= 2; i++) {
+      float z = i == 1 ? 2.3 : 0.55, tz = z * inv.z;
+      if (tz > t) continue;
+      vec4 w = shopSeen(q + r * tz, (i == 2 && second && room < 6 ? room ^ 1 : room) * 3 + i, flip, px);
+      c = mix(c, w.rgb * (lamps + day * (i == 1 ? 0.16 : 0.60)), smoothstep(0.08, 0.92, w.a));
     }
-    if (wares == 1) {                                          // a coat or a dress on a bust
-      float w = 0.92, id = floor(q.x / w), r = h21(vec2(id, seed * 63.0)), x = abs(q.x - (id + 0.5 + 0.16 * (r - 0.5)) * w), y = q.y - 0.30;
-      if (q.y < 0.16) return vec4(cloth, 1.0);
-      float hem = r < 0.5 ? 0.22 : 0.44, h = y < hem ? -1.0 : y < 0.86 ? mix(0.12 + 0.12 * r, 0.115, smoothstep(hem, 0.86, y)) : y < 1.24 ? mix(0.115, 0.20, smoothstep(0.86, 1.16, y)) - 0.14 * smoothstep(1.17, 1.24, y) : y < 1.34 ? 0.045 : -1.0;
-      if (x < h) return vec4((y > 1.24 ? vec3(0.62, 0.58, 0.52) : GOODS[int(h11(id * 3.7 + seed * 50.0) * 9.99)]) * (0.62 + 0.38 * sqrt(max(0.0, 1.0 - x * x / (h * h)))) * (y < 0.86 ? 0.88 + 0.12 * sin(x * 95.0 + r * 9.0) : 1.0), 1.0);
-      return x < 0.014 && y < hem ? vec4(0.10, 0.10, 0.10, 1.0) : vec4(0.0);
-    }
-    if (wares == 2) {                                          // tiers of upright covers
-      if (q.y < 0.50) return vec4(cloth, 1.0);
-      float tier = floor((q.y - 0.50) / 0.42), w = 0.24 + 0.09 * h11(tier + seed * 9.0), id = floor(q.x / w), y = q.y - 0.50 - tier * 0.42, x = abs(q.x / w - id - 0.5) * w;
-      if (tier > 2.0) return vec4(0.0);
-      float r = h21(vec2(id + tier * 17.0, seed * 63.0)), r2 = h11(r * 91.0);
-      if (y < 0.022) return vec4(cloth * 0.7, 1.0);
-      if (r < 0.10 || x > w * (0.30 + 0.12 * r2) || y > 0.20 + 0.15 * r2) return vec4(0.0);
-      vec3 c = GOODS[int(h11(r * 53.0) * 9.99)] * 1.15;
-      return vec4(y > 0.12 && y < 0.17 && x < w * 0.22 ? mix(c, vec3(0.75, 0.72, 0.65), 0.8) : c, 1.0);
-    }
-    if (wares == 3) {                                          // two shelves of bottles
-      if (q.y < 0.55) return vec4(cloth, 1.0);
-      float tier = floor((q.y - 0.55) / 0.52), id = floor(q.x / 0.135), y = q.y - 0.55 - tier * 0.52, x = abs(q.x - (id + 0.5) * 0.135), r = h21(vec2(id + tier * 31.0, seed * 63.0));
-      if (tier > 1.0) return vec4(0.0);
-      if (y < 0.02) return vec4(0.16, 0.10, 0.05, 1.0);
-      float h = mix(0.038, 0.014, smoothstep(0.19, 0.245, y));
-      if (r < 0.12 || y > 0.33 || x > h) return vec4(0.0);
-      vec3 c = r < 0.5 ? vec3(0.018, 0.035, 0.016) : r < 0.8 ? vec3(0.055, 0.010, 0.014) : vec3(0.34, 0.31, 0.16);
-      return vec4((y > 0.07 && y < 0.155 ? vec3(0.66, 0.62, 0.52) : c) * (0.7 + 0.5 * step(x, 0.012)), 1.0);
-    }
-    if (wares == 4) {                                          // a plinth in cloth, small things under a lamp
-      float step_ = floor(q.x / 0.42), top = 0.74 + 0.20 * floor(h11(step_ + seed * 21.0) * 3.0) * 0.5;
-      if (q.y < top) return vec4(cloth * (q.y > top - 0.03 ? 1.25 : 0.9), 1.0);
-      float x = abs(fract(q.x / 0.14) - 0.5) * 0.14, y = q.y - top, r = h21(vec2(floor(q.x / 0.14), seed * 63.0));
-      if (r < 0.25 || length(vec2(x, y - 0.03) / vec2(0.05, 0.035 + 0.07 * r)) > 1.0) return vec4(0.0);
-      return vec4(mix(GOODS[int(r * 9.99)], vec3(0.75, 0.62, 0.34), step(0.7, r)) * (0.7 + 0.8 * step(x, 0.012)), 1.0);
-    }
-    float w = 0.36, id = floor(q.x / w), r = h21(vec2(id, seed * 63.0)), x = q.x - (id + 0.5) * w, up = 0.30 + 0.45 * floor(r * 2.99) * 0.5;       // pots on steps
-    if (q.y < up) return vec4(cloth * 0.6, 1.0);
-    if (q.y < up + 0.20 && abs(x) < 0.07 + 0.12 * (q.y - up)) return vec4(mix(vec3(0.30, 0.12, 0.06), vec3(0.5), step(0.6, r)), 1.0);
-    vec2 g = vec2(x, q.y - up - 0.38 - 0.12 * r);
-    float leafy = h21(floor(q / 0.035) + seed);
-    if (length(g / vec2(0.19, 0.22 + 0.14 * r)) > 0.72 + 0.42 * leafy) return vec4(0.0);
-    vec3 flower = r < 0.35 ? vec3(0.60, 0.05, 0.10) : r < 0.6 ? vec3(0.75, 0.70, 0.62) : r < 0.8 ? vec3(0.70, 0.42, 0.04) : vec3(0.42, 0.12, 0.40);
-    return vec4(leafy > 0.80 ? flower : mix(vec3(0.030, 0.075, 0.022), vec3(0.085, 0.16, 0.045), leafy), 1.0);
+    return c;
   }
 
-  // The room behind a pane, by the ray through it: o, metres from the bay's left foot; size, the bay; l, the ray in the
-  // wall's own axes, z into the house. A box with a floor, a ceiling, shelves in a shop and furniture upstairs, lit by
-  // the window it is seen through and by its own lamps. seed, rnd: the room's own.
-  vec3 roomBehind(vec2 o, vec2 size, vec3 l, float seed, float rnd, bool shop, int wares) {
-    float deep = shop ? 5.2 : 3.9;
+  // Any other room behind a pane: a box with a floor, a ceiling and furniture, lit by the window it is seen through and by
+  // its own lamp. seed, rnd: the room's own.
+  vec3 roomBehind(vec2 o, vec2 size, vec3 l, float seed, float rnd) {
     vec3 inv = 1.0 / (abs(l) + 1e-4);
-    float tx = (l.x > 0.0 ? size.x - o.x : o.x) * inv.x, ty = (l.y > 0.0 ? size.y - o.y : o.y) * inv.y, tz = deep * inv.z;
+    float tx = (l.x > 0.0 ? size.x - o.x : o.x) * inv.x, ty = (l.y > 0.0 ? size.y - o.y : o.y) * inv.y, tz = 3.9 * inv.z;
     float t = min(min(tx, ty), tz);
     vec3 p = vec3(o, 0.0) + l * t;
-    vec3 lamp = mix(vec3(1.0, 0.74, 0.46), vec3(0.92, 0.95, 1.0), step(shop ? 0.45 : 0.86, rnd));
-    float on = uNight > 0.5 ? step(shop ? 0.30 : 0.60, seed) : shop ? 0.75 : step(0.84, seed) * 0.5;
-    vec3 day = (uSkyE * 0.26 + uSunE * 0.012) * exp(-p.z * (shop ? 0.75 : 0.60)), c;
+    vec3 lamp = mix(vec3(1.0, 0.74, 0.46), vec3(0.92, 0.95, 1.0), step(0.86, rnd));
+    float on = uNight > 0.5 ? step(0.60, seed) : step(0.84, seed) * 0.5;
+    vec3 day = (uSkyE * 0.26 + uSunE * 0.012) * exp(-p.z * 0.60), c;
     float power = (uNight > 0.5 ? 1.05 : 0.17) * on;
     if (t == tz) {                                             // the back wall
       c = mix(vec3(0.72, 0.68, 0.60), vec3(0.58, 0.62, 0.62), rnd);
-      if (shop) {
-        vec2 g = vec2(p.x / 0.27, p.y / 0.40), id = floor(g), f = fract(g);
-        float w = h21(id + seed * 91.0), tall = 0.45 + 0.4 * h21(id.yx + seed * 17.0);
-        vec3 goods = GOODS[int(h11(w * 51.0 + floor(p.x / 1.1) * 7.0) * 9.99)] * (0.6 + 0.5 * h11(w * 77.0));
-        c = p.y > 2.3 ? c : mix(vec3(0.16, 0.12, 0.09), goods, step(0.10, f.x) * step(f.x, 0.90) * step(0.09, f.y) * step(f.y, tall));
-      } else {
-        c *= 1.0 - 0.55 * step(p.y, 0.95) * step(0.25, h21(vec2(floor(p.x / 1.1), seed * 40.0)));     // what stands along it
-        c = mix(c, vec3(0.30, 0.22, 0.16), step(abs(p.x - size.x * (0.3 + 0.4 * rnd)), 0.32) * step(abs(p.y - 1.75), 0.24));
-      }
+      c *= 1.0 - 0.55 * step(p.y, 0.95) * step(0.25, h21(vec2(floor(p.x / 1.1), seed * 40.0)));     // what stands along it
+      c = mix(c, vec3(0.30, 0.22, 0.16), step(abs(p.x - size.x * (0.3 + 0.4 * rnd)), 0.32) * step(abs(p.y - 1.75), 0.24));
     } else if (t == ty) c = l.y > 0.0 ? vec3(0.84) : mix(vec3(0.42, 0.29, 0.18), vec3(0.50, 0.49, 0.47), step(0.5, rnd)) * (0.85 + 0.15 * step(0.06, fract(p.x / 0.14)));
     else c = mix(vec3(0.76, 0.72, 0.64), vec3(0.62, 0.66, 0.66), rnd) * 0.92;
-    vec3 lit = c * (day + lamp * power * (0.35 + 0.65 * smoothstep(0.0, size.y, p.y)) * (shop ? 1.0 : 0.8));
-    if (t == ty && l.y > 0.0) {                                // the lamps themselves
-      vec2 g = shop ? fract(p.xz / vec2(1.1, 1.3)) - 0.5 : (p.xz - vec2(size.x * 0.5, 1.9)) * 0.9;
-      lit += lamp * on * (uNight > 0.5 ? 3.5 : 1.6) * smoothstep(shop ? 0.13 : 0.24, shop ? 0.06 : 0.12, length(g));
-    }
-    if (shop) {                                                // the display, a hand behind the glass
-      float td = (wares == 0 ? 1.0 : 0.45) * inv.z;
-      if (td < t) {
-        vec4 w = display(o + l.xy * td, size, seed, wares);
-        lit = mix(lit, w.rgb * (uSkyE * 0.55 + lamp * power * 1.2), w.a);
-      }
-    }
+    vec3 lit = c * (day + lamp * power * (0.35 + 0.65 * smoothstep(0.0, size.y, p.y)) * 0.8);
+    if (t == ty && l.y > 0.0) lit += lamp * on * (uNight > 0.5 ? 3.5 : 1.6) * smoothstep(0.24, 0.12, length((p.xz - vec2(size.x * 0.5, 1.9)) * 0.9));
     return lit;
+  }
+
+  // Where the eye's ray meets the baked relief of a bay, near the eye: a window stands a hand and a half inside its wall,
+  // and from the pavement one sees its reveal. l: the ray in the wall's axes, z into the house.
+  vec2 sunk(vec2 uv, vec2 size, vec3 l, float layer, vec2 gx, vec2 gy, float how) {
+    vec2 slope = l.xy / max(l.z, 0.22) / size * 0.75 * how;
+    float r = 1.0, r0 = 1.0;
+    for (int i = 0; i < 12; i++) {
+      r = 1.0 - float(i + 1) / 12.0;
+      float h = textureGrad(uFacN, vec3(clamp(uv + slope * (0.6667 - r), 0.002, 0.998), layer), gx, gy).z;
+      if (h >= r) {                                          // between the last two steps: halve, and halve again
+        for (int k = 0; k < 4; k++) {
+          float m = 0.5 * (r + r0);
+          if (textureGrad(uFacN, vec3(clamp(uv + slope * (0.6667 - m), 0.002, 0.998), layer), gx, gy).z >= m) r = m; else r0 = m;
+        }
+        break;
+      }
+      r0 = r;
+    }
+    return clamp(uv + slope * (0.6667 - r), 0.002, 0.998);
   }
 
   // One point of a wall. along, len: metres from the wall's left end and its length; rel, top: metres above the
@@ -279,9 +267,13 @@ export const WALLS_GLSL = /* glsl */`
     vec2 gx = vec2(px.x / bw, 0.0), gy = vec2(0.0, px.y / (ground ? g : fh));
     vec3 col = plaster;
     vec4 N = vec4(0.5, 0.5, 0.6667, 0.0);
-    int wares = 2;
+    int room_ = ROOMS[int(seed2 * 19.99)];
+    bool second = mod(cell.x, 2.0) > 0.5;
+    float lime = 1.0;                                        // how much of this point is plaster or stone, and not paint, wood or iron
+    vec3 dir = v / max(d, 1e-3), right = normalize(cross(vec3(0.0, 1.0, 0.0), n));
     if (bare) col = vec3(0.30, 0.28, 0.25) * (0.8 + 0.2 * step(0.08, fract(rel / 0.42)) * h21(floor(vec2(along / 0.9 + 0.5 * floor(rel / 0.42), rel / 0.42))) );
     if (uFacOn > 0.5 && !blank) {
+      if (d < 46.0) uv = sunk(uv, vec2(bw, ground ? g - base : fh), vec3(dot(dir, right), dir.y, -dot(dir, n)), float(layer), gx, gy, 1.0 - smoothstep(26.0, 46.0, d));
       vec4 C = textureGrad(uFacC, vec3(uv, float(layer)), gx, gy);
       N = textureGrad(uFacN, vec3(uv, float(layer)), gx, gy);
       vec3 own = C.rgb;
@@ -291,9 +283,9 @@ export const WALLS_GLSL = /* glsl */`
         // A front is often several short walls in a row: the wall's own length tells one from the next.
         float own1 = h11(floor(len * 10.0 + 0.5) * 0.731 + mod(gid, 997.0)), from = floor(own1 * 7.0);
         float shop = floor((cell.x + from) / 2.0) + floor(own1 * 500.0), sr = h21(vec2(shop, gid * 0.913)), sq = h21(vec2(shop + 31.0, gid * 0.377));
-        wares = WARES[int(sq * 19.99)];
-        vec3 paint = sr < 0.22 ? vec3(0.030, 0.034, 0.040) : sr < 0.40 ? vec3(0.022, 0.060, 0.045) : sr < 0.55 ? vec3(0.17, 0.022, 0.024) : sr < 0.70 ? vec3(0.030, 0.050, 0.115)
-          : sr < 0.86 ? vec3(0.62, 0.58, 0.50) : vec3(0.23, 0.13, 0.06);
+        room_ = ROOMS[int(sq * 19.99)];
+        second = mod(cell.x + from, 2.0) > 0.5;
+        vec3 paint = SHOPFRONT[int(sr * 11.99)];
         vec2 b = (uv - board.xy) / (board.zw - board.xy);
         if (layer == L.z && b.x > 0.0 && b.x < 1.0 && b.y > 0.0 && b.y < 1.0) {
           own = paint * (0.9 + 0.1 * b.y);
@@ -301,12 +293,13 @@ export const WALLS_GLSL = /* glsl */`
           if ((nB < 1.5 ? own1 < 0.6 : mod(cell.x + from, 2.0) < 0.5) && sq > 0.12 && w.x > 0.0 && w.x < 1.0 && w.y > 0.0 && w.y < 1.0) {
             float word = floor(sq * 19.99);
             vec2 a = vec2((floor(word / 10.0) + w.x) * 0.5, (mod(word, 10.0) + w.y) * 0.1), k = vec2(0.5, 0.1) * vec2(1.28, 1.55) / (board.zw - board.xy);
-            own = mix(own, sr < 0.70 ? mix(vec3(0.80, 0.76, 0.68), vec3(0.66, 0.44, 0.13), step(0.6, sq)) : vec3(0.05, 0.04, 0.04),
+            own = mix(own, dot(paint, vec3(1.0)) < 0.7 ? mix(vec3(0.80, 0.76, 0.68), vec3(0.66, 0.44, 0.13), step(0.6, sq)) : vec3(0.05, 0.04, 0.04),
               textureGrad(uSign, a, vec2(gx.x * k.x, 0.0), vec2(0.0, gy.y * k.y)).r);
           }
         } else if (C.a < 0.2 && layer == L.z && uv.y < board.y + 0.01 && uv.x > board.x - 0.02 && uv.x < board.z + 0.02) own = mix(own, paint * 1.15 + 0.01, 0.8);
       }
       col = mix(own, C.rgb * plaster, C.a);
+      lime = C.a;
       if (palace && ground) col *= mix(1.0, 0.80 - 0.32 * (1.0 - smoothstep(20.0, 70.0, d)) * step(fract(rel / 0.46), 0.07), C.a);   // laid in courses
     }
     float arch = 0.0;
@@ -350,7 +343,6 @@ export const WALLS_GLSL = /* glsl */`
       }
     }
     float near = 1.0 - smoothstep(260.0, 520.0, d);
-    vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), n));
     vec2 nt = (N.xy - 0.5) * 2.0 * near;
     vec3 nn = normalize(right * nt.x + vec3(0.0, 1.0, 0.0) * nt.y + n * sqrt(max(0.02, 1.0 - dot(nt, nt))));
     float glass = kind > 1.5 ? arch : N.w;
@@ -380,12 +372,12 @@ export const WALLS_GLSL = /* glsl */`
     col *= 1.0 - 0.10 * near * grime * smoothstep(0.0, top, t + 1.0) * (1.0 - glass);
     col *= mix(1.0, 0.90 + 0.13 * wNoise(vec2(along + gid, rel) / 2.7) + 0.07 * wNoise(vec2(along - gid, rel * 0.35) * 2.3), near * (1.0 - glass));
     // Close to, plaster is not paint: a trowel's grain, hairline stains, and the zinc pipe that brings the roof's rain down.
-    float hand = (1.0 - smoothstep(9.0, 38.0, d)) * (1.0 - glass);
+    float hand = (1.0 - smoothstep(9.0, 38.0, d)) * (1.0 - glass) * lime;
     if (hand > 0.0) {
       vec2 m = vec2(along + gid * 0.17, rel);
       float g1 = wNoise(m * 21.0), g2 = wNoise(m * 57.0), g3 = wNoise(m * vec2(3.1, 0.7));
-      col *= 1.0 + hand * (0.16 * (g1 - 0.5) + 0.14 * (g2 - 0.5) - 0.16 * smoothstep(0.62, 0.95, g3));
-      nn = normalize(nn + hand * 0.10 * (right * (g2 - 0.5) + vec3(0.0, g1 - 0.5, 0.0)));
+      col *= 1.0 + hand * (0.05 * (g1 - 0.5) + 0.06 * (g2 - 0.5) - 0.13 * smoothstep(0.62, 0.95, g3));
+      nn = normalize(nn + hand * 0.07 * (right * (g2 - 0.5) + vec3(0.0, g1 - 0.5, 0.0)));
     }
     if (kind < 0.5 && len > 6.0 && top > 5.0 && !bare) {
       float at = along - 0.24, half_ = 0.055 + px.x * 0.3;
@@ -397,9 +389,14 @@ export const WALLS_GLSL = /* glsl */`
       } else if (abs(at) < 0.15) ao *= mix(0.80, 1.0, smoothstep(0.055, 0.15, abs(at)));
     }
     vec3 lit = col * realLight(nn, vis * self, ao);
+    if (lime < 0.99 && glass < 0.99) {                       // oil paint and lacquer have a skin that takes the sky
+      vec3 r = reflect(dir, nn);
+      float f = 0.03 + 0.34 * pow(1.0 - clamp(-dot(dir, nn), 0.0, 1.0), 4.0);
+      lit = mix(lit, mix(houseLight(), skyLin(vec3(r.x, abs(r.y), r.z)), smoothstep(-0.05, 0.45, r.y) * skyOpen), f * (1.0 - lime) * near * 0.8);
+      lit += uSunE * pow(max(dot(r, uSun), 0.0), 60.0) * vis * self * 0.16 * (1.0 - lime);
+    }
     // Glass: the room behind it, the street and the sky in it by the angle, and its lamps after dark.
     if (glass > 0.01) {
-      vec3 dir = v / max(d, 1e-3);
       float fine = 1.0 - smoothstep(70.0, 170.0, d);
       vec3 pane = normalize(n + right * (h21(cell * 2.3 + gid) - 0.5) * 0.030 + vec3(0.0, (h21(cell * 3.1 + gid) - 0.5) * 0.022, 0.0));
       vec3 r = reflect(dir, pane);
@@ -422,7 +419,7 @@ export const WALLS_GLSL = /* glsl */`
       if (fine > 0.0 && kind < 0.5) {
         vec3 in_ = vec3(dot(dir, right), dir.y, max(-dot(dir, n), 0.03));
         vec2 size = vec2(bw, ground ? g - base : fh);
-        room = mix(room, roomBehind(uv * size, size, in_, colRand, bayRand, ground && st != 3 && st != 5, wares), fine);
+        room = mix(room, ground && st != 3 && st != 5 ? shopBehind(uv * size, size, in_, room_, second, colRand, px) : roomBehind(uv * size, size, in_, colRand, bayRand), fine);
       }
       room = mix(room, cloth, hang);
       if (st == 6) { vec3 t = plaster / max(dot(plaster, vec3(0.33)), 0.05); env *= mix(vec3(1.0), t, 0.6); fres = max(fres, 0.42); }
@@ -459,10 +456,8 @@ export const WALLS_GLSL = /* glsl */`
   }
 `;
 
-export const wallUniforms = () => ({ uFacC: { value: null }, uFacN: { value: null }, uSign: { value: null }, uFacOn: { value: 0 }, uSkyT2: { value: 0 } });
+export const wallUniforms = () => ({ uFacC: { value: null }, uFacN: { value: null }, uShop: { value: null }, uSign: { value: null }, uFacOn: { value: 0 }, uSkyT2: { value: 0 } });
 
-// What the boards over the shops say: trades, never a firm, and never a claim that this one stands in this house.
-export const WORDS = ['KAVA', 'MODA', 'SALON', 'KNJIGE', 'CVIJEĆE', 'ATELIER', 'PEKARA', 'OBUĆA', 'PAPIR', 'DAROVI', 'STUDIO', 'BISTRO', 'GALERIJA', 'NAKIT', 'OPTIKA', 'SATOVI', 'IGRAČKE', 'DOM', 'VINO', 'GLAZBA'];
 function signs(THREE) {
   const c = document.createElement('canvas');
   c.width = 1024; c.height = 640;
@@ -528,4 +523,39 @@ export async function loadFacades(THREE, base, uniforms, { size = 512, anisotrop
   uniforms.uFacN.value = array(b, false);
   uniforms.uSign.value = signs(THREE);
   uniforms.uFacOn.value = 1;
+}
+
+// The shops' rooms (blender/shops.py): a row of the sheet is a room, its three squares the room, its middle and its window.
+export async function loadShops(THREE, base, uniforms, { size = 512, anisotropy = 4 } = {}) {
+  const w = size * 3, h = size * SHOPS.length;
+  const pixels = async (name, cols) => {
+    const res = await fetch(`${base}${name}`);
+    if (!res.ok) throw new Error(`${name}: ${res.status}`);
+    const bmp = await createImageBitmap(await res.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+    const c = typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(size * cols, h) : Object.assign(document.createElement('canvas'), { width: size * cols, height: h });
+    const g = c.getContext('2d', { willReadFrequently: true });
+    g.drawImage(bmp, 0, 0, size * cols, h);
+    bmp.close?.();
+    return g.getImageData(0, 0, size * cols, h).data;
+  };
+  const [col, out] = await Promise.all([pixels('shops.webp', 3), pixels('shops-alpha.webp', 2)]);
+  const a = new Uint8Array(size * size * 4 * SHOPS.length * 3);
+  for (let r = 0, o = 0; r < SHOPS.length; r++) {
+    for (let l = 0; l < 3; l++) for (let y = 0; y < size; y++) {        // the texture's first row is the floor
+      const row = (r + 1) * size - 1 - y;
+      let i = (row * w + l * size) * 4, k = (row * size * 2 + (l - 1) * size) * 4;
+      for (let x = 0; x < size; x++, i += 4, k += 4, o += 4) { a[o] = col[i]; a[o + 1] = col[i + 1]; a[o + 2] = col[i + 2]; a[o + 3] = l ? out[k] : 255; }
+    }
+    if (r % 3 === 2) await new Promise(done => setTimeout(done));      // the page stays alive while the sheet is cut
+  }
+  const t = new THREE.DataArrayTexture(a, size, size, SHOPS.length * 3);
+  t.format = THREE.RGBAFormat;
+  t.type = THREE.UnsignedByteType;
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.magFilter = THREE.LinearFilter;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps = true;
+  t.anisotropy = anisotropy;
+  t.needsUpdate = true;
+  uniforms.uShop.value = t;
 }

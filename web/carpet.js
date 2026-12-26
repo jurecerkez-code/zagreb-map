@@ -125,7 +125,7 @@ export function streetPieces(ways, pts, cells, x, z, R, { paint = true } = {}) {
   return new Float32Array(out);
 }
 
-export const carpetUniforms = THREE => ({ uCar: { value: null }, uCarAt: { value: new THREE.Vector3(0, 0, 1) }, uCarOn: { value: 0 } });
+export const carpetUniforms = THREE => ({ uCar: { value: null }, uCarAt: { value: new THREE.Vector3(0, 0, 1) }, uCarOn: { value: 0 }, uSt: { value: null }, uStOn: { value: 0 } });
 
 // Whether a fragment of the map's own ribbons lies under the carpet, and must give way to it.
 export const UNDER_CARPET_GLSL = /* glsl */`
@@ -135,78 +135,206 @@ export const UNDER_CARPET_GLSL = /* glsl */`
   bool underCarpet(vec2 p) { vec2 e = abs(p - uCarAt.xy); return uCarOn > 0.5 && max(e.x, e.y) < uCarAt.z * 0.985; }
 `;
 
+// Within this many metres of Ban Jelacic Square the pavements are granite; further out Zagreb walks on asphalt between
+// granite kerbs. The square's own slabs: metres, and the angle they are laid at.
+export const GRANITE_R = 420, SLAB = [1.05, 0.62];
+
 // Needs REAL_GLSL, WEATHER_GLSL (wNoise, wHash, drift, uWet, uSnow) and UNDER_CARPET_GLSL.
+// uSt: the baked materials (pipeline/s20_street_materials.py): four layers of colour with roughness in alpha (granite,
+// asphalt, grass, dirt) and four of relief.
 export const STREET_GLSL = /* glsl */`
   uniform sampler2D uCar;
-  // The street at p over the bare ground c, lit. eye: from the camera to p. Returns the light; a = 0 off the street.
+  uniform highp sampler2DArray uSt;
+  uniform float uStOn;
+  struct Stuff { vec3 c; vec2 g; float rough; };          // colour, slope, roughness
+  vec3 stLin(vec3 c) { return c * (c * (c * 0.305306011 + 0.682171111) + 0.012522878); }
+  // A material at p, metres; how, 0 to 1, turns and shifts it, so that no two slabs are cut from the same place.
+  Stuff stuffAt(vec2 p, float span, int layer, float how, vec2 dx, vec2 dy) {
+    float q = floor(how * 4.0);
+    vec2 r = q < 0.5 ? vec2(1.0, 0.0) : q < 1.5 ? vec2(0.0, 1.0) : q < 2.5 ? vec2(-1.0, 0.0) : vec2(0.0, -1.0);
+    mat2 R = mat2(r.x, r.y, -r.y, r.x);
+    vec2 uv = R * p / span + fract(how * vec2(37.31, 91.73)), gx = R * dx / span, gy = R * dy / span;
+    vec4 a = textureGrad(uSt, vec3(uv, float(layer)), gx, gy), b = textureGrad(uSt, vec3(uv, float(layer + 4)), gx, gy);
+    return Stuff(stLin(a.rgb), (b.rg * 2.0 - 1.0) * R, a.a);
+  }
+  vec3 dirtAt(vec2 p, float span) { return texture(uSt, vec3(p / span, 3.0)).rgb; }
+  // A town's lawn near the eye: blades, clumps, and the paler patches where people cut across.
+  Stuff lawn(vec2 p, vec3 far, float d) {
+    vec2 dx = dFdx(p), dy = dFdy(p);
+    Stuff s = stuffAt(p, 1.6, 2, 0.0, dx, dy);
+    float keep = 1.0 - smoothstep(18.0, 90.0, d);
+    s.c = mix(far, mix(vec3(dot(s.c, vec3(0.3, 0.6, 0.1))), s.c, 0.72) * mix(vec3(1.0), far / max(dot(far, vec3(0.33)), 0.01), 0.35), keep);
+    s.g *= keep;
+    return s;
+  }
+  // The street at p over the bare ground c, lit. eye: from the camera to p.
   vec3 realStreet(vec3 c, vec3 p, vec3 n, float vis, vec3 eye) {
     float d = length(eye);
-    vec2 uv = (p.xz - uCarAt.xy) / uCarAt.z * 0.5 + 0.5;
+    vec3 dir = eye / max(d, 1e-3);
+    vec2 uv = (p.xz - uCarAt.xy) / uCarAt.z * 0.5 + 0.5, dx = dFdx(p.xz), dy = dFdy(p.xz);
     vec4 T = texture(uCar, uv);
     float road = (T.r - 0.5) * ${RANGE.road.toFixed(1)}, walk = (T.g - 0.5) * ${RANGE.walk.toFixed(1)};
     float track = (1.0 - T.b) * ${RANGE.rail.toFixed(1)}, paint = (T.a - 0.5) * ${RANGE.paint.toFixed(1)};
     float fR = clamp(fwidth(road), 0.004, 0.5), fW = clamp(fwidth(walk), 0.004, 0.5), fT = clamp(fwidth(track), 0.003, 1.0), fP = clamp(fwidth(paint), 0.004, 0.5);
-    float close = 1.0 - smoothstep(6.0, 45.0, d), mid = 1.0 - smoothstep(40.0, 260.0, d);
+    float mid = 1.0 - smoothstep(40.0, 260.0, d), near = 1.0 - smoothstep(25.0, 90.0, d);
     float green = max(turfHere, smoothstep(0.0, 0.05, c.g - max(c.r, c.b)));
-    float grit = wHash(floor(p.xz * 42.0)), blot = wNoise(p.xz / 3.1), wide = wNoise(p.xz / 14.0);
+    float blot = wNoise(p.xz / 3.1), wide = wNoise(p.xz / 14.0);
+    float out_ = length(p.xz);
     // Bare town ground beside a pavement is paved too, up to the walls; grass stays grass.
-    walk += mix(5.0, 13.0, 1.0 - smoothstep(1500.0, 2600.0, length(p.xz))) * (1.0 - green);
+    walk += mix(5.0, 13.0, 1.0 - smoothstep(1500.0, 2600.0, out_)) * (1.0 - green);
     float onRoad = smoothstep(-fR, fR, road), onWalk = smoothstep(-fW, fW, walk);
-    // The bare ground: blades and grit near the eye.
-    float patchy = wNoise(p.xz / 9.0) * 0.6 + blot * 0.4;
-    vec3 col = c * mix(1.0, mix(0.84, 1.14, patchy), mid) * mix(1.0, mix(0.72, 1.24, wHash(floor(p.xz * mix(9.0, 26.0, green)))), close * 0.7);
-    // The pavement: worn asphalt and slabs, a joint every so often along the kerb.
-    vec2 sl = vec2(p.x * 0.940 + p.z * 0.342, p.z * 0.940 - p.x * 0.342) / vec2(0.60, 0.30);
-    sl.x += 0.5 * mod(floor(sl.y), 2.0);
-    vec2 fs = fwidth(sl), je = smoothstep(vec2(0.0), vec2(0.018, 0.036) + fs, 0.5 - abs(fract(sl) - 0.5));
-    float laid = 1.0 - smoothstep(0.25, 0.7, max(fs.x, fs.y));
-    vec3 slab = vec3(0.262, 0.252, 0.238) * mix(0.95, 1.05, wide) * mix(1.0, 0.94 + 0.12 * blot, mid) * mix(1.0, 0.86 + 0.26 * grit, close);
-    slab *= mix(1.0, (0.94 + 0.12 * wHash(floor(sl))) * mix(0.80, 1.0, je.x * je.y), laid * mid);
-    col = mix(col, slab, onWalk);
-    // Asphalt: patches of different years, tyre-dark lanes, stones that catch the light.
-    float pat = wHash(floor(p.xz / vec2(7.0, 11.0))), mend = step(0.80, pat) * step(0.25, fract(p.x / 7.0)) * step(0.4, fract(p.z / 11.0));
-    vec3 tar = vec3(0.098, 0.097, 0.096) * mix(0.82, 1.22, wide) * mix(1.0, 0.88 + 0.24 * blot, mid) * mix(1.0, 0.70 + 0.62 * grit, close);
-    tar *= mix(1.0, 0.74, mend * mid);
-    tar *= mix(0.72, 1.0, smoothstep(0.0, 0.30, road));       // dust and shade in the gutter
-    col = mix(col, tar, onRoad);
-    // Paint, worn by the wheels.
-    float white = smoothstep(-fP, fP, paint) * onRoad * smoothstep(0.9, 1.3, track) * (0.70 + 0.30 * smoothstep(0.25, 0.55, blot + 0.25 * grit * close));
-    col = mix(col, vec3(0.62, 0.61, 0.57), white);
-    // The kerb: a hand of granite with its shaded face.
+    vec3 dirt = mix(vec3(0.5, 0.0, 0.0), dirtAt(p.xz + 3.0 * vec2(blot, wide), 9.0), mid);
+    float grime = dirt.r * 0.6 + 0.4 * dirtAt(p.zx * vec2(-1.0, 1.0), 31.0).r;            // two sizes of stain, never in step
+    // The bare ground.
+    Stuff s = Stuff(c, vec2(0.0), 0.95);
+    if (onWalk < 0.99 && uStOn > 0.5) s = lawn(p.xz, c * mix(1.0, mix(0.86, 1.12, wNoise(p.xz / 9.0) * 0.6 + blot * 0.4), mid), d);
+    // The pavement.
+    float granite = 1.0 - smoothstep(${(GRANITE_R - 30).toFixed(1)}, ${(GRANITE_R + 30).toFixed(1)}, out_ + 60.0 * (wide - 0.5));
+    if (onWalk > 0.01) {
+      Stuff w = Stuff(vec3(0.205, 0.202, 0.196) * mix(0.90, 1.10, wide), vec2(0.0), 0.88);
+      if (granite > 0.5) {
+        vec2 sl = vec2(p.x * 0.940 + p.z * 0.342, p.z * 0.940 - p.x * 0.342) / vec2(${SLAB.map(v => v.toFixed(2)).join(', ')});
+        sl.x += 0.5 * mod(floor(sl.y), 2.0) + 0.21 * wHash(vec2(floor(sl.y), 3.0));
+        vec2 id = floor(sl), f = fract(sl), side = step(0.5, f), e = (0.5 - abs(f - 0.5)) * vec2(${SLAB.map(v => v.toFixed(2)).join(', ')}), w2 = max(vec2(length(vec2(dx.x, dy.x)), length(vec2(dx.y, dy.y))), 1e-4);
+        float own = wHash(id), gap = min(e.x, e.y), soft = max(w2.x, w2.y);
+        vec3 stone = vec3(0.275, 0.254, 0.240);
+        w = Stuff(stone * mix(0.95, 1.05, wide), vec2(0.0), 0.60);
+        if (uStOn > 0.5 && near > 0.0) {
+          Stuff m = stuffAt(p.xz, 1.25, 0, own, dx, dy);
+          w.c = mix(w.c, w.c * mix(vec3(1.0), m.c / vec3(0.382, 0.346, 0.302), 0.62), near);
+          w.g = m.g * near * 0.5;
+          w.rough = mix(w.rough, m.rough, near);
+        }
+        // Each slab its own shade, a few of them newer; a slab rocks a little in its bed, and the joint is a dark thread.
+        w.c *= mix(1.0, 0.93 + 0.13 * own + 0.10 * step(0.94, wHash(id + 7.0)), 1.0 - smoothstep(0.15, 0.5, soft));
+        w.g += (vec2(wHash(id + 11.0), wHash(id + 23.0)) - 0.5) * 0.014 * mid;
+        float joint = 1.0 - smoothstep(0.0035, 0.0065 + soft * 0.9, gap), thin = min(1.0, 0.011 / max(soft, 0.011));
+        w.c *= 1.0 - 0.66 * joint * thin;
+        w.g += (e.x < e.y ? vec2(0.940, 0.342) * (1.0 - 2.0 * side.x) : vec2(-0.342, 0.940) * (1.0 - 2.0 * side.y)) * -0.45 * (1.0 - smoothstep(0.006, 0.014 + soft, gap)) * thin * near;
+      } else if (uStOn > 0.5) {
+        Stuff m = stuffAt(p.xz, 1.15, 1, 0.13, dx, dy);
+        w.c = mix(w.c, m.c * 1.75, near);
+        w.g = m.g * near * 0.7; w.rough = mix(w.rough, m.rough, near);
+        // Trenches dug and closed again, each with its own asphalt.
+        float pat = wHash(floor(p.xz / vec2(5.0, 9.0) + 40.0)), mend = step(0.72, pat) * step(0.35, fract(p.x / 5.0)) * step(0.5, fract(p.z / 9.0));
+        w.c *= mix(1.0, 0.70 + 0.5 * pat, mend * mid) * (1.0 - 0.45 * dirt.g * near);
+      }
+      w.c *= mix(1.0, 0.76 + 0.44 * grime, 0.8);
+      w.c = mix(w.c, vec3(0.055, 0.052, 0.050), dirt.b * 0.65 * near);                   // chewing gum, trodden black
+      s = Stuff(mix(s.c, w.c, onWalk), mix(s.g, w.g, onWalk), mix(s.rough, w.rough, onWalk));
+    }
+    // Asphalt: patches of different years, lanes the tyres have polished, cracks sealed with tar.
+    if (onRoad > 0.01) {
+      float pat = wHash(floor(p.xz / vec2(7.0, 11.0))), mend = step(0.80, pat) * step(0.25, fract(p.x / 7.0)) * step(0.4, fract(p.z / 11.0));
+      Stuff w = Stuff(vec3(0.112, 0.110, 0.108) * mix(0.86, 1.16, wide), vec2(0.0), 0.86);
+      if (uStOn > 0.5) {
+        Stuff m = stuffAt(p.xz, 1.6, 1, 0.61, dx, dy);
+        w.c = mix(w.c, m.c * mix(0.86, 1.16, wide), near);
+        w.g = m.g * near; w.rough = mix(w.rough, m.rough, near);
+      }
+      float wheel = exp(-pow((road - 1.05) / 0.32, 2.0)) + exp(-pow((road - 2.55) / 0.32, 2.0));
+      w.c *= mix(1.0, 0.74, mend * mid) * (1.0 - 0.13 * wheel * mid) * mix(1.0, 0.80 + 0.40 * grime, 0.8);
+      w.rough -= 0.10 * wheel;
+      w.c = mix(w.c, vec3(0.030), dirt.g * 0.75 * mid * (1.0 - mend));
+      w.c *= mix(0.62, 1.0, smoothstep(0.0, 0.34, road));                                // dust and shade in the gutter
+      // Iron covers over the sewers: one in some squares of the grid, where the carriageway is.
+      vec2 cell = floor(p.xz / 23.0), hub = (cell + 0.2 + 0.6 * vec2(wHash(cell + 3.0), wHash(cell + 5.0))) * 23.0, q = p.xz - hub;
+      float r = length(q);
+      if (r < 0.42 && road > 0.75 && track > 1.3 && wHash(cell) > 0.35) {
+        float lid = 1.0 - smoothstep(0.30, 0.312, r), knob = smoothstep(0.012, 0.022, length(mod(q, 0.075) - 0.0375)), ring = smoothstep(0.012, 0.004, abs(r - 0.318));
+        w.c = mix(mix(w.c * 0.72, vec3(0.085, 0.080, 0.076) * (0.70 + 0.5 * grime), lid) * mix(1.0, 0.78 + 0.22 * knob, lid * near), vec3(0.012), ring);
+        w.rough = mix(w.rough, 0.45, lid);
+      }
+      s = Stuff(mix(s.c, w.c, onRoad), mix(s.g, w.g, onRoad), mix(s.rough, w.rough, onRoad));
+    }
+    // Paint, worn by the wheels down to the stones.
+    float white = smoothstep(-fP, fP, paint) * onRoad * smoothstep(0.9, 1.3, track) * (0.70 + 0.30 * smoothstep(0.25, 0.55, blot)) * (1.0 - 0.55 * smoothstep(0.50, 0.72, grime));
+    s.c = mix(s.c, vec3(0.60, 0.59, 0.55) * (0.82 + 0.18 * grime), white * (1.0 - 0.5 * near * smoothstep(0.10, 0.02, s.c.r)));
+    // The kerb: a hand of granite, a rounded edge towards the road and a joint every metre and a bit.
     float kerb = smoothstep(-0.24 - fR, -0.24 + fR, road) * (1.0 - onRoad) * onWalk;
-    col = mix(col, vec3(0.40, 0.395, 0.38) * mix(1.0, 0.82 + 0.3 * grit, close), kerb);
+    if (kerb > 0.0) {
+      vec3 g = uStOn > 0.5 ? stuffAt(p.xz, 1.6, 0, 0.4, dx, dy).c * 1.12 : vec3(0.40, 0.395, 0.38);
+      s.c = mix(s.c, mix(vec3(0.40, 0.395, 0.38), g, near) * mix(0.70, 1.0, smoothstep(-0.005, -0.05, road)) * (0.82 + 0.3 * grime), kerb);
+      s.rough = mix(s.rough, 0.6, kerb);
+    }
     // The track: concrete between and beside the rails, a flangeway, and steel polished by the wheels.
     float bed = smoothstep(0.98 + fT, 0.98 - fT, track);
-    vec3 slabT = vec3(0.180, 0.176, 0.168) * mix(0.86, 1.12, wide) * mix(1.0, 0.80 + 0.36 * grit, close) * mix(1.0, 0.92, step(0.5, blot));
-    col = mix(col, slabT, bed * 0.86);
+    if (bed > 0.0) {
+      Stuff m = Stuff(vec3(0.10), vec2(0.0), 0.9);
+      if (uStOn > 0.5) m = stuffAt(p.xz, 2.1, 1, 0.87, dx, dy);
+      vec3 slabT = mix(vec3(0.180, 0.176, 0.168), vec3(0.118, 0.115, 0.108) + m.c * 0.62, near) * mix(0.70, 1.22, grime) * mix(1.0, 0.72, exp(-pow((track - 0.62) / 0.16, 2.0)));
+      s = Stuff(mix(s.c, slabT, bed * 0.92), mix(s.g, m.g * 0.6 * near, bed), mix(s.rough, 0.82, bed));
+    }
     float r = abs(track - ${(GAUGE / 2).toFixed(2)});
     float rail = smoothstep(0.036 + fT * 0.7, 0.036 - fT * 0.7, r) * min(1.0, 0.072 / (fT * 1.1));
     float groove = smoothstep(0.036 + fT, 0.036, ${(GAUGE / 2).toFixed(2)} - track - 0.036 - 0.018) * smoothstep(0.0, 0.02, ${(GAUGE / 2).toFixed(2)} - track) * min(1.0, 0.05 / fT);
-    col = mix(col, vec3(0.02), groove * bed * 0.9);
+    s.c = mix(s.c, vec3(0.02), groove * bed * 0.9);
     float paved = max(max(onRoad, onWalk), bed);
     float snow = 0.0;
     if (uSnow > 0.0) {
       // Snow lies on the pavements, goes to slush under the wheels, and never stays on a rail.
       snow = uSnow * mix(0.55, 0.96, drift(p.xz)) * mix(1.0, 0.30 + 0.35 * smoothstep(0.45, 0.65, blot), onRoad) * mix(1.0, 0.35, bed) * (1.0 - rail);
-      col = mix(col, mix(vec3(0.84, 0.87, 0.92), vec3(0.50, 0.50, 0.50), onRoad * 0.6), snow);
+      s.c = mix(s.c, mix(vec3(0.84, 0.87, 0.92), vec3(0.50, 0.50, 0.50), onRoad * 0.6), snow);
+      s.g *= 1.0 - snow; s.rough = mix(s.rough, 0.9, snow);
     }
     float wet = uWet * (1.0 - snow);
-    col *= 1.0 - 0.58 * wet * max(paved, 0.75);
-    vec3 lit = col * realLight(n, vis, mix(1.0, 0.86, onRoad * (1.0 - smoothstep(0.0, 0.5, road))));
-    vec3 dir = eye / max(d, 1e-3);
-    // Steel and water mirror the sky; a puddle more than a damp crown, and the sun in both.
-    vec2 rough = (vec2(wNoise(p.xz * 3.1), wNoise(p.zx * 3.7 + 9.0)) - 0.5) * 0.10;
-    vec3 m = reflect(dir, normalize(vec3(rough.x, 1.0, rough.y)));
-    vec3 mir = skyLin(vec3(m.x, abs(m.y), m.z));
-    float graze = pow(1.0 - clamp(-dir.y, 0.0, 1.0), 4.0);
+    s.c *= 1.0 - 0.58 * wet * max(paved, 0.75);
+    vec3 nn = normalize(n + vec3(s.g.x, 0.0, s.g.y) * (1.0 - 0.6 * wet));
+    vec3 lit = s.c * realLight(nn, vis, mix(1.0, 0.86, onRoad * (1.0 - smoothstep(0.0, 0.5, road))));
+    // What the ground mirrors: over the houses the sky, under them their walls. Dry stone does it only at a grazing angle,
+    // blurred by its roughness; water does it well, a puddle more than a damp crown.
+    float graze = pow(1.0 - clamp(-dot(dir, nn), 0.0, 1.0), 4.0);
+    vec2 ripple = (vec2(wNoise(p.xz * 3.1), wNoise(p.zx * 3.7 + 9.0)) - 0.5) * 0.10;
+    vec3 m = reflect(dir, normalize(vec3(ripple.x, 1.0, ripple.y)));
+    m.y = abs(m.y);
+    vec3 mir = mix(houseLight() * (0.6 + 0.4 * vis), skyLin(m), smoothstep(0.02, 0.10 + 0.55 * (1.0 - skyOpen), m.y + 0.35 * skyOpen * skyOpen));
     float puddle = smoothstep(0.52, 0.70, wide * 0.6 + blot * 0.4) * paved;
+    float dry = 0.5 * graze * (1.0 - s.rough) * paved * (1.0 - snow);
+    lit = mix(lit, mix(houseLight(), uHor, 0.35 + 0.65 * skyOpen), dry * (1.0 - wet));
     lit = mix(lit, mir * (0.35 + 0.65 * vis * (1.0 - uOver) + 0.4 * uOver), wet * max(paved, 0.4) * mix(0.03 + 0.26 * graze, 0.10 + 0.74 * graze, puddle));
-    float shine = pow(max(dot(m, uSun), 0.0), 90.0) * vis;
-    lit += uSunE * shine * (0.10 * paved + 1.2 * wet * paved);
-    vec3 steel = vec3(0.30, 0.31, 0.32) * realLight(n, vis, 1.0) * 0.55 + mir * (0.16 + 0.42 * graze) * (0.45 + 0.55 * vis) + uSunE * shine * 1.5;
+    vec3 h = normalize(uSun - dir);
+    float tight = mix(14.0, 60.0, 1.0 - s.rough);
+    lit += uSunE * pow(max(dot(h, nn), 0.0), tight) * vis * (0.02 + 0.5 * graze) * (1.0 - s.rough) * paved * (1.0 - wet);
+    lit += uSunE * pow(max(dot(m, uSun), 0.0), 90.0) * vis * 1.2 * wet * paved;
+    vec3 steel = vec3(0.30, 0.31, 0.32) * realLight(n, vis, 1.0) * 0.55 + mir * (0.16 + 0.42 * graze) * (0.45 + 0.55 * vis) + uSunE * pow(max(dot(m, uSun), 0.0), 90.0) * vis * 1.5;
     return mix(lit, steel, rail * step(0.001, bed));
   }
 `;
+
+// The baked materials as one texture array: the sheet's four squares of colour, roughness in their alpha, then its four
+// of relief.
+export async function loadStreet(THREE, base, uniforms, { size = 512, anisotropy = 8 } = {}) {
+  const side = size * 2;
+  const pixels = async name => {
+    const res = await fetch(`${base}${name}`);
+    if (!res.ok) throw new Error(`${name}: ${res.status}`);
+    const bmp = await createImageBitmap(await res.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+    const c = typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(side, side) : Object.assign(document.createElement('canvas'), { width: side, height: side });
+    const g = c.getContext('2d', { willReadFrequently: true });
+    g.drawImage(bmp, 0, 0, side, side);
+    bmp.close?.();
+    return g.getImageData(0, 0, side, side).data;
+  };
+  const [col, rel] = await Promise.all(['street-colour.webp', 'street-relief.webp'].map(pixels));
+  const a = new Uint8Array(size * size * 4 * 8);
+  for (let l = 0, o = 0; l < 8; l++) {
+    const from = l < 4 ? col : rel, cx = (l % 2) * size, cy = ((l % 4) >> 1) * size;
+    for (let y = 0; y < size; y++) for (let x = 0, i = ((cy + y) * side + cx) * 4; x < size; x++, i += 4, o += 4) {
+      a[o] = from[i]; a[o + 1] = from[i + 1]; a[o + 2] = from[i + 2]; a[o + 3] = l < 4 ? rel[i + 2] : 255;
+    }
+  }
+  const t = new THREE.DataArrayTexture(a, size, size, 8);   // #24: read as numbers, decoded in the shader (stLin)
+  t.format = THREE.RGBAFormat;
+  t.type = THREE.UnsignedByteType;
+  t.magFilter = THREE.LinearFilter;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.generateMipmaps = true;
+  t.anisotropy = anisotropy;
+  t.needsUpdate = true;
+  uniforms.uSt.value = t;
+  uniforms.uStOn.value = 1;
+}
 
 const VERT = /* glsl */`
   precision highp float;

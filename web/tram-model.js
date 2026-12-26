@@ -198,7 +198,7 @@ const BODY = /* glsl */`
       float sheen = pow(1.0 - clamp(-dot(dir, n), 0.0, 1.0), 5.0);
       lit += (day + lamps) * sheen * 0.10 + uSunE * sun * pow(max(dot(r, uSun), 0.0), 40.0) * 0.35;
     } else {
-      float vis = max(dot(n, uSun), 0.0) > 0.0 ? mapShadow(vWorld, n * 1.4).x : 0.0;
+      float vis = max(dot(n, uSun), 0.0) > 0.0 ? mapShadow(vWorld, n * 1.4).x : unlit(vWorld, n);
       if (vL.y < 0.55) vis *= smoothstep(0.05, 0.75, vL.y + 0.35);
       float grime = tNoise(vL.xy * vec2(1.1, 3.0) + vTram.x * 7.0);
       c *= mix(1.0, 0.72 + 0.28 * grime, (1.0 - smoothstep(0.3, 1.3, vL.y)) * 0.55);
