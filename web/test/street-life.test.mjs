@@ -99,3 +99,22 @@ test('the list of known walls names real buildings, each once', () => {
     assert.ok(storey === 0 || (storey >= 2.4 && storey <= 7.5));
   }
 });
+
+test('who holds a strap in the tram has a hand at it, and stands in the aisle', async () => {
+  const { gunzipSync } = await import('node:zlib');
+  const { parsePeople, gripOf, GRIP } = await import('../people.js');
+  const { atStrap, STRAPS } = await import('../street.js');
+  const g = gunzipSync(readFileSync(new URL('../models/people.bin.gz', import.meta.url)));
+  const { people, parents } = parsePeople(g.buffer.slice(g.byteOffset, g.byteOffset + g.length));
+  for (const p of people) {
+    const grip = gripOf(p.joints, parents);
+    assert.ok(Math.abs(grip[1] - GRIP) < 0.06, `${p.name}: the hand is ${grip[1].toFixed(2)} m up`);
+    for (const y of [0.4, -0.4]) for (const turn of [-0.5, 0, 0.5]) {
+      const at = atStrap({ s: 1, x: 0.05, y }, turn, grip), f = [Math.cos(at.h), -Math.sin(at.h)], l = [Math.sin(at.h), Math.cos(at.h)];
+      const hand = [0, 1].map(k => [at.x, at.y][k] + grip[2] * f[k] + grip[0] * l[k]);
+      assert.ok(Math.abs(hand[1] - Math.sign(y) * 0.56) < 1e-9);
+      assert.ok(STRAPS[1].some(x => Math.abs(x - hand[0]) < 1e-9));
+      assert.ok(Math.abs(at.y) < 0.45, `stands ${at.y.toFixed(2)} m off the middle`);
+    }
+  }
+});

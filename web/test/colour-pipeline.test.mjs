@@ -42,6 +42,7 @@ test('every real ShaderMaterial writes the required ordered display tail', () =>
     ['trees.js', 'const NEAR_FRAG =', 'fragmentShader: NEAR_FRAG', 1, 'gl_FragColor'],
     ['wires.js', 'const WIRE_FRAG =', 'fragmentShader: WIRE_FRAG', 1, 'o'],
     ['wires.js', 'const POLE_FRAG =', 'fragmentShader: POLE_FRAG', 1, 'o'],
+    ['people.js', 'const PHONE_FRAG =', 'fragmentShader: PHONE_FRAG', 1, 'o'],
     ['arms-roof.js', 'const FRAG =', 'fragmentShader: FRAG', 1, 'o'],
     // the tram's body, its lit signs and its glass share one tail by name, checked below
     ['tram-model.js', 'const TAIL =', 'fragmentShader: BODY', 1, 'gl_FragColor'],

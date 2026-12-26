@@ -350,12 +350,12 @@ def interior(p: Part, x0: float, x1: float, seats, poles, doors=(), screens=(), 
     for c, w in doors:
         # the yellow edge of the step, the panel over the door with the line's map, a button on the post
         p.face([(c - w / 2, -1.07, FLOOR + .003), (c + w / 2, -1.07, FLOOR + .003), (c + w / 2, -0.99, FLOOR + .003), (c - w / 2, -0.99, FLOOR + .003)], "pole")
-        y, z = -1.030, 2.62
-        q = [(-0.46, 0.0, 0.0), (0.46, 0.0, 0.0), (0.46, 0.040, 0.105), (-0.46, 0.040, 0.105)]
+        y, z = -1.012, 2.60                                  # it hangs a hand's breadth clear of the ceiling's cove
+        q = [(-0.46, 0.0, 0.0), (0.46, 0.0, 0.0), (0.46, 0.080, 0.130), (-0.46, 0.080, 0.130)]
         p.face([(c + a, y + b, z + h) for a, b, h in q][::-1], "white")
         for k, m in enumerate(("button", "blue", "pole")):
             a, b = 0.030 + 0.026 * k, 0.040 + 0.026 * k
-            p.face([(c + u, y + 0.003 + v * 0.38, z + v) for u, v in ((-0.42, a), (0.42, a), (0.42, b), (-0.42, b))][::-1], m)
+            p.face([(c + u, y + 0.004 + v * 0.615, z + v) for u, v in ((-0.42, a), (0.42, a), (0.42, b), (-0.42, b))][::-1], m)
     for x, s in screens:                                     # a pane between a door and the seats: s is its side of the pole
         p.face([(x, -1.05, 0.62), (x, -0.58, 0.62), (x, -0.58, 1.86), (x, -1.05, 1.86)], "glass")
         for z in (0.60, 1.88):

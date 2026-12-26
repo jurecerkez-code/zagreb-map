@@ -9,7 +9,7 @@
 // stop for people and trams; people stay out of the houses (a picture of the roofs from above says where those are),
 // wait at the stops and get in when their tram stands there.
 import { makeWires } from './wires.js';
-import { loadPeople, makeCrowd, dress, CLIPS } from './people.js';
+import { loadPeople, makeCrowd, dress, gripOf, CLIPS } from './people.js';
 import { loadCars, makeFleet, paintOf, LAMPS, BRAKE } from './cars.js';
 import { indexWays } from './carpet.js';
 import { MOVER_LAYER } from './real.js';
@@ -196,6 +196,16 @@ const PAIRS = [
 export const SEATS = PAIRS.flatMap(([s, x, y, f]) => [-0.222, 0.222].map(dy => ({ s, x, y: y + dy, f })));
 const STANDS = [[0, 1.35, 0.42, -0.4], [0, 1.15, -0.62, 1.9], [0, -1.25, 0.05, 3.0], [1, 0.05, 0.35, 1.2], [1, 1.05, -0.35, -2.0], [1, -1.0, 0.05, 0.3], [2, 0.0, 0.25, 1.7], [3, 0.0, 0.4, 0.8], [3, -1.05, -0.05, 2.6],
   [4, 2.0, 0.1, 0.6], [4, 1.75, -0.55, 1.4]].map(([s, x, y, h]) => ({ s, x, y, h }));
+// The straps hang from the two rails over the aisle's sides, as blender/tmk2200.py interior() hangs them.
+const RAIL_Y = 0.56, SECTION = [[-3.45, 0.98], [-3.15, 3.15], [-1.8, 1.8], [-3.15, 3.15], [-2.23, 3.45]];
+export const STRAPS = SECTION.map(([a, b]) => { const l = []; for (let x = a + 0.62; x < b - 0.4; x += 0.78) l.push(x); return l; });
+// Where someone stands to hold the strap nearest (x, y) of section s, turned to that side's windows but for `turn`;
+// grip: gripOf the body, at its size.
+export function atStrap({ s, x, y }, turn, grip, size = 1) {
+  const sx = STRAPS[s].reduce((b, q) => (Math.abs(q - x) < Math.abs(b - x) ? q : b)), side = y >= 0 ? 1 : -1, h = -side * Math.PI / 2 + turn;
+  const g = grip.map(v => v * size);
+  return { s, x: sx - g[2] * Math.cos(h) - g[0] * Math.sin(h), y: side * RAIL_Y + g[2] * Math.sin(h) - g[0] * Math.cos(h), h };
+}
 export const SEAT_TOP = 0.86, FLOOR = 0.35;
 
 // How busy the streets are, by Zagreb's clock and how far from the main square.
@@ -589,14 +599,23 @@ export async function makeStreet({ THREE, renderer, scene, uniforms, surfaceAt, 
   }
 
   // Who sits and stands in the trams near the eye: the same people for as long as the tram runs.
-  const cabins = new Map();
+  const cabins = new Map(), grips = [];
   function cabin(trip) {
     let c = cabins.get(trip);
     if (c) return c;
     const full = 0.34 + 0.34 * hash(trip, 1);
     c = [];
     SEATS.forEach((s, i) => { if (hash(trip, i + 10) < full) { const who = Math.floor(hash(trip, i + 90) * folk.people.length); c.push({ seat: i, s, who, clip: hash(trip, i + 170) < 0.42 ? 'sitPhone' : 'sit', phase: hash(trip, i + 250), look: dress(trip * 31 + i, who) }); } });
-    STANDS.forEach((s, i) => { if (hash(trip, i + 330) < full * 0.9) { const who = Math.floor(hash(trip, i + 360) * folk.people.length); c.push({ seat: -1, s, who, clip: hash(trip, i + 390) < 0.7 ? 'rail' : 'phone', phase: hash(trip, i + 420), look: dress(trip * 37 + i, who) }); } });
+    const taken = new Set();
+    STANDS.forEach((s, i) => {
+      if (hash(trip, i + 330) >= full * 0.9) return;
+      const who = Math.floor(hash(trip, i + 360) * folk.people.length), look = dress(trip * 37 + i, who), holds = hash(trip, i + 390) < 0.7;
+      const at = holds ? atStrap(s, (hash(trip, i + 450) - 0.5) * 1.1, grips[who] ??= gripOf(folk.people[who].joints, folk.parents), look.size) : s;
+      const key = `${at.s},${Math.round(at.x)},${at.y > 0}`;
+      if (taken.has(key)) return;                             // two do not share a strap
+      taken.add(key);
+      c.push({ seat: -1, s: at, who, clip: holds ? 'rail' : 'phone', phase: hash(trip, i + 420), look });
+    });
     cabins.set(trip, c);
     if (cabins.size > 40) cabins.delete(cabins.keys().next().value);
     return c;

@@ -245,17 +245,25 @@ function roofed({ rxz, rtri }, x, z) {
 
 const SLIVER = 3;           // decimetres
 
-// Does a wall already drawn run along the edge from a to c (within 4 dm of its middle) and reach `top`?
-function walled(walls, ax, az, cx, cz, top) {
-  const mx = (ax + cx) / 2, mz = (az + cz) / 2;
-  for (const [px, pz, qx, qz, high] of walls) {
-    if (high < top) continue;
-    const dx = qx - px, dz = qz - pz, len = dx * dx + dz * dz;
-    if (!len) continue;
-    const s = ((mx - px) * dx + (mz - pz) * dz) / len;
-    if (s > -0.02 && s < 1.02 && Math.abs((mx - px) * dz - (mz - pz) * dx) <= 4 * Math.sqrt(len)) return true;
+// How high the walls already drawn stand along the whole edge from a to c (within 4 dm of it): -1 where any of three
+// points on it has none.
+const ALONG = [0.12, 0.5, 0.88];
+function reach(walls, ax, az, cx, cz) {
+  let least = Infinity;
+  for (const f of ALONG) {
+    const mx = ax + (cx - ax) * f, mz = az + (cz - az) * f;
+    let most = -1;
+    for (const [px, pz, qx, qz, high] of walls) {
+      if (high <= most) continue;
+      const dx = qx - px, dz = qz - pz, len = dx * dx + dz * dz;
+      if (!len) continue;
+      const s = ((mx - px) * dx + (mz - pz) * dz) / len;
+      if (s > -0.02 && s < 1.02 && Math.abs((mx - px) * dz - (mz - pz) * dx) <= 4 * Math.sqrt(len)) most = high;
+    }
+    if (most < 0) return -1;
+    least = Math.min(least, most);
   }
-  return false;
+  return least;
 }
 
 function buildV2(t) {
@@ -296,7 +304,9 @@ function buildV2(t) {
           // The wall ends at its own eave: the building's one height is its roof's mean, and a wall drawn up to it
           // stood a metre proud of a pitched roof's edge.
           const found = rim ? eaveOver(rim, ax, az, cx, cz, roof) : roof, eave = found ?? roof;
-          pos.set([ax, 0, az, cx, 0, cz, cx, eave, cz, ax, eave, az], v * 3);
+          // Two parts often share a side a hand apart: the later one stands on what the earlier has built, never in it.
+          const have = p > t.partStart[b] && rim ? reach(walls, ax, az, cx, cz) : -1, foot = have > 0 && have < eave ? have : 0;
+          pos.set([ax, foot, az, cx, foot, cz, cx, eave, cz, ax, eave, az], v * 3);
           const L = wallLength(ax, az, cx, cz);
           wall.set([-L, L, L, -L], v);
           bld.fill(b, v, v + 4);
@@ -304,8 +314,8 @@ function buildV2(t) {
           // A part inside the outline whose wall no rim runs along stands under the roof: St Mark's nave would come
           // through its own roof as a box. And one that repeats the outline adds nothing to the wall already there.
           const under = p > t.partStart[b] && found === null
-            && (walled(walls, ax, az, cx, cz, -Infinity) || roofed(real, (ax + cx) / 2, (az + cz) / 2));
-          if (!under && !(stands.get(key) >= eave)) {
+            && (have >= 0 || roofed(real, (ax + cx) / 2, (az + cz) / 2));
+          if (!under && have < eave && !(stands.get(key) >= eave)) {
             stands.set(key, eave);
             if (rim) walls.push([ax, az, cx, cz, eave]);
             idx.set([v, v + 1, v + 2, v, v + 2, v + 3], k);
@@ -345,7 +355,7 @@ function buildV2(t) {
     const body = Math.round(t.height[t.partStart[b]] * 10);
     for (const [ax, ay, az, cx, cy, cz] of rim) {
       if (Math.max(ay, cy) > body + 3) {
-        if (walled(walls, ax, az, cx, cz, Math.min(ay, cy) - 3)) continue;      // a part's own wall reaches it
+        if (reach(walls, ax, az, cx, cz) >= Math.min(ay, cy) - 3) continue;      // a part's own wall reaches it
         // A rim above the walls: a tower's storeys over a lower roof, a gable, a raised eave. A wall hangs from it to
         // the height the footprint's walls reach; without it the upper roof floated over the street.
         pos.set([ax, Math.min(ay, body), az, cx, Math.min(cy, body), cz, cx, cy, cz, ax, ay, az], v * 3);

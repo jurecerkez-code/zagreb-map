@@ -271,6 +271,26 @@ export const WALLS_GLSL = /* glsl */`
     } else if (kind > 0.5) {
       float row = floor(rel / 0.55), joint = max(step(fract(rel / 0.55), 0.03), step(fract(along / 1.1 + 0.5 * mod(row, 2.0)), 0.016));
       col = (look.y > 0.5 ? plaster : vec3(0.56, 0.54, 0.50)) * (0.92 + 0.12 * h21(vec2(row, floor(along / 1.1 + 0.5 * mod(row, 2.0))) + gid)) * (1.0 - 0.45 * joint * (1.0 - smoothstep(25.0, 60.0, d)));
+    } else if (shed && len > 1.4 && top > 1.9 && top < 5.5 && !bare) {
+      // A kiosk in the centre: a dark foot, a counter's window with its bars or a rolled-down shutter, a board on top.
+      // Further out the same small box is a garage, with its door in the longer wall.
+      float up = rel - foot, own1 = h11(floor(len * 10.0) * 0.731 + mod(gid, 997.0)), soft = max(px.x, px.y);
+      if (length((cameraPosition + v).xz) < ${f(CENTRE_R)}) {
+        float pick = h11(gid + 17.0);
+        vec3 tin = pick < 0.35 ? vec3(0.030, 0.075, 0.055) : pick < 0.6 ? vec3(0.055, 0.060, 0.068) : pick < 0.8 ? vec3(0.030, 0.055, 0.130) : vec3(0.30, 0.29, 0.26);
+        float bays = max(1.0, floor(len / 1.25 + 0.5)), post = abs(fract(along / len * bays) - 0.5) * len / bays, edge = len / bays * 0.5 - post, board = min(top - 0.18, max(2.25, top - 0.75));
+        float win = step(0.95, up) * step(up, board - 0.10) * smoothstep(0.045 - soft, 0.045 + soft, edge);
+        float roll = step(own1, 0.42);
+        col = tin * (0.86 + 0.14 * step(0.02, abs(fract(along / 0.42) - 0.5)));
+        col = mix(col, vec3(0.36, 0.37, 0.38) * (0.72 + 0.28 * abs(fract(up / 0.085) - 0.5) * 2.0), win * roll);
+        col = mix(col, mix(tin * 1.5 + 0.02, vec3(0.62, 0.60, 0.54), step(0.6, pick)), step(board, up));
+        col = mix(col, vec3(0.75), step(board, up) * step(up, board + 0.05));
+        N.w = win * (1.0 - roll);
+      } else if (len > 2.9 && own1 < 0.55) {
+        float at = abs(along - len * 0.5), wide = min(1.25, len * 0.5 - 0.35), door = smoothstep(wide + soft, wide - soft, at) * smoothstep(2.15 + soft, 2.15 - soft, up);
+        vec3 leaf = own1 < 0.18 ? vec3(0.62, 0.61, 0.58) : own1 < 0.38 ? vec3(0.19, 0.10, 0.05) : vec3(0.26, 0.28, 0.29);
+        col = mix(col, leaf * (0.80 + 0.20 * smoothstep(0.02, 0.05, abs(fract(up / 0.43) - 0.5))), door);
+      }
     }
     float near = 1.0 - smoothstep(260.0, 520.0, d);
     vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), n));

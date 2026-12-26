@@ -55,6 +55,10 @@ const mul = (a, b) => {
 const X = a => axis(1, 0, 0, a), Y = a => axis(0, 1, 0, a), Z = a => axis(0, 0, 1, a);
 const on = (m, v) => [m[0] * v[0] + m[1] * v[1] + m[2] * v[2], m[3] * v[0] + m[4] * v[1] + m[5] * v[2], m[6] * v[0] + m[7] * v[1] + m[8] * v[2]];
 
+// A strap's grip over the tram's floor, how far ahead a hand reaches for it, and from the wrist to the palm: metres.
+export const GRIP = 1.64;
+const REACH = 0.30, PALM = 0.07;
+
 // The rotations of one pose, a 3x3 a bone in the rest pose's own axes. J: the joints, [x, y, z] each.
 function rotations(clip, t, J) {
   const R = Array.from({ length: BONES }, () => null), w = TAU * t, B = BONE;
@@ -124,10 +128,29 @@ function rotations(clip, t, J) {
   } else if (clip === 'pockets') {
     arm(1, 17, -9, 38, 26); arm(-1, 17, -9, 38, 26);
   } else if (clip === 'rail') {
-    arm(-1, -8 + sway, 148 + sway, 34, 0);
-    R[B.chest] = Z((3 + sway) * RAD);
+    // The hand goes to the strap: shoulder and elbow solved for its height and an easy reach, whoever's arm it is.
+    const s = J[B.armR], f = J[B.foreR], h = J[B.handR], len = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+    const a = len(s, f), b = len(f, h) + PALM, up = GRIP - s[1], d = Math.min(a + b - 0.01, Math.hypot(up, REACH));
+    const lift = Math.atan2(REACH, -up) - Math.acos((a * a + d * d - b * b) / (2 * a * d)), bend = Math.PI - Math.acos((a * a + b * b - d * d) / (2 * a * b));
+    arm(-1, 4, lift / RAD, bend / RAD + sway, 0);
   }
   return { R, root };
+}
+
+// Where a point of the rest pose, moved with bone b, is in a pose: from the feet, [to their left, up, ahead].
+const moved = (rows, b, q) => [0, 1, 2].map(r => { const o = b * 12 + 4 * r; return rows[o] * q[0] + rows[o + 1] * q[1] + rows[o + 2] * q[2] + rows[o + 3]; });
+const palm = (J, rows, fore, hand, on = PALM) => {
+  const f = J[fore], h = J[hand], l = Math.hypot(h[0] - f[0], h[1] - f[1], h[2] - f[2]);
+  return moved(rows, fore, h.map((v, k) => v + (v - f[k]) / l * on));
+};
+// The hand on a strap, of the one who holds it.
+export const gripOf = (J, parents) => palm(J, poseBones(J, parents, 'rail', 0).rows, BONE.foreR, BONE.handR);
+// The telephone in the hands of one who looks at it: where it is, and the way its screen faces.
+export function phoneOf(J, parents, clip) {
+  const { rows } = poseBones(J, parents, clip, 0), right = palm(J, rows, BONE.foreR, BONE.handR, 0.095), left = palm(J, rows, BONE.foreL, BONE.handL, 0.095);
+  const apart = Math.hypot(...right.map((v, k) => v - left[k])), at = right.map((v, k) => (clip === 'sitPhone' && apart < 0.3 ? (v + left[k]) / 2 : v));
+  const eyes = moved(rows, BONE.head, [J[BONE.head][0], J[BONE.head][1] + 0.10, J[BONE.head][2] + 0.09]), to = eyes.map((v, k) => v - at[k]), l = Math.hypot(...to), face = to.map(v => v / l);
+  return { at: at.map((v, k) => v + face[k] * 0.025), face };
 }
 
 // One pose as BONES affine rows [m00 m01 m02 tx ...] that carry a rest vertex where it belongs, and where its feet are.
@@ -288,6 +311,42 @@ export async function loadPeople(base) {
   return { ...parsePeople(bin.buffer ? bin.buffer.slice(bin.byteOffset, bin.byteOffset + bin.byteLength) : bin), image };
 }
 
+const PHONE_VERT = /* glsl */`
+  in vec4 aAt, aHeld;      // the feet and the way they face; the telephone from there, w the body's size
+  in vec3 aFace;
+  out vec3 vP, vN, vWorld;
+  void main() {
+    vec3 z = normalize(aFace), x = normalize(cross(vec3(0.0, 1.0, 0.0), z)), y = cross(z, x);
+    vP = position;
+    vec3 p = aHeld.xyz * aHeld.w + x * position.x + y * position.y + z * position.z, n = x * normal.x + y * normal.y + z * normal.z;
+    float c = cos(aAt.w), s = sin(aAt.w);
+    mat3 turn = mat3(s, 0.0, -c, 0.0, 1.0, 0.0, c, 0.0, s);
+    vN = turn * n; vWorld = aAt.xyz + turn * p;
+    gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0);
+  }
+`;
+const PHONE_FRAG = /* glsl */`
+  precision highp float;
+  uniform vec3 uSun;
+  uniform float uNight;
+  ${SHADOWMAP_GLSL}
+  ${REAL_GLSL}
+  in vec3 vP, vN, vWorld;
+  out vec4 o;
+  void main() {
+    vec3 lit = vec3(0.025) * realLight(normalize(vN), 0.4, 0.9);
+    if (vP.z > 0.0035 && abs(vP.x) < 0.034 && abs(vP.y) < 0.071) {      // the screen: a bar, a picture, some lines
+      vec2 q = vec2(vP.x / 0.068 + 0.5, vP.y / 0.142 + 0.5);
+      vec3 c = q.y > 0.92 ? vec3(0.10, 0.16, 0.30) : q.y > 0.52 ? mix(vec3(0.20, 0.32, 0.45), vec3(0.62, 0.46, 0.30), q.x * q.y) : vec3(0.62) - 0.38 * step(0.5, fract(q.y * 14.0)) * step(q.x, 0.86) * step(0.08, q.x);
+      lit = c * (uNight > 0.5 ? 0.55 : 0.8);
+    }
+    o = vec4(lit, 1.0);
+    #define gl_FragColor o
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }
+`;
+
 // caps: how many can be drawn at each level, nearest first.
 export function makeCrowd({ THREE, uniforms, data, caps = [22, 130, 520], cast = 0, layer = 0 }) {
   const group = new THREE.Group();
@@ -339,6 +398,17 @@ export function makeCrowd({ THREE, uniforms, data, caps = [22, 130, 520], cast =
     return { cap, mesh, g, at, how, dress, n: 0 };
   };
   const levels = caps.map((cap, l) => make(l, cap, false)), shade = cast ? make(caps.length - 1, cast, true) : null, all = shade ? [...levels, shade] : levels;
+  // The telephones, for those near enough to see one.
+  const PHONES = 40, held = {}, pg = new THREE.InstancedBufferGeometry().copy(new THREE.BoxGeometry(0.073, 0.150, 0.008));
+  const [pAt, pHeld, pFace] = [['aAt', 4], ['aHeld', 4], ['aFace', 3]].map(([n, s]) => { const a = new THREE.InstancedBufferAttribute(new Float32Array(PHONES * s), s); a.setUsage(THREE.DynamicDrawUsage); pg.setAttribute(n, a); return a; });
+  const phones = new THREE.Mesh(pg, new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, uniforms, vertexShader: PHONE_VERT, fragmentShader: PHONE_FRAG }));
+  phones.frustumCulled = false; phones.name = 'phones'; group.add(phones);
+  let nPhones = 0;
+  function phone(who, clip, x, y, z, heading, size) {
+    if (nPhones >= PHONES) return;
+    const h = held[`${who},${clip}`] ??= phoneOf(people[who].joints, parents, clip);
+    pAt.setXYZW(nPhones, x, y, z, heading); pHeld.setXYZW(nPhones, ...h.at, size); pFace.setXYZ(nPhones++, ...h.face);
+  }
   function write(l, who, clip, phase, x, y, z, heading, look, aboard) {
     const i = l.n++ * 4, c = CLIPS[clip], A = l.at.array, H = l.how.array;
     A[i] = x; A[i + 1] = y; A[i + 2] = z; A[i + 3] = heading;
@@ -352,14 +422,17 @@ export function makeCrowd({ THREE, uniforms, data, caps = [22, 130, 520], cast =
   return {
     group, levels, people,
     strideOf: who => people[who].stride,
-    begin() { for (const l of all) l.n = 0; },
+    begin() { for (const l of all) l.n = 0; nPhones = 0; },
     // who: the body; clip: its name; phase: 0..1 through it; look: { top, leg, hair, knit } as [r, g, b] bytes, size 0.8..1.2.
     put(level, who, clip, phase, x, y, z, heading, look, aboard = 0, casts = false) {
       if (casts && shade && shade.n < shade.cap) write(shade, who, clip, phase, x, y, z, heading, look, aboard);
+      if (level === 0 && (clip === 'phone' || clip === 'sitPhone')) phone(who, clip, x, y, z, heading, look.size);
       while (level < levels.length && levels[level].n >= levels[level].cap) level++;
       return !!levels[level] && write(levels[level], who, clip, phase, x, y, z, heading, look, aboard);
     },
     end() {
+      pg.instanceCount = nPhones; phones.visible = nPhones > 0;
+      if (nPhones) for (const a of [pAt, pHeld, pFace]) a.needsUpdate = true;
       for (const l of all) {
         l.g.instanceCount = l.n;
         l.mesh.visible = l.n > 0;
