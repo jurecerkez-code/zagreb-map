@@ -274,8 +274,13 @@ export const WALLS_GLSL = /* glsl */`
     if (bare) col = vec3(0.30, 0.28, 0.25) * (0.8 + 0.2 * step(0.08, fract(rel / 0.42)) * h21(floor(vec2(along / 0.9 + 0.5 * floor(rel / 0.42), rel / 0.42))) );
     if (uFacOn > 0.5 && !blank) {
       if (d < 46.0) uv = sunk(uv, vec2(bw, ground ? g - base : fh), vec3(dot(dir, right), dir.y, -dot(dir, n)), float(layer), gx, gy, 1.0 - smoothstep(26.0, 46.0, d));
-      vec4 C = textureGrad(uFacC, vec3(uv, float(layer)), gx, gy);
-      N = textureGrad(uFacN, vec3(uv, float(layer)), gx, gy);
+      vec4 C;
+      // Past half a kilometre a window is a pixel or two: one plain look at the right size does what eight sharp ones did.
+      if (d < 480.0) { C = textureGrad(uFacC, vec3(uv, float(layer)), gx, gy); N = textureGrad(uFacN, vec3(uv, float(layer)), gx, gy); }
+      else {
+        float lod = 0.5 * log2(max(gx.x * gy.y, 1e-9)) + log2(float(textureSize(uFacC, 0).x));
+        C = textureLod(uFacC, vec3(uv, float(layer)), lod); N = textureLod(uFacN, vec3(uv, float(layer)), lod);
+      }
       vec3 own = C.rgb;
       // A shop is two bays wide or three, one colour, with its trade lettered over one of them: a type, as the facade is.
       if (ground && st < 3) {
@@ -368,9 +373,11 @@ export const WALLS_GLSL = /* glsl */`
       col = mix(plaster, vec3(0.80, 0.78, 0.73), 0.7) * (0.80 + 0.20 * step(0.17, fract(t * 3.4)));
       glass = 0.0; ao = mix(0.75, 1.0, t / 0.62);
     }
-    float grime = h21(floor(vec2(along * 1.7, 3.0))) * 0.5 + 0.5 * h21(floor(vec2(along * 5.0, rel * 0.6)));
-    col *= 1.0 - 0.10 * near * grime * smoothstep(0.0, top, t + 1.0) * (1.0 - glass);
-    col *= mix(1.0, 0.90 + 0.13 * wNoise(vec2(along + gid, rel) / 2.7) + 0.07 * wNoise(vec2(along - gid, rel * 0.35) * 2.3), near * (1.0 - glass));
+    if (near > 0.0) {
+      float grime = h21(floor(vec2(along * 1.7, 3.0))) * 0.5 + 0.5 * h21(floor(vec2(along * 5.0, rel * 0.6)));
+      col *= 1.0 - 0.10 * near * grime * smoothstep(0.0, top, t + 1.0) * (1.0 - glass);
+      col *= mix(1.0, 0.90 + 0.13 * wNoise(vec2(along + gid, rel) / 2.7) + 0.07 * wNoise(vec2(along - gid, rel * 0.35) * 2.3), near * (1.0 - glass));
+    }
     // Close to, plaster is not paint: a trowel's grain, hairline stains, and the zinc pipe that brings the roof's rain down.
     float hand = (1.0 - smoothstep(9.0, 38.0, d)) * (1.0 - glass) * lime;
     if (hand > 0.0) {
@@ -401,7 +408,9 @@ export const WALLS_GLSL = /* glsl */`
       vec3 pane = normalize(n + right * (h21(cell * 2.3 + gid) - 0.5) * 0.030 + vec3(0.0, (h21(cell * 3.1 + gid) - 0.5) * 0.022, 0.0));
       vec3 r = reflect(dir, pane);
       float cosT = clamp(-dot(dir, pane), 0.0, 1.0), fres = 0.085 + 0.90 * pow(1.0 - cosT, 4.6);
-      vec3 env = acrossTheStreet(vec2(along, rel - foot), vec3(dot(r, right), r.y, dot(r, n)), r, gid, n, 0.02 + (px.x + px.y) * 0.4);
+      float afar = smoothstep(620.0, 860.0, d);                // there the panes hold the street's mean and the sky
+      vec3 env = mix(uSkyE * 0.13 + uSunE * 0.05 * max(dot(-n, uSun), 0.0), skyLin(r), smoothstep(-0.05, 0.75, r.y));
+      if (afar < 1.0) env = mix(acrossTheStreet(vec2(along, rel - foot), vec3(dot(r, right), r.y, dot(r, n)), r, gid, n, 0.02 + (px.x + px.y) * 0.4), env, afar);
       // Upstairs: net curtains in half the windows, drapes or a roller blind in others, a bare pane in the rest.
       float hang = 0.0;
       vec3 cloth = vec3(0.0);

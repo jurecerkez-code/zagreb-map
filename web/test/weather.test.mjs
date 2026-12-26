@@ -446,8 +446,7 @@ test('snow and rain in the buildings\' FRAG: roofs only, after the light and bef
     '#else',
   ));
   assert.match(glsl.FRAG, lines(
-    'float sunlit = sunShadow(vWorld, n);',
-    'vec3 c = base * lighting(n, sunlit) * foot;',
+    'c = base * lighting(n, sunlit) * foot;',
     'float flatTop = smoothstep(0.85, 0.95, n.y);',
     'c *= 1.0 - ${glf(WET.roof)} * uWet * flatTop;',
     'if (uSnow > 0.0) {',

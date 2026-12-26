@@ -249,6 +249,14 @@ export function makeMonuments(THREE, { list, uniforms, surfaceAt, camera, render
     });
     if (moved) for (const mesh of meshes) mesh.instanceMatrix.needsUpdate = true;
   }
+  // A kind whose nearest figure stands under four pixels tall from here is no draw at all.
+  function thin() {
+    const px = renderer.domElement.clientHeight / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
+    for (const mesh of meshes) mesh.visible = mesh.userData.idx.some(i => {
+      const m = list[i];
+      return camera.position.distanceTo(v.set(m.x, Number.isNaN(ys[i]) ? 0 : ys[i], m.z)) < (m.h || NOMINAL[m.kind] || 3) * px / 4;
+    });
+  }
   function retheme() {
     const C = MATERIALS[look()] || MATERIALS.arg;
     mat.uniforms.uStone.value.set(C.stone);
@@ -320,7 +328,7 @@ export function makeMonuments(THREE, { list, uniforms, surfaceAt, camera, render
   }
   const renderCard = m => cardPreview.render(m, () => previewMesh(m));
   retheme();
-  return { group, list, meshes, place, retheme, setOn, cede, under, screenAt, shownCount, previewMesh, renderCard,
+  return { group, list, meshes, place, thin, retheme, setOn, cede, under, screenAt, shownCount, previewMesh, renderCard,
     get on() { return on; }, draws: () => meshes.length };
 }
 

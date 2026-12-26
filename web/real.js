@@ -214,7 +214,7 @@ export function sunView(THREE, cam, { centre, radius, sun, size, up = 700 }) {
 export const STILL_LAYER = 5, MOVER_LAYER = 6;
 
 // The two maps' owner. `before`/`after` swap the tiles into their depth-only materials and back (app.js).
-export function makeSunShadows({ THREE, renderer, scene, uniforms, before, after, size = 2048, moverSize = 1024 }) {
+export function makeSunShadows({ THREE, renderer, scene, uniforms, before, after, size = () => 2048, moverSize = 1024 }) {      // size(): asked each time, a slow device takes a smaller map
   const target = n => {
     const t = new THREE.WebGLRenderTarget(n, n, { depthBuffer: true, stencilBuffer: false, generateMipmaps: false,
       minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
@@ -250,8 +250,10 @@ export function makeSunShadows({ THREE, renderer, scene, uniforms, before, after
       const moved = Math.hypot(centre.x - last.x, centre.z - last.z) > last.radius * 0.18;
       const scaled = radius > last.radius * 1.12 || radius < last.radius * 0.6;
       if (!moved && !scaled && key === last.key && sun.distanceToSquared(last.sun) < 1e-5 && still) return false;
-      still ??= target(size);
-      uniforms.uShPx.value = sunView(THREE, stillCam, { centre, radius, sun, size });
+      const n = size();
+      if (still && still.width !== n) { uniforms.uShMap.value = blank.depthTexture; still.depthTexture.dispose(); still.dispose(); still = null; }
+      still ??= target(n);
+      uniforms.uShPx.value = sunView(THREE, stillCam, { centre, radius, sun, size: n });
       uniforms.uShOn.value = uniforms.uDyOn.value = 0;       // a pass must not read the map it writes
       uniforms.uShMap.value = blank.depthTexture;
       before();
@@ -283,15 +285,18 @@ export function makeSunShadows({ THREE, renderer, scene, uniforms, before, after
 // above into a depth texture, then for every texel the horizon in sixteen directions, as seen from the lowest ground
 // about it and from SKY_STEP metres higher. The horizon at slope t hides t²/(1+t²) of the light its direction would send.
 export const HOUSE_LAYER = 8;
-export function makeSkyMap({ THREE, renderer, scene, uniforms, before, after, size = 1024 }) {
+export function makeSkyMap({ THREE, renderer, scene, uniforms, before, after, size: sizeNow = () => 1024 }) {
   const NEAR = 1, DEEP = 700, cam = new THREE.OrthographicCamera();
   cam.layers.set(HOUSE_LAYER);
-  let high = null, sky = null, quad = null;
+  let high = null, sky = null, quad = null, size = 0;
   const last = { x: NaN, z: NaN, radius: 0, key: '' };
   const blank = new THREE.DataTexture(new Uint8Array([255, 255, 0, 0]), 1, 1);
   blank.needsUpdate = true;
   uniforms.uSkyMap.value = blank;
   function make() {
+    for (const t of [high?.depthTexture, high, sky, quad?.geometry, quad?.material, rounds?.geometry, rounds?.material]) t?.dispose();
+    rounds = null;
+    size = sizeNow();
     high = new THREE.WebGLRenderTarget(size, size, { depthBuffer: true, generateMipmaps: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
     high.depthTexture = new THREE.DepthTexture(size, size, THREE.UnsignedIntType);
     sky = new THREE.WebGLRenderTarget(size, size, { type: THREE.HalfFloatType, depthBuffer: false, generateMipmaps: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
@@ -369,7 +374,7 @@ export function makeSkyMap({ THREE, renderer, scene, uniforms, before, after, si
       const moved = Math.hypot(centre.x - last.x, centre.z - last.z) > last.radius * 0.22;
       const scaled = radius > last.radius * 1.12 || radius < last.radius * 0.6;
       if (!moved && !scaled && key === last.key && uniforms.uSkyOn.value) return false;
-      if (!quad) make();
+      if (size !== sizeNow()) { uniforms.uSkyMap.value = blank; make(); }
       const texel = 2 * radius / size, x = Math.round(centre.x / texel) * texel, z = Math.round(centre.z / texel) * texel, top = centre.y + DEEP / 2;
       Object.assign(cam, { left: -radius, right: radius, top: radius, bottom: -radius, near: NEAR, far: DEEP });
       cam.position.set(x, top, z);

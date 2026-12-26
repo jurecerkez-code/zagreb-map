@@ -143,7 +143,9 @@ test('city shadows block direct sun on every surface without multiplying the sky
   assert.match(glsl.LIGHT_GLSL, /vec3 lighting\(vec3 n, float visibility\)/);
   assert.match(glsl.LIGHT_GLSL, /vec3 direct = uSunCol \* \(max\(dot\(n, uSun\), 0\.0\) \* \$\{glf\(SUN_LIGHT\.direct\)\} \* visibility\);/);
   assert.match(glsl.LIGHT_GLSL, /vec3 ambient = uSkyCol \* \(mix\(0\.6, 1\.0, n\.y \* 0\.5 \+ 0\.5\) \* \$\{glf\(SUN_LIGHT\.skyFill\)\}\);/);
-  assert.match(glsl.FRAG, /float sunlit = sunShadow\(vWorld, n\);\s*vec3 c = base \* lighting\(n, sunlit\) \* foot/);
+  assert.match(glsl.FRAG, /float sunlit = sunShadow\(vWorld, n\);/);
+  assert.match(glsl.FRAG, /if \(uReal < 1\.0 \|\| vFresh > 0\.0\) \{[\s\S]*c = base \* lighting\(n, sunlit\) \* foot;[\s\S]*if \(uReal > 0\.0\) \{/,
+    'the look by year is worked out only where it shows, never under a finished real look');
   assert.match(glsl.FRAG, /\$\{SHADOW_GLSL\}/);
   assert.match(glsl.TERRAIN_FRAG, /c \*= lighting\(nG, lit\) \/ \$\{glf\(GROUND_SUN\)\};/);
   assert.doesNotMatch(glsl.FRAG + glsl.TERRAIN_FRAG, /c \*= mix\(0\.58, 1\.0, sunShadow/);

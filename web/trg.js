@@ -41,8 +41,9 @@ export const PIT_GLSL = /* glsl */`
   }
 `;
 
-// { ban, well, houses }: { pos: Int16Array (x, y, z in millimetres, kind), dir: Int8Array (normal, open sky), idx: Uint16Array }
-export function parseTrg(buf) {
+// The pieces of a file from blender/trg.py or blender/cathedral.py: { pos: Int16Array (x, y, z, kind), dir: Int8Array
+// (normal, open sky), idx: Uint16Array }.
+export function parseMeshes(buf) {
   const v = new DataView(buf);
   if (v.getUint32(0, true) !== 0x31475254) throw new Error('not a square');       // 'TRG1'
   const n = v.getUint32(4, true), out = [];
@@ -54,7 +55,12 @@ export function parseTrg(buf) {
     out.push({ pos, dir, idx });
   }
   if (o !== buf.byteLength) throw new Error(`the square is ${buf.byteLength} bytes, its head says ${o}`);
-  return { ban: out[0], well: out[1], houses: out[2] };
+  return out;
+}
+// { ban, well, houses }, in millimetres.
+export function parseTrg(buf) {
+  const [ban, well, houses] = parseMeshes(buf);
+  return { ban, well, houses };
 }
 
 const VERT = /* glsl */`
@@ -211,7 +217,7 @@ export async function makeTrg({ THREE, uniforms, surfaceAt, base = 'models/' }) 
       rider.visible = banStands(y); pool.visible = y >= WELL.from;
       relief.visible = y >= 2000; relief.position.y = SEAM.up * uniforms.uRelief.value;      // photographed as they are now
       uniforms.uPit.value.set(WELL.x, WELL.z, on && pool.visible ? RIM : 0);
-      uniforms.uGone.value = on ? box : -1;
+      uniforms.uGone.value.x = on ? box : -1;
       if (on) lay();
     },
     get on() { return group.visible; },

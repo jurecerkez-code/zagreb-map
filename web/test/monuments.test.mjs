@@ -53,6 +53,18 @@ test('monuments share the scene light and the buildings night attenuation', () =
   assert.match(material.fragmentShader, /mix\(c, c \* vec3\(0\.30, 0\.36, 0\.56\), uNight\)/);
 });
 
+test('a kind too far off to show four pixels of itself is not drawn, and is back from near by', () => {
+  const camera = new THREE.PerspectiveCamera(35), at = z => { camera.position.set(0, 20, z); monuments.place(); monuments.thin(); return monuments.meshes.map(m => m.visible); };
+  const uniforms = Object.fromEntries([['uYear', 2026], ['uSun', new THREE.Vector3(0, 1, 0)], ['uFog', new THREE.Vector2(9000, 26000)], ['uFogColor', new THREE.Color()], ['uSunCol', new THREE.Color()], ['uSkyCol', new THREE.Color()], ['uNight', 0]].map(([k, value]) => [k, { value }]));
+  const monuments = makeMonuments(THREE, {
+    list: [{ id: 'a', kind: 'bust', mat: 'stone', x: 0, z: 0, h: 2, year: 1900 }, { id: 'b', kind: 'obelisk', mat: 'stone', x: 0, z: 0, h: 20, year: 1900 }],
+    uniforms, surfaceAt: () => 0, camera, renderer: { domElement: { clientWidth: 800, clientHeight: 600 } }, look: () => 'paper', yearMax: 2026,
+  });
+  assert.deepEqual(at(100), [true, true]);
+  assert.deepEqual(at(3000), [false, true]);
+  assert.deepEqual(at(100), [true, true]);
+});
+
 test('the card escapes, names the sculptor, the removal and the Croatian excerpt', () => {
   const T = (id, v = {}) => `${id}${Object.values(v).length ? `(${Object.values(v).join(',')})` : ''}`;
   const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));

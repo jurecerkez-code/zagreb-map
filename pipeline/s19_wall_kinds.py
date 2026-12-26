@@ -110,11 +110,19 @@ SEEN: dict[str, tuple[str, int | None, int]] = {
 # pictures of the ban (14c37a41b9b690a3) and of Manduševac (8503afe331cc0152). Which house is which was computed, not
 # guessed: from the corners of the footprints and of the pedestal the first picture was taken at (-13.5, -0.5), and only
 # this order of the houses fits it.
-BEHIND: dict[str, tuple[str, int | None, int]] = {
+# So were the houses behind the Virgin Mary's column (af5ae6018c37c6ab, blender/maria.py has the bearing), by number: more than
+# one of the model's pieces bears each address there. And beside the cathedral (2f1696e8ad9bbf81) stand the archbishop's
+# palace, on the right, and the old ring of walls with its round towers, on the left.
+BEHIND: dict[str | int, tuple[str, int | None, int]] = {
+    89799: ("f2d78e", HISTORIC, PALACE),
+    89776: ("93604a", HISTORIC, PALACE),
+    92655: ("c9b98e", HISTORIC, PALACE),
+    92546: ("a08c6c", None, PLAIN),
     "Trg bana Josipa Jelačića 6": ("e3c786", HISTORIC, HOME),
     "Trg bana Josipa Jelačića 7": ("c9bba8", HISTORIC, HOME),
     "Trg bana Josipa Jelačića 8": ("c7907a", HISTORIC, HOME),
 }
+ROWS = {89799: 3.5, 89776: 5.0, 92655: 5.0}      # metres from one row of their windows to the next
 # The photograph's key: metres from one row of windows to the next, the building's height over the rows one can count.
 STOREY = {
     "e055746b2d0d24cb": 6.5, "a3e3ef82d1621a5f": 5.5, "c5fe47099b4e4f23": 5.5, "a13c1e2f29fe7fd8": 6.5,
@@ -137,7 +145,8 @@ PLINTH_M = 4.5           # a building whose middle lies this near a monument's i
 ST_MARK = "cd5137fd5b6448ea"   # its roof is known by its glazed tiles and two coats of arms (web/arms-roof.js)
 SPIRE_FOOT = 30.0        # metres: what stands higher on St Mark's is its tower
 PIECES_M = 90.0          # how far from each other the middles of one palace's pieces lie at most
-CATHEDRAL_TOP = 24.0     # metres: the parts of the cathedral's complex that are the church
+CATHEDRAL_TOP = 60.0     # metres: the part of the cathedral's complex that is the church, not a tower of its walls
+CANONS = "Kanonička kurija"   # the canons' houses on Kaptol: homes with a gate, never a shop
 
 
 def is_church(name: str, height: float) -> bool:
@@ -200,9 +209,13 @@ def main() -> None:
                     if gid in copper:
                         copper.append(other)
     for gid, card in cards.items():
-        if gid not in seen and card.get("addr") in BEHIND:
-            seen[gid] = [gid, *BEHIND[card["addr"]], 0]
+        look = BEHIND.get(gid, BEHIND.get(card.get("addr")))
+        if gid not in seen and look:
+            seen[gid] = [gid, look[0], -1 if look[1] is None else look[1], look[2], ROWS.get(gid, 0)]
     photographed = len(seen)
+    for gid, card in cards.items():
+        if gid not in seen and (card.get("name") or "").startswith(CANONS):
+            seen[gid] = [gid, "", -1, PALACE, 0]
     # The feet of the monuments, mapped as buildings: stone, not a house with a shop in it.
     plinths = 0
     for m in json.loads((root / "monuments.json").read_text()):
