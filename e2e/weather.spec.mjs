@@ -6,17 +6,11 @@
 // lie but nothing fall, and the snow costs one draw call. Runs on whatever web/data/current.json names (the fixture in
 // CI, the whole city on a laptop).
 import { test, expect } from '@playwright/test';
+import { watchErrors } from './errors.mjs';
 import { settled } from './settled.mjs';
 import { THEMES } from '../web/themes.js';
 import { weatherSky, WEATHER, FLAKES } from '../web/weather.js';
 
-function watchErrors(page) {
-  const errors = [];
-  page.on('pageerror', e => errors.push(`pageerror: ${e.message}`));
-  page.on('console', m => { if (m.type() === 'error') errors.push(`console: ${m.text()}`); });
-  page.on('response', r => { if (r.status() >= 400) errors.push(`HTTP ${r.status()}: ${r.url()}`); });
-  return errors;
-}
 const weather = page => page.evaluate(() => window.__dbg.weather);
 // The colours the map is drawn with: the WebGL clear colour (the sky) and the fog's colour, as hex.
 const skies = page => page.evaluate(() => {

@@ -2,15 +2,8 @@
 // the phone sheet and ?q=. Runs on whatever web/data/current.json names (the fixture in CI, the whole city on a
 // laptop): it reads an address, a street and a named building from the build's own index.
 import { test, expect } from '@playwright/test';
+import { watchErrors } from './errors.mjs';
 import { settled } from './settled.mjs';
-
-function watchErrors(page) {
-  const errors = [];
-  page.on('pageerror', e => errors.push(`pageerror: ${e.message}`));
-  page.on('console', m => { if (m.type() === 'error') errors.push(`console: ${m.text()}`); });
-  page.on('response', r => { if (r.status() >= 400) errors.push(`HTTP ${r.status()}: ${r.url()}`); });
-  return errors;
-}
 
 async function open(page, query = '') {
   await page.goto('/' + query);

@@ -2,14 +2,8 @@
 // a private house that could give its exact year, focus in and out, Swedish. Runs on whatever web/data/current.json
 // names: the fixture in CI, the whole city on a laptop.
 import { test, expect } from '@playwright/test';
-
-function watchErrors(page) {
-  const errors = [];
-  page.on('pageerror', e => errors.push(`pageerror: ${e.message}`));
-  page.on('console', m => { if (m.type() === 'error') errors.push(`console: ${m.text()}`); });
-  page.on('response', r => { if (r.status() >= 400) errors.push(`HTTP ${r.status()}: ${r.url()}`); });
-  return errors;
-}
+import { watchErrors } from './errors.mjs';
+import { settled } from './settled.mjs';
 
 // Every card of the build, read the way the page reads them (64 shards), with each building's attrs.
 const cards = page => page.evaluate(async () => {
@@ -39,7 +33,7 @@ const firstGid = (page, test) => page.evaluate(async src => {
 
 async function open(page, query = '') {
   await page.goto('/' + query);
-  await expect(page.locator('#loading')).toBeHidden({ timeout: 60_000 });
+  await settled(page, { terrain: false });   // the cards' own files are asked for once the city is in
 }
 
 test('a pinned card shows the photo, the excerpt and the links with their credits, all from this site', async ({ page }) => {

@@ -91,7 +91,8 @@ THREE.ColorManagement.enabled = true;
 const looks = createLooks();
 // Noncritical city work waits for the reveal, with each idle job registered once.
 const afterReveal = makeStartupQueue({
-  order: ['looksOfReal', 'restPacks', 'terrain', 'attributes', 'roads', 'trees', 'foto', 'cityHeight', 'monuments', 'facts', 'funicular', 'tour', 'trams'],
+  // The trams come early: the first thing the page offers is a ride on one.
+  order: ['looksOfReal', 'restPacks', 'terrain', 'attributes', 'trams', 'roads', 'trees', 'foto', 'cityHeight', 'monuments', 'facts', 'funicular', 'tour'],
   idle: () => new Promise(resolve => {
     if ('requestIdleCallback' in window) requestIdleCallback(resolve, { timeout: 1500 });
     else setTimeout(resolve, 0);
@@ -3543,7 +3544,8 @@ for (const v of Object.values(config.histogramEst || {})) v.forEach((n, i) => es
 const estTotal = estTotals.reduce((a, b) => a + b, 0);
 // The legend's numbers follow the range, as the title and the count do (web/count.js periodCounts); at
 // "Today" with the from-handle at rest they are the periods' totals.
-const legendCounts = () => attrTally ? periodCounts(attrTally, uniforms.uYearFrom.value, uniforms.uYear.value, { est: estShown() }) : periods.map(() => 0);
+// Until the attributes are in, the build's own totals: the same sum, where a legend of zeros stood.
+const legendCounts = () => periodCounts(attrTally || config, uniforms.uYearFrom.value, uniforms.uYear.value, { est: estShown() });
 function syncLegendCounts() {
   // The headed bound rows live in the same legend body as the period swatches.
   syncBoundCounts(panel);
@@ -5222,7 +5224,7 @@ renderer.setAnimationLoop(now => {
   // While the city loads, a slow device draws a quarter of the time and loads for the rest; a fast one never notices.
   const loading = !settled || loaded < config.tiles.length;
   // Before the map opens nobody waits for a picture, only for the city: a tenth of the time then.
-  const steady = drawnMs < 40 ? 0 : mapRevealed ? Math.min(6000, 4 * drawnMs) : Math.min(9000, 10 * drawnMs);
+  const steady = drawnMs < 40 ? 0 : Math.min(20000, (mapRevealed ? 4 : 10) * drawnMs);
   // What moves of its own accord never takes all of a slow device: two thirds of it stay for the cards and the buttons.
   const ambient = ms => (drawnMs < 60 ? ms : Math.max(ms, Math.min(3000, 3 * drawnMs)));
   let tier;

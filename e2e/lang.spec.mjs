@@ -3,14 +3,7 @@
 // langFromBrowser on, then in Swedish; the no-WebGL message speaks the page's language too.
 // Runs on whatever web/data/current.json names.
 import { test, expect } from '@playwright/test';
-
-function watchErrors(page) {
-  const errors = [];
-  page.on('pageerror', e => errors.push(`pageerror: ${e.message}`));
-  page.on('console', m => { if (m.type() === 'error') errors.push(`console: ${m.text()}`); });
-  page.on('response', r => { if (r.status() >= 400) errors.push(`HTTP ${r.status()}: ${r.url()}`); });
-  return errors;
-}
+import { watchErrors } from './errors.mjs';
 
 async function open(page, query = '') {
   await page.goto('/' + query);
