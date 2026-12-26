@@ -297,6 +297,60 @@ export function makeNet(trams, shapeBuf, tripBuf, stopBuf) {
 // two services never meet (on 26 December 2026 none of 91 trams matched). So a live tram is put on a trip by what can
 // be checked: its line, the track it stands on, the way it moves, and then the smallest difference in time. What the
 // trip lends it is the way from stop to stop; where it is, comes from the feed.
+// The timetable lets two trams stand at one stop in the same minute, and a feed's fixes are only so exact; on the rails
+// one of them waits behind the other. spaceOut moves the later of two trams on one track back until GAP metres lie
+// between their middles, and lets it go on when the first has left. list: { trip, d, x, z, heading } each, changed in
+// place (and `held`, the metres it waits behind its own time); place(trip, d) puts a tram on its track; state is kept
+// between calls. No tram ever rolls back or leaps: it stands until its place is free, then catches up at CATCH m/s.
+export const GAP = 35.5, CATCH = 15;
+export const spacing = () => ({ behind: new Map(), last: new Map() });
+export function spaceOut(list, place, state, dt) {
+  const cells = new Map(), key = (x, z) => Math.floor(x / 80) * 8192 + Math.floor(z / 80), of = new Map(list.map(e => [e.trip, e]));
+  const put = (e, d) => { e.d = Math.max(0, d); const p = place(e.trip, e.d); e.x = p.x; e.z = p.z; e.heading = p.heading; };
+  // Where a tram was drawn last, unless its own time jumped (a new clock, a new fix) or the page slept.
+  const before = e => { const w = state.last.get(e.trip); return w && dt > 0 && dt < 1.5 && Math.abs(e.due - w.due) < 40 ? w : null; };
+  for (const e of list) {
+    e.due = e.d;
+    const w = before(e);
+    if (w && w.held > 0.05 && w.d + CATCH * dt < e.due) put(e, w.d + CATCH * dt);        // who waited goes on from where it stood
+    const k = key(e.x, e.z);
+    if (cells.has(k)) cells.get(k).push(e); else cells.set(k, [e]);
+  }
+  // How o lies from e: metres ahead along e's track, metres aside, and whether both go the same way.
+  const seen = (e, o) => {
+    const c = Math.cos(e.heading), s = Math.sin(e.heading), dx = o.x - e.x, dz = o.z - e.z, t = o.heading - e.heading;
+    return { ahead: dx * c + dz * s, aside: Math.abs(dz * c - dx * s), same: Math.cos(t) > 0.76 };
+  };
+  for (const [a, b] of state.behind) {
+    const e = of.get(a), o = of.get(b), q = e && o && seen(e, o);
+    if (!q || !q.same || q.aside > 5 || Math.abs(q.ahead) > GAP * 2) state.behind.delete(a);
+  }
+  for (let turn = 0, moved = true; moved && turn < 5; turn++) {
+    moved = false;
+    for (const e of list) {
+      const cx = Math.floor(e.x / 80), cz = Math.floor(e.z / 80);
+      for (let i = cx - 1; i <= cx + 1; i++) for (let j = cz - 1; j <= cz + 1; j++) for (const o of cells.get(i * 8192 + j) ?? []) {
+        if (o === e || state.behind.get(o.trip) === e.trip) continue;
+        const q = seen(e, o);
+        if (!q.same || q.aside > 1.7 || q.ahead >= GAP - 0.01 || q.ahead <= -GAP) continue;
+        if (state.behind.get(e.trip) !== o.trip) {
+          if (q.ahead < -0.5 || (q.ahead < 0.5 && e.trip < o.trip)) continue;        // e leads: o will see it so
+          state.behind.set(e.trip, o.trip);
+        }
+        put(e, e.d - (GAP - q.ahead));
+        moved = true;
+      }
+    }
+  }
+  for (const e of list) {
+    const w = before(e);
+    if (w && e.d < w.d && e.d < e.due) put(e, Math.min(w.d, e.due));                      // and nobody rolls back
+    e.held = Math.max(0, e.due - e.d);
+  }
+  state.last = new Map(list.map(e => [e.trip, { d: e.d, due: e.due, held: e.held }]));
+  return list;
+}
+
 export const LIVE = { offTrack: 45, staleS: 600, moved: 35, maxShiftS: 5400 };
 
 // vehicles: the feed's trams ({ id, trip, route, x, z, ts }); fixSec(v): the second of the day of its fix; was: the last

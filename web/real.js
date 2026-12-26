@@ -120,20 +120,23 @@ export const SKY_REAL_GLSL = /* glsl */`
     return mix(mix(cHash(i), cHash(i + vec2(1, 0)), f.x), mix(cHash(i + vec2(0, 1)), cHash(i + vec2(1, 1)), f.x), f.y);
   }
   float cloudAt(vec2 p) {
-    float n = cNoise(p) * 0.52 + cNoise(p * 2.13 + 7.1) * 0.26 + cNoise(p * 4.37 + 3.7) * 0.14 + cNoise(p * 9.1 + 1.3) * 0.08;
+    float n = cNoise(p) * 0.49 + cNoise(p * 2.13 + 7.1) * 0.25 + cNoise(p * 4.37 + 3.7) * 0.13 + cNoise(p * 9.1 + 1.3) * 0.075 + cNoise(p * 19.7 + 5.9) * 0.04 + cNoise(p * 41.0 + 2.2) * 0.02;
     return smoothstep(mix(0.53, 0.22, uOver), mix(0.82, 0.62, uOver), n);
   }
   vec3 skyFull(vec3 d) {
     vec3 c = skyLin(d);
     float s = max(dot(d, uSun), 0.0);
+    float veil = 0.0;
     if (d.y > 0.015) {
       vec2 p = d.xz / (d.y + 0.10) * 1.35 + uSkyT * vec2(0.0016, 0.0007);
       float a = cloudAt(p);
       float lit = clamp(0.62 + 0.9 * (a - cloudAt(p + normalize(uSun.xz + 1e-4) * 0.16)), 0.0, 1.0);
       vec3 cloud = mix(uSkyE * 1.05 + uHor * 0.18, uSunE * 0.42 + uSkyE * 0.95, lit * (1.0 - 0.75 * uOver)) + uGlow * 0.35 * pow(s, 14.0);
-      c = mix(c, cloud, a * smoothstep(0.015, 0.20, d.y) * 0.86);
+      veil = a * smoothstep(0.015, 0.20, d.y);
+      c = mix(c, cloud, veil * 0.86);
     }
-    c += uSunE * (smoothstep(0.99985, 0.99996, s) * 9.0) * (1.0 - uOver);
+    // The disc is far brighter than the film: it burns out into its own halo, and a cloud before it glows instead.
+    c += uSunE * (smoothstep(0.99985, 0.99997, s) * 9.0 * (1.0 - veil) + 1.1 * pow(s, 2600.0) + 0.16 * pow(s, 260.0)) * (1.0 - uOver);
     return c;
   }
 `;

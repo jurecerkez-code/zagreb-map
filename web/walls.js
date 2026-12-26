@@ -16,24 +16,26 @@ export const LAYERS = 16;
 // One row per type: the bay's width and the floor's height it was modelled at, its ground floor, the two layers its upper
 // floors draw from and how often the second one is taken, the ground floor's layer and its entrance.
 export const STYLES = [
-  { key: 'historic', until: 1895, bay: 3.0, floor: 3.9, ground: 4.4, a: LAYER.histTri, b: LAYER.histArc, share: 0.35, shop: LAYER.histShop, door: LAYER.histDoor },
-  { key: 'secession', until: 1919, bay: 3.2, floor: 3.6, ground: 4.2, a: LAYER.secession, b: LAYER.secBalcony, share: 0.22, shop: LAYER.secShop, door: LAYER.histDoor },
+  { key: 'historic', until: 1895, bay: 3.3, floor: 4.3, ground: 4.7, a: LAYER.histTri, b: LAYER.histArc, share: 0.35, shop: LAYER.histShop, door: LAYER.histDoor },
+  { key: 'secession', until: 1919, bay: 3.5, floor: 3.95, ground: 4.5, a: LAYER.secession, b: LAYER.secBalcony, share: 0.22, shop: LAYER.secShop, door: LAYER.histDoor },
   { key: 'interwar', until: 1948, bay: 3.6, floor: 3.15, ground: 3.7, a: LAYER.interwar, b: LAYER.interwar, share: 0, shop: LAYER.interwarShop, door: LAYER.interwarShop },
   { key: 'slab', until: 1990, bay: 3.4, floor: 2.85, ground: 3.2, a: LAYER.slab, b: LAYER.slabLoggia, share: 0.42, shop: LAYER.slabGround, door: LAYER.slabGround },
   { key: 'modern', until: Infinity, bay: 3.0, floor: 3.25, ground: 4.0, a: LAYER.modern, b: LAYER.curtain, share: 0.3, shop: LAYER.modernGround, door: LAYER.modernGround },
   { key: 'house', until: 0, bay: 3.6, floor: 2.95, ground: 2.95, a: LAYER.house, b: LAYER.house, share: 0, shop: LAYER.house, door: LAYER.house },
+  { key: 'glass', until: 0, bay: 3.0, floor: 3.25, ground: 4.0, a: LAYER.curtain, b: LAYER.curtain, share: 0, shop: LAYER.modernGround, door: LAYER.modernGround },
 ];
-export const HOUSE = 5;
+export const HOUSE = 5, GLASS = 6;
 // Below this wall height a building is a house whatever its year: two storeys and an eave.
 export const HOUSE_TOP = 8.2;
 export const CENTRE_R = 1900;       // metres from Ban Jelacic Square within which an undated mid-rise reads as the old town
+export const CORE_R = 1150;         // and within which even a tall one does: the squares' five storeys stand 30 m high
 
 // The type of a wall `top` metres high, `r` metres from the centre, dated `year` (0 when unknown); `seed` 0 to 1 is
 // the building's own. The shader's styleOf is this, line for line.
 export function styleOf({ year = 0, top = 12, r = 0, seed = 0 } = {}) {
-  if (top < HOUSE_TOP && !(year > 0 && year < 1919 && r < CENTRE_R)) return HOUSE;
+  if (top < HOUSE_TOP && r >= CORE_R && !(year > 0 && year < 1919 && r < CENTRE_R)) return HOUSE;
   if (year > 0) return STYLES.findIndex(s => year < s.until);
-  if (r < CENTRE_R && top < 25) return seed < 0.45 ? 0 : seed < 0.75 ? 1 : 2;
+  if (r < CENTRE_R && top < (r < CORE_R ? 34 : 25)) return seed < 0.45 ? 0 : seed < 0.75 ? 1 : 2;
   return top < 13 && seed < 0.4 ? 2 : 3;
 }
 
@@ -45,14 +47,41 @@ export const PLASTER = [
   ['#d8d6cf', '#c9c7c0', '#e0dccf', '#cfd3d3', '#d6cbb6'],
   ['#ecebe7', '#d5d4d0', '#c2beb6', '#e4ddd0', '#a9a6a1'],
   ['#efeade', '#ead9ae', '#e6cdb0', '#dfe2d3', '#f2f0ea'],
+  ['#9fb0b8', '#8797a0', '#aeb3b5', '#6f8792', '#b9c2c4'],
 ];
 
-// The churches among a tile's buildings (float 3 is the gid, float 10 the kind, web/worker.js): tall windows, no shops.
-export const KIND_FLOAT = 10;
-export function markChurches(attr, nB, gids, floats = 12) {
+// What the map knows of a building's look beyond its year (pipeline/s19_wall_kinds.py), written among its attributes
+// (float 3 is the gid, web/worker.js): KIND 0 a house, 1 plain stone, 2 a church, 3 a palace
+// (a public house: windows on the street, no shops), 4 a shed or a kiosk, plus ten for each type a photograph
+// shows (10 is STYLES[0]), plus a hundred for each half metre a storey is known to stand high; PAINT the plaster's own colour from that photograph, as 1 + 0xrrggbb, or 0.
+export const KIND_FLOAT = 10, PAINT_FLOAT = 11;
+export function markLooks(attr, nB, looks, floats = 12) {
   let n = 0;
-  for (let b = 0; b < nB; b++) if (gids.has(attr[b * floats + 3])) { attr[b * floats + KIND_FLOAT] = 2; n++; }
+  for (let b = 0; b < nB; b++) {
+    const l = looks.get(attr[b * floats + 3]);
+    if (!l) continue;
+    attr[b * floats + KIND_FLOAT] = l.kind; attr[b * floats + PAINT_FLOAT] = l.paint; n++;
+  }
   return n;
+}
+// Where OpenStreetMap counted a building's floors, its height over that count is its storey, and the wall gets as many
+// rows of windows as the house has. floorsOf(gid): { height, floors } or null.
+export const STOREY = [2.4, 7.5];
+export function markStoreys(attr, nB, floorsOf, floats = 12) {
+  let n = 0;
+  for (let b = 0; b < nB; b++) {
+    const k = b * floats + KIND_FLOAT;
+    if (attr[k] >= 100) continue;                            // a photograph said it better
+    const f = floorsOf(attr[b * floats + 3]), h = f && f.floors > 0 ? f.height / f.floors : 0;
+    if (h >= STOREY[0] && h <= STOREY[1]) { attr[k] += 100 * Math.round(h * 2); n++; }
+  }
+  return n;
+}
+// The file as a map from a building to its two floats.
+export function readLooks({ church = [], seen = [] }) {
+  const m = new Map(church.map(g => [g, { kind: 2, paint: 0 }]));
+  for (const [g, hex, style, kind, storey = 0] of seen) m.set(g, { kind: kind + (style >= 0 ? 10 * (style + 1) : 0) + 100 * Math.round(storey * 2), paint: hex ? 1 + parseInt(hex, 16) : 0 });
+  return m;
 }
 
 const f = n => (Number.isFinite(n) ? n : 1e9).toFixed(4);
@@ -62,9 +91,9 @@ const vec = a => `vec3(${a.map(f).join(', ')})`;
 
 export const STYLE_GLSL = /* glsl */`
   float styleOf(float year, float top, float r, float seed) {
-    if (top < ${f(HOUSE_TOP)} && !(year > 0.0 && year < 1919.0 && r < ${f(CENTRE_R)})) return ${f(HOUSE)};
+    if (top < ${f(HOUSE_TOP)} && r >= ${f(CORE_R)} && !(year > 0.0 && year < 1919.0 && r < ${f(CENTRE_R)})) return ${f(HOUSE)};
     if (year > 0.0) return year < 1895.0 ? 0.0 : year < 1919.0 ? 1.0 : year < 1948.0 ? 2.0 : year < 1990.0 ? 3.0 : 4.0;
-    if (r < ${f(CENTRE_R)} && top < 25.0) return seed < 0.45 ? 0.0 : seed < 0.75 ? 1.0 : 2.0;
+    if (r < ${f(CENTRE_R)} && top < (r < ${f(CORE_R)} ? 34.0 : 25.0)) return seed < 0.45 ? 0.0 : seed < 0.75 ? 1.0 : 2.0;
     return top < 13.0 && seed < 0.4 ? 2.0 : 3.0;
   }
 `;
@@ -74,9 +103,9 @@ export const WALLS_GLSL = /* glsl */`
   uniform highp sampler2DArray uFacC, uFacN;   // colour + tint; normal x, normal up, depth, glass
   uniform sampler2D uSign;                     // the lettering over the shops: two columns of ten words
   uniform float uFacOn, uSkyT2;
-  const vec4 STYLE_SIZE[6] = vec4[6](${STYLES.map(s => `vec4(${f(s.bay)}, ${f(s.floor)}, ${f(s.ground)}, ${f(s.share)})`).join(', ')});
-  const ivec4 STYLE_LAYER[6] = ivec4[6](${STYLES.map(s => `ivec4(${s.a}, ${s.b}, ${s.shop}, ${s.door})`).join(', ')});
-  const vec3 PLASTER[30] = vec3[30](${PLASTER.flat().map(h => vec(linear(h))).join(', ')});
+  const vec4 STYLE_SIZE[7] = vec4[7](${STYLES.map(s => `vec4(${f(s.bay)}, ${f(s.floor)}, ${f(s.ground)}, ${f(s.share)})`).join(', ')});
+  const ivec4 STYLE_LAYER[7] = ivec4[7](${STYLES.map(s => `ivec4(${s.a}, ${s.b}, ${s.shop}, ${s.door})`).join(', ')});
+  const vec3 PLASTER[35] = vec3[35](${PLASTER.flat().map(h => vec(linear(h))).join(', ')});
   float h11(float p) { p = fract(p * 0.1031); p *= p + 33.33; p *= p + p; return fract(p); }
   float h21(vec2 p) { vec3 q = fract(p.xyx * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 
@@ -97,6 +126,8 @@ export const WALLS_GLSL = /* glsl */`
     vec3 o = mix(road, wall, smoothstep(-0.6, 0.6, h.y));
     return mix(o, sky, max(smoothstep(roof - 0.4, roof + 0.4, h.y), smoothstep(90.0, 160.0, t)));
   }
+  const vec3 GOODS[10] = vec3[10](vec3(0.62, 0.58, 0.50), vec3(0.055, 0.050, 0.050), vec3(0.32, 0.17, 0.08), vec3(0.42, 0.40, 0.37), vec3(0.24, 0.035, 0.035),
+    vec3(0.045, 0.075, 0.16), vec3(0.50, 0.36, 0.17), vec3(0.075, 0.12, 0.075), vec3(0.70, 0.69, 0.66), vec3(0.16, 0.15, 0.15));
   // The room behind a pane, by the ray through it: o, metres from the bay's left foot; size, the bay; l, the ray in the
   // wall's own axes, z into the house. A box with a floor, a ceiling, shelves in a shop and furniture upstairs, lit by
   // the window it is seen through and by its own lamps. seed, rnd: the room's own.
@@ -107,15 +138,15 @@ export const WALLS_GLSL = /* glsl */`
     float t = min(min(tx, ty), tz);
     vec3 p = vec3(o, 0.0) + l * t;
     vec3 lamp = mix(vec3(1.0, 0.74, 0.46), vec3(0.92, 0.95, 1.0), step(shop ? 0.45 : 0.86, rnd));
-    float on = uNight > 0.5 ? step(shop ? 0.30 : 0.60, seed) : shop ? 0.62 : step(0.84, seed) * 0.5;
-    vec3 day = (uSkyE * 0.40 + uSunE * 0.02) * exp(-p.z * (shop ? 0.55 : 0.42)), c;
-    float power = (uNight > 0.5 ? 1.05 : 0.30) * on;
+    float on = uNight > 0.5 ? step(shop ? 0.30 : 0.60, seed) : shop ? 0.75 : step(0.84, seed) * 0.5;
+    vec3 day = (uSkyE * 0.26 + uSunE * 0.012) * exp(-p.z * (shop ? 0.75 : 0.60)), c;
+    float power = (uNight > 0.5 ? 1.05 : 0.17) * on;
     if (t == tz) {                                             // the back wall
       c = mix(vec3(0.72, 0.68, 0.60), vec3(0.58, 0.62, 0.62), rnd);
       if (shop) {
         vec2 g = vec2(p.x / 0.27, p.y / 0.40), id = floor(g), f = fract(g);
         float w = h21(id + seed * 91.0), tall = 0.45 + 0.4 * h21(id.yx + seed * 17.0);
-        vec3 goods = mix(vec3(0.75, 0.70, 0.62), vec3(h11(w * 51.0), h11(w * 77.0), h11(w * 93.0)), 0.55);
+        vec3 goods = GOODS[int(h11(w * 51.0 + floor(p.x / 1.1) * 7.0) * 9.99)] * (0.6 + 0.5 * h11(w * 77.0));
         c = p.y > 2.3 ? c : mix(vec3(0.16, 0.12, 0.09), goods, step(0.10, f.x) * step(f.x, 0.90) * step(0.09, f.y) * step(f.y, tall));
       } else {
         c *= 1.0 - 0.55 * step(p.y, 0.95) * step(0.25, h21(vec2(floor(p.x / 1.1), seed * 40.0)));     // what stands along it
@@ -135,8 +166,8 @@ export const WALLS_GLSL = /* glsl */`
         float id = floor(q.x / 0.55), w = h21(vec2(id, seed * 63.0)), stand = 0.62, high = stand + 0.18 + 0.95 * w * w;
         float half_ = mix(0.24, 0.10, w), x = abs(fract(q.x / 0.55) - 0.5) * 0.55;
         if (q.y < stand) lit = mix(vec3(0.52, 0.49, 0.44), vec3(0.20, 0.17, 0.15), step(0.5, rnd)) * (uSkyE * 0.45 + lamp * power * 0.8);
-        else if (q.y < high && x < half_ * (1.0 - 0.35 * smoothstep(stand, high, q.y)) && w > 0.22)
-          lit = (0.12 + 0.75 * vec3(h11(id * 3.7 + seed * 50.0), h11(id * 7.1 + seed * 31.0), h11(id * 9.3 + seed * 11.0))) * (uSkyE * 0.55 + lamp * power * 1.2) * (0.75 + 0.25 * (x / half_));
+        else if (q.y < high && x < half_ * (w > 0.62 ? 1.0 - 0.55 * smoothstep(mix(stand, high, 0.6), mix(stand, high, 0.72), q.y) : 1.0) && w > 0.22)
+          lit = GOODS[int(h11(id * 3.7 + seed * 50.0) * 9.99)] * (uSkyE * 0.55 + lamp * power * 1.2) * (0.75 + 0.25 * (x / half_));
       }
     }
     return lit;
@@ -145,13 +176,22 @@ export const WALLS_GLSL = /* glsl */`
   // One point of a wall. along, len: metres from the wall's left end and its length; rel, top: metres above the
   // building's foot and the wall's height; n: outward; v: from the eye to the point; vis: the sun that arrives.
   // foot: where the street meets the wall at this point, metres from the building's own ground.
-  // kind: 0 a house, 1 a plinth or a kiosk (a footprint too small for windows), 2 a church.
-  vec3 realWall(float along, float len, float rel, float foot, float top, float gid, float style, float kind, vec3 n, vec3 v, float vis, vec2 px) {
-    int st = int(style + 0.5);
+  // look: KIND and PAINT, above.
+  vec3 realWall(float along, float len, float rel, float foot, float top, float gid, float style, vec2 look, vec3 n, vec3 v, float vis, vec2 px) {
+    float storey = floor(look.x / 100.0) * 0.5, type = mod(look.x, 100.0), kind = mod(type, 10.0);
+    bool palace = kind > 2.5 && kind < 3.5, shed = kind > 3.5;
+    if (kind > 2.5) kind = 0.0;
+    int st = type > 9.5 ? int(type / 10.0) - 1 : int(style + 0.5);
     float seed = h11(gid + 17.0), seed2 = h11(gid * 1.37 + 91.0);
     vec4 S = STYLE_SIZE[st];
+    if (storey > 0.0) S.xyz *= clamp(storey / S.y, 0.72, 1.9);
     ivec4 L = STYLE_LAYER[st];
     vec3 plaster = PLASTER[st * 5 + int(seed * 4.999)] * (0.86 + 0.20 * seed2);
+    if (look.y > 0.5) {                                      // the colour its photograph shows
+      float c = look.y - 1.0;
+      plaster = pow(vec3(floor(c / 65536.0), mod(floor(c / 256.0), 256.0), mod(c, 256.0)) / 255.0, vec3(2.2));
+      plaster = mix(vec3(dot(plaster, vec3(0.3, 0.6, 0.1))), plaster, 0.72) * 0.86;   // off a photograph taken in the sun
+    }
     float d = length(v);
     // Whole bays, whole floors: the ground floor keeps its own height and the rest is shared out.
     float nB = max(1.0, floor(len / S.x + 0.5)), bw = len / nB;
@@ -172,10 +212,10 @@ export const WALLS_GLSL = /* glsl */`
     if (st == 4) layer = seed2 < 0.42 ? L.y : L.x;           // a curtain wall is the whole house or none of it
     if (ground) {
       float door = floor(seed2 * nB);
-      layer = abs(cell.x - door) < 0.5 && len > 7.0 ? L.w : L.z;
+      layer = abs(cell.x - door) < 0.5 && len > 7.0 ? L.w : palace ? L.x : L.z;
     }
     // A return or a garden wall is plaster and nothing else; so is a foot the slope has laid bare, in stone.
-    bool bare = rel < base, blank = len < 1.7 || top < 2.2 || bare || kind > 0.5;
+    bool bare = rel < base, blank = len < 1.7 || top < 2.2 || bare || kind > 0.5 || shed;
     vec2 gx = vec2(px.x / bw, 0.0), gy = vec2(0.0, px.y / (ground ? g : fh));
     vec3 col = plaster;
     vec4 N = vec4(0.5, 0.5, 0.6667, 0.0);
@@ -187,14 +227,16 @@ export const WALLS_GLSL = /* glsl */`
       // A shop is two bays wide or three, one colour, with its trade lettered over one of them: a type, as the facade is.
       if (ground && st < 3) {
         vec4 board = st == 0 ? vec4(0.105, 0.700, 0.895, 0.836) : st == 1 ? vec4(0.075, 0.747, 0.925, 0.860) : vec4(0.084, 0.674, 0.916, 0.826);
-        float shop = floor((cell.x + floor(seed * 3.0)) / 2.0), sr = h21(vec2(shop, gid * 0.913)), sq = h21(vec2(shop + 31.0, gid * 0.377));
+        // A front is often several short walls in a row: the wall's own length tells one from the next.
+        float own1 = h11(floor(len * 10.0 + 0.5) * 0.731 + mod(gid, 997.0)), from = floor(own1 * 7.0);
+        float shop = floor((cell.x + from) / 2.0) + floor(own1 * 500.0), sr = h21(vec2(shop, gid * 0.913)), sq = h21(vec2(shop + 31.0, gid * 0.377));
         vec3 paint = sr < 0.22 ? vec3(0.030, 0.034, 0.040) : sr < 0.40 ? vec3(0.022, 0.060, 0.045) : sr < 0.55 ? vec3(0.17, 0.022, 0.024) : sr < 0.70 ? vec3(0.030, 0.050, 0.115)
           : sr < 0.86 ? vec3(0.62, 0.58, 0.50) : vec3(0.23, 0.13, 0.06);
         vec2 b = (uv - board.xy) / (board.zw - board.xy);
         if (layer == L.z && b.x > 0.0 && b.x < 1.0 && b.y > 0.0 && b.y < 1.0) {
           own = paint * (0.9 + 0.1 * b.y);
           vec2 w = vec2((b.x - 0.5) * 1.28 + 0.5, (b.y - 0.5) * 1.55 + 0.5);
-          if (bayRand > 0.36 && w.x > 0.0 && w.x < 1.0 && w.y > 0.0 && w.y < 1.0) {
+          if ((nB < 1.5 ? own1 < 0.6 : mod(cell.x + from, 2.0) < 0.5) && sq > 0.12 && w.x > 0.0 && w.x < 1.0 && w.y > 0.0 && w.y < 1.0) {
             float word = floor(sq * 19.99);
             vec2 a = vec2((floor(word / 10.0) + w.x) * 0.5, (mod(word, 10.0) + w.y) * 0.1), k = vec2(0.5, 0.1) * vec2(1.28, 1.55) / (board.zw - board.xy);
             own = mix(own, sr < 0.70 ? mix(vec3(0.80, 0.76, 0.68), vec3(0.66, 0.44, 0.13), step(0.6, sq)) : vec3(0.05, 0.04, 0.04),
@@ -203,12 +245,13 @@ export const WALLS_GLSL = /* glsl */`
         } else if (C.a < 0.2 && layer == L.z && uv.y < board.y + 0.01 && uv.x > board.x - 0.02 && uv.x < board.z + 0.02) own = mix(own, paint * 1.15 + 0.01, 0.8);
       }
       col = mix(own, C.rgb * plaster, C.a);
+      if (palace && ground) col *= mix(1.0, 0.80 - 0.32 * (1.0 - smoothstep(20.0, 70.0, d)) * step(fract(rel / 0.46), 0.07), C.a);   // laid in courses
     }
     float arch = 0.0;
     if (kind > 1.5) {
       // A church: smooth plaster, a stone plinth, and one row of tall round-headed windows in stone frames.
-      col = mix(plaster, vec3(0.76, 0.72, 0.62), 0.55);
-      float nC = max(1.0, floor(len / 4.6 + 0.5)), w = len / nC, high = clamp(top * 0.44, 2.2, 7.5), low = clamp(top * 0.30, 2.0, 4.5);
+      col = look.y > 0.5 ? plaster : mix(plaster, vec3(0.76, 0.72, 0.62), 0.55);
+      float nC = max(1.0, floor(len / 4.6 + 0.5)), w = len / nC, low = min(3.0, top * 0.32), high = clamp(top - low - 2.2, 1.6, 4.8);
       vec2 a = vec2((fract(along / w) - 0.5) * w, rel - low);
       float r = 0.62, e = a.y > high - r ? length(a - vec2(0.0, high - r)) - r : max(abs(a.x) - r, -a.y);
       float soft = max(px.x, px.y) * 0.7;
@@ -222,7 +265,7 @@ export const WALLS_GLSL = /* glsl */`
       col = mix(col, vec3(0.46, 0.43, 0.38), step(rel - foot, 0.8));
     } else if (kind > 0.5) {
       float row = floor(rel / 0.55), joint = max(step(fract(rel / 0.55), 0.03), step(fract(along / 1.1 + 0.5 * mod(row, 2.0)), 0.016));
-      col = vec3(0.56, 0.54, 0.50) * (0.92 + 0.12 * h21(vec2(row, floor(along / 1.1 + 0.5 * mod(row, 2.0))) + gid)) * (1.0 - 0.45 * joint * (1.0 - smoothstep(25.0, 60.0, d)));
+      col = (look.y > 0.5 ? plaster : vec3(0.56, 0.54, 0.50)) * (0.92 + 0.12 * h21(vec2(row, floor(along / 1.1 + 0.5 * mod(row, 2.0))) + gid)) * (1.0 - 0.45 * joint * (1.0 - smoothstep(25.0, 60.0, d)));
     }
     float near = 1.0 - smoothstep(260.0, 520.0, d);
     vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), n));
@@ -300,6 +343,7 @@ export const WALLS_GLSL = /* glsl */`
         room = mix(room, roomBehind(uv * size, size, in_, colRand, bayRand, ground && st != 3 && st != 5), fine);
       }
       room = mix(room, cloth, hang);
+      if (st == 6) { vec3 t = plaster / max(dot(plaster, vec3(0.33)), 0.05); env *= mix(vec3(1.0), t, 0.6); fres = max(fres, 0.42); }
       float sunny = pow(max(dot(r, uSun), 0.0), 420.0) * vis;
       lit = mix(lit, mix(room * 0.88, env, fres) + uSunE * sunny * 5.0, glass);
     }

@@ -191,6 +191,8 @@ const BODY = /* glsl */`
       vec3 day = (uSkyE * 0.80 + uGrdE * 0.42 + uSunE * 0.055) * glow * ao;
       vec3 lamps = vec3(0.92, 0.96, 1.0) * mix(0.10 + 0.14 * uOver, 0.55, uNight) * (0.60 + 0.40 * max(n.y, 0.0)) * (0.35 + 0.65 * ao);
       lit = c * (day + lamps + uSunE * sun * 0.92);
+      // The cab's black is a worn, dusty black, and the windscreen's light lies on it.
+      lit += (0.012 + 0.030 * smoothstep(0.3, 0.9, n.y) * smoothstep(1.4, 2.4, vL.x)) * day * (0.8 + 0.4 * tNoise(vL.xz * 23.0));
       vec3 r = reflect(dir, n);
       float sheen = pow(1.0 - clamp(-dot(dir, n), 0.0, 1.0), 5.0);
       lit += (day + lamps) * sheen * 0.10 + uSunE * sun * pow(max(dot(r, uSun), 0.0), 40.0) * 0.35;

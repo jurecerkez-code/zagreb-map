@@ -369,7 +369,7 @@ export function makeCrowd({ THREE, uniforms, data, caps = [22, 130, 520], cast =
 const TOPS = ['#22283a', '#1b1c20', '#3a3c42', '#5a4632', '#7c6248', '#2e3a30', '#4a1f28', '#33455f', '#6d6a63', '#23405a', '#8d1f2a', '#c9bfae', '#51606e', '#2b2b2f', '#3f5a4a', '#b5752c'];
 const LEGS = ['#2b3a55', '#1f2430', '#1c1c1f', '#3b4a66', '#4a4640', '#2a2f3a', '#5b5a58', '#38455a'];
 const HAIRS = ['#2a1d15', '#1a1412', '#4b3423', '#6d4a2c', '#8c6b42', '#3a2820'], GREYS = ['#8e8c88', '#a9a7a2', '#6f6d6a'];
-const KNITS = ['#7a1f2b', '#d8d2c4', '#2d3f66', '#4d4f55', '#b88a2e', '#35523f', '#1f1f24', '#8a6f8c'];
+const KNITS = ['#6a2630', '#b9b3a6', '#2b3650', '#4d4f55', '#2a2a2e', '#36473c', '#1f1f24', '#6b5d58'];
 const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
 export function dress(seed, who) {
   const r = k => { const x = Math.sin(seed * 12.9898 + k * 78.233) * 43758.5453; return x - Math.floor(x); };

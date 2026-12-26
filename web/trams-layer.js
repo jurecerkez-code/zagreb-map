@@ -10,7 +10,7 @@
 // Under the pointer, hitAt walks the drawn trams' own boxes (the pick pass leaves the trams out, as it leaves the boats
 // out: it reads a building id from a pixel) and reports how far along the ray the tram lies, so app.js can ask the pick
 // pass whether a building stands in front of it. The tooltip itself is web/boat-tip.js, mounted a second time.
-import { parseTrams, makeNet, tramClock, tramInfo, tramHtml, matchLive, LIVE } from './trams.js';
+import { parseTrams, makeNet, tramClock, tramInfo, tramHtml, matchLive, LIVE, spaceOut, spacing } from './trams.js';
 import { gunzip } from './gz.js';
 import { poseTram, hitTram, makeTramSet, loadTram, WIDTH } from './tram-model.js';
 import { MOVER_LAYER } from './real.js';
@@ -130,6 +130,7 @@ export async function makeTrams({ THREE, base, scene, camera, surfaceAt, uniform
   let show = on;
   group.visible = show;
   let ticks = 0, drawn = [], riding = null;
+  const apart = spacing(), pace = new Map();      // who waits behind whom; how fast each near tram really goes
   const rows = new Map();      // trip -> its row of the display's texture
 
   // Where trip t is now: { d, x, z, heading, live, late }, or null when it is not out.
@@ -154,21 +155,30 @@ export async function makeTrams({ THREE, base, scene, camera, surfaceAt, uniform
       if (drawn.length >= cap) break;
       const p = placeOf(trip, sec);
       if (!p) continue;
-      const y = surfaceAt(p.x, p.z);
-      drawn.push({ k: `tram:${trip}`, trip, live: p.live, late: p.late, x: p.x, y, z: p.z, heading: p.heading, d: p.d,
-        next: net.nextStopAt(trip, p.d), eye: Math.hypot(p.x - camera.position.x, y - camera.position.y, p.z - camera.position.z) });
+      drawn.push({ k: `tram:${trip}`, trip, live: p.live, late: p.late, x: p.x, y: 0, z: p.z, heading: p.heading, d: p.d });
+    }
+    spaceOut(drawn, (trip, d) => net.pointAt(net.shapeOf(trip), d), apart, dt || 0);
+    for (const e of drawn) {
+      e.y = surfaceAt(e.x, e.z);
+      e.next = net.nextStopAt(e.trip, e.d);
+      e.eye = Math.hypot(e.x - camera.position.x, e.y - camera.position.y, e.z - camera.position.z);
     }
     // The full model for the nearest few, the shell for the rest.
     const close = drawn.filter(e => e.eye < NEAR_M || e.trip === riding).sort((a, b) => (b.trip === riding) - (a.trip === riding) || a.eye - b.eye).slice(0, NEAR_CAP);
     if (close.length) loadNear().catch(() => {});
     const full = new Set(near ? close.map(e => e.trip) : []);
     for (const t of rows.keys()) if (!full.has(t)) rows.delete(t);
+    for (const t of pace.keys()) if (!full.has(t)) pace.delete(t);
     let n = 0, m = 0;
     for (const e of drawn) {
       e.pose = poseTram(trackOf(e.trip), ground, e.d);
       far.put(n++, e.pose);
       if (!full.has(e.trip)) continue;
-      const before = placeOf(e.trip, sec - 0.5), v = before ? Math.max(0, e.d - before.d) * 2 : 0;
+      // As fast as its timetable has it, unless it waits behind another: then as fast as it really moves.
+      const before = placeOf(e.trip, sec - 0.5), was = pace.get(e.trip), own = e.held > 0.05 || (was && was.held);
+      const real = was && dt > 0.002 ? Math.max(0, e.d - was.d) / dt : 0;
+      const v = own ? (was ? was.v + (real - was.v) * Math.min(1, dt * 5) : 0) : before ? Math.max(0, e.due - before.d) * 2 : 0;
+      pace.set(e.trip, { d: e.d, v, held: e.held > 0.05 });
       e.speed = v;
       if (!rows.has(e.trip)) {
         const used = new Set(rows.values());
@@ -178,7 +188,7 @@ export async function makeTrams({ THREE, base, scene, camera, surfaceAt, uniform
         const line = net.lineOf(e.trip);
         near.writeSign(r, line?.short || line?.id || '', (net.headsignOf(e.trip) || '').toLocaleUpperCase('hr'));
       }
-      const after = placeOf(e.trip, sec + 0.5), v2 = after ? Math.max(0, after.d - e.d) * 2 : v;
+      const after = placeOf(e.trip, sec + 0.5), v2 = own ? v : after ? Math.max(0, after.d - e.due) * 2 : v;
       e.notch = Math.max(-1, Math.min(1, v2 - v));
       near.put(m++, e.pose, { row: rows.get(e.trip), ridden: e.trip === riding, run: e.d, speed: v, notch: e.notch });
     }
@@ -216,7 +226,7 @@ export async function makeTrams({ THREE, base, scene, camera, surfaceAt, uniform
     const run = net.runAt(e.trip, e.d), own = sec - e.late, stop = net.nextStopAt(e.trip, e.d);
     if (!run || !stop) return null;
     const standing = Math.abs(stop.d - e.d) < 1 && run.dep > own && Math.abs(run.d0 - e.d) < 1;
-    return { stop: stop.name || '', at: stop.d, standing, leaves: standing ? run.dep - own : null, arrives: standing ? 0 : Math.max(0, run.arr - own) };
+    return { stop: stop.name || '', at: stop.d, standing, leaves: standing ? run.dep - own : null, arrives: standing ? 0 : Math.max(0, run.arr - own, (e.held || 0) / 8) };
   }
   // The trams a visitor could step into now (web/boarding.js sorts them).
   function boarding(sec = tramClock()) {

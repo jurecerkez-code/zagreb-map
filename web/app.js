@@ -69,7 +69,7 @@ import { makePosterPass, posterInks, posterColours, posterYear, nearestIndex } f
 import { DISPLAY_FOG_GLSL, syncDisplaySky } from './display-fog.js';
 import { REAL_GLSL, SHADOWMAP_GLSL, realUniforms, setDaylight, daylight, makeSunShadows, STILL_LAYER, MOVER_LAYER } from './real.js';
 import { STREET_GLSL, UNDER_CARPET_GLSL, carpetUniforms, makeCarpet } from './carpet.js';
-import { STYLE_GLSL, WALLS_GLSL, wallUniforms, loadFacades, markChurches } from './walls.js';
+import { STYLE_GLSL, WALLS_GLSL, wallUniforms, loadFacades, markLooks, markStoreys, readLooks } from './walls.js';
 import { makeStartupQueue, buildInfoAllowed } from './startup-load.js';
 import { makeMapUpdateMonitor, makeMapUpdateChip } from './cache-update.js';
 import { loadOrthoData } from './ortho-img.js';
@@ -910,6 +910,8 @@ const VERT = /* glsl */`
   // triangle's last vertex, which web/worker.js always puts on the wall's top edge.
   out float vWallS, vFoot;   // vFoot: where the street meets the wall here, metres from the building's own ground
   flat out vec4 vWall;
+  flat out float vPaint;   // the colour a photograph shows (web/walls.js PAINT)
+  out vec3 vEye;           // from the eye: small numbers near it, so the wall's own direction reads clean
   ${STYLE_GLSL}
 
   // 1 floor to 40 and more on a log scale, through the look's four colours (uFloors; the legend draws the same).
@@ -1037,6 +1039,7 @@ const VERT = /* glsl */`
     vWallS = wall * 0.1;
     vWall = vec4(abs(wall) * 0.1, position.y * 0.1, styleOf(yflag == 7 ? 0.0 : year, position.y * 0.1,
       length((modelMatrix * vec4(position, 1.0)).xz), fract(seed * 3.77)), texelFetch(uAttr, tc + ivec2(2, 0), 0).z);
+    vPaint = texelFetch(uAttr, tc + ivec2(2, 0), 0).w;
     vFoot = uReal > 0.0 && wall != 0.0 && uRelief > 0.0 ? hEff((modelMatrix * vec4(position, 1.0)).xz) - lift * 0.1 : 0.0;
     if (position.y == 0.0 && uRelief > 0.0) {
       vec2 xz = (modelMatrix * vec4(position, 1.0)).xz;
@@ -1047,6 +1050,7 @@ const VERT = /* glsl */`
     p.y += lift;
     vec4 w = modelMatrix * vec4(p, 1.0);
     vWorld = w.xyz;
+    vEye = w.xyz - cameraPosition;
     vec4 mv = viewMatrix * w;
     // Two footprints often share a wall to the centimetre, and two facades in one plane flicker. Each wall steps towards
     // the eye along its own sight line by a hair of its own, which moves nothing on the screen (not in the sun's view).
@@ -1130,6 +1134,8 @@ const FRAG = /* glsl */`
   ${WALLS_GLSL}
   in float vWallS, vFoot;
   flat in vec4 vWall;
+  flat in float vPaint;
+  in vec3 vEye;
   in vec3 vColor;
   in vec3 vWorld;
   in float vRel;
@@ -1156,7 +1162,7 @@ const FRAG = /* glsl */`
       #include <colorspace_fragment>
     #else
       // n faces the camera (screen-space derivatives), so on every wall seen from outside it is the outward normal.
-      vec3 n = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
+      vec3 n = normalize(cross(dFdx(vEye), dFdy(vEye)));
       float d = length(vWorld - cameraPosition);
       // "Year unknown" on a hatched look: diagonal stripes fixed in the world (metres), ${HATCH_M} m apart. Roofs
       // take them from x - z (diagonal on screen from the hero view); walls from the distance along the wall plus
@@ -1233,14 +1239,17 @@ const FRAG = /* glsl */`
       float wallAt = 0.5 * (vWallS + vWall.x);
       vec2 wallPx = vec2(fwidth(wallAt), fwidth(vRel)) + 1e-5;
       if (uReal > 0.0) {
-        vec3 eye = vWorld - cameraPosition, r;
+        vec3 eye = vEye, r;
         if (roof > 0.5) {
           vec4 photo = uFoto > 0.5 ? texelFetch(uRoof, ivec2(int(vGid) % 512, int(vGid) / 512), 0) : vec4(0.0);
           if (uFoto > 0.5 && uClipOn > 0.5) { vec4 ph = orthoAt(vWorld.xz); photo = mix(photo, vec4(ph.rgb, 1.0), ph.a); }
           r = realRoof(photo.rgb, photo.a > 0.0, vWorld, n, vGid, d, sunlit, wallPx);
           r *= 1.0 - 0.35 * uWet;
           if (uSnow > 0.0) r = mix(r, vec3(0.86, 0.89, 0.94) * realLight(n, sunlit, 1.0), uSnow * smoothstep(0.55, 0.85, n.y) * mix(0.55, 1.0, drift(vWorld.xz)));
-        } else r = realWall(wallAt, vWall.x, vRel, vFoot, vWall.y, vGid, vWall.z, vWall.w, n, eye, sunlit, wallPx);
+        } else {
+          n = normalize(vec3(n.x, 0.0, n.z));   // every wall is upright
+          r = realWall(wallAt, vWall.x, vRel, vFoot, vWall.y, vGid, vWall.z, vec2(vWall.w, vPaint), n, eye, sunlit, wallPx);
+        }
         if (vLit > 0.5) r = mix(r, uHoverTo * 0.8 + 0.12, 0.35);
         r = mix(skyLin(normalize(vec3(eye.x, 0.0, eye.z))), aerial(r, eye), mix(1.0, fadeAt(vWorld.xz), uEdgeBuildings));
         c = mix(c, r, uReal);
@@ -1315,6 +1324,7 @@ function setRoofYears(v) {
 async function loadAttrs() {
   performance.mark('attrs-start');
   attrs = new DataView(await fetchGz(`${DATA}attrs.bin.gz`));
+  if (seenLooks) dressTiles();
   attrTally = tallyFromAttrs(attrs, config.stats.buildings, config.attrStride,
     { periods: config.periods, yearMin: config.yearMin, yearMax: config.yearMax });
   makeRoofYearsLayer();
@@ -1616,12 +1626,18 @@ function setMonuments(v) {
 
 // ---------- Tiles ----------
 const meshes = [];
-let churchGids = null;  // the buildings that are churches (web/walls.js), once the real look has asked for them
+let seenLooks = null;  // what is known of single buildings' looks (web/walls.js), once the real look has asked for it
 const tileMsgs = [];   // the tiles' messages, for the roof years: built when the attributes land, they need them all
 let loaded = 0;
 const progressEl = document.getElementById('progress');
 const pool = Array.from({ length: WORKERS }, () => new Worker(new URL('worker.js', import.meta.url), { type: 'module' }));
 
+// Floats 10 and 11 of every building in a tile: what is known of its looks and of its storeys, as far as it has come.
+function dressTile(data, nB) {
+  if (seenLooks) markLooks(data, nB, seenLooks, ATTR_FLOATS);
+  if (attrs) markStoreys(data, nB, gid => { const a = readAttrs(attrs, gid, config.attrStride); return a.fsrc === 0 ? a : null; }, ATTR_FLOATS);
+}
+const dressTiles = () => { for (const m of meshes) { const t = m.material.uniforms?.uAttr?.value; if (t && m.userData.nB) { dressTile(t.image.data, m.userData.nB); t.needsUpdate = true; } } invalidate(300); };
 function addTile(m) {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(m.pos, 3));
@@ -1632,7 +1648,7 @@ function addTile(m) {
   const data = new Float32Array(ATTR_W * ATTR_FLOATS * rows);
   data.set(m.attr);
   if (photoGids) markPhotos(data, m.nB, photoGids, ATTR_FLOATS);
-  if (churchGids) markChurches(data, m.nB, churchGids, ATTR_FLOATS);
+  dressTile(data, m.nB);
   const tex = new THREE.DataTexture(data, ATTR_W * ATTR_FLOATS / 4, rows, THREE.RGBAFormat, THREE.FloatType);
   tex.needsUpdate = true;
   // Bounds that hold the shader's lift and skirts at the most relief the viewer offers (web/bounds.js): three.js's own
@@ -1950,6 +1966,10 @@ const TERRAIN_FRAG = /* glsl */`
           vec2 muv = ((vWorld.xz - uVegOrigin) / uVegCell + 0.5) / uVegN;
           vec4 vg = texture(uVegTex, muv);
           c = mix(c, vg.rgb, vg.a);
+        } else if (uReal > 0.0 && uVegOn > 0.5) {
+          // The photograph's means are blocks wide and a square's lawn drowns in them: near the eye the mapped green tells.
+          vec4 vg = texture(uVegTex, ((vWorld.xz - uVegOrigin) / uVegCell + 0.5) / uVegN);
+          c = mix(c, mix(vec3(dot(vg.rgb, vec3(0.3, 0.6, 0.1))), vg.rgb, 0.62) * 0.40, vg.a * uReal * (1.0 - smoothstep(700.0, 2200.0, length(eye))));
         }
         vec3 nG = normalize(vNormal);
         float lit = sunShadow(vWorld, nG);
@@ -4754,10 +4774,9 @@ function setReal(on, { remember = true, now = false } = {}) {
     loadFacades(THREE, 'models/', uniforms, { size: phone.matches ? 256 : 512, anisotropy: Math.min(8, renderer.capabilities.getMaxAnisotropy()) })
       .then(() => invalidate(300)).catch(optional('The facades'));
     getJson('models/wall-kinds.json').then(k => {
-      churchGids = new Set(k.church);
-      for (const m of meshes) { const t = m.material.uniforms?.uAttr?.value; if (t && markChurches(t.image.data, m.userData.nB, churchGids, ATTR_FLOATS)) t.needsUpdate = true; }
-      invalidate(300);
-    }).catch(optional('The churches'));
+      seenLooks = readLooks(k);
+      dressTiles();
+    }).catch(optional('The looks'));
   }
   if (now || calm.matches) uniforms.uReal.value = realWant;
   document.body.classList.toggle('real', realOn());

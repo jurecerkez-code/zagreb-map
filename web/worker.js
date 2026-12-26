@@ -46,10 +46,13 @@ function footprint(t, b) {
   }
   return sum;
 }
-// The kind of wall the real look gives a building (float 10, web/walls.js): 1 for what is too small to have windows,
-// a statue's plinth, a kiosk, a shed; 2 for a church, set from the list of them when it arrives.
-export const PLAIN_M2 = 24;
-const kindOf = (t, b) => (footprint(t, b) < PLAIN_M2 ? 1 : 0);
+// The kind of wall the real look gives a building (float 10, web/walls.js KIND): 1 for what is too small to have
+// windows, a statue's plinth; 4 for a shed, a garage or a kiosk. The rest is told by lists that arrive later.
+export const PLAIN_M2 = 14, SHED_M2 = 46, SHED_TOP = 10;
+const kindOf = (t, b) => {
+  const m2 = footprint(t, b);
+  return m2 < PLAIN_M2 ? 1 : m2 < SHED_M2 && t.height[t.partStart[b]] < SHED_TOP ? 4 : 0;
+};
 
 function writeAttrs(t, pos, bld, idx, top) {
   const attr = new Float32Array(t.nB * ATTR_FLOATS);

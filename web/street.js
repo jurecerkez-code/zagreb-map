@@ -8,6 +8,7 @@
 // keep to the right, follow each other by the intelligent driver model, let one arm of a crossing go at a time, and
 // stop for people and trams; people stay out of the houses (a picture of the roofs from above says where those are),
 // wait at the stops and get in when their tram stands there.
+import { makeWires } from './wires.js';
 import { loadPeople, makeCrowd, dress, CLIPS } from './people.js';
 import { loadCars, makeFleet, paintOf, LAMPS, BRAKE } from './cars.js';
 import { indexWays } from './carpet.js';
@@ -212,7 +213,8 @@ export async function makeStreet({ THREE, renderer, scene, uniforms, surfaceAt, 
   const fleet = makeFleet({ THREE, uniforms, data: garage, caps: small ? [7, 30, 240] : [12, 60, 440], cast: 170, layer: MOVER_LAYER });
   const group = new THREE.Group();
   group.name = 'street';
-  group.add(crowd.group, fleet.group);
+  const wires = makeWires({ THREE, uniforms });
+  group.add(crowd.group, fleet.group, wires.group);
   const cells = indexWays(ways, pts), solid = makeSolid({ THREE, renderer, scene, before, after, surfaceAt });
   // The dark under a car and round a pair of shoes: without it everything floats.
   const BLOBS = 700, blobGeo = new THREE.InstancedBufferGeometry();
@@ -293,6 +295,12 @@ export async function makeStreet({ THREE, renderer, scene, uniforms, surfaceAt, 
         s += l / 2;
       }
     }
+  }
+
+  // ---- the wires over the tracks, once the houses they are tied to are known
+  function hang() {
+    const kerb = (x, z) => { for (const e of carEdges) if (Math.hypot(e.xs[0] - x, e.zs[0] - z) < e.len + 12 && nearestOn(e, x, z).off < e.half + 0.25) return false; return true; };
+    wires.build(graph.rails, { over: (x, z) => solid.over(x, z), ground: surfaceAt, clear: kerb });
   }
 
   // ---- the stops in the window, each with its waiting people's places
@@ -603,7 +611,7 @@ export async function makeStreet({ THREE, renderer, scene, uniforms, surfaceAt, 
         if (own && r.seat >= 0 && r.seat === riding.seat) continue;
         const f = e.pose.sections[r.s.s], h = Math.hypot(f.fx, f.fz) || 1, rx = -f.fz / h, rz = f.fx / h, up = r.seat >= 0 ? SEAT_TOP : FLOOR;
         const x = f.x + f.fx * r.s.x - rx * r.s.y, z = f.z + f.fz * r.s.x - rz * r.s.y, y = f.y + f.fy * r.s.x + up, d = Math.hypot(x - camera.position.x, y - camera.position.y, z - camera.position.z);
-        if (own && d < 0.55) continue;
+        if (own && d < (r.seat >= 0 ? 0.55 : 1.7)) continue;      // nobody stands in the visitor's face
         ball.center.set(x, y + 0.5, z); ball.radius = 1;
         if (!seen.intersectsSphere(ball)) continue;
         const head = Math.atan2(f.fz, f.fx);
@@ -615,13 +623,14 @@ export async function makeStreet({ THREE, renderer, scene, uniforms, surfaceAt, 
 
   let looking = false;
   return {
-    group, crowd, fleet, cars, people, solid,
+    group, crowd, fleet, cars, people, solid, wires,
     get parked() { return parked; }, get stops() { return stops; }, get graph() { return graph; }, want,
     // at: the point the visitor looks from or at; riding: { trip, seat } inside a tram.
     step(now, camera, at, { shown = true, riding = null } = {}) {
       group.visible = shown;
       if (!shown) return;
       eye = camera;
+      wires.view(camera, renderer.domElement.height);
       camera.updateMatrixWorld();
       seen.setFromProjectionMatrix(mat.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
       const jumped = !centre || Math.hypot(at.x - centre.x, at.z - centre.z) > R * 1.2;
@@ -637,6 +646,7 @@ export async function makeStreet({ THREE, renderer, scene, uniforms, surfaceAt, 
           solidAt = a; looking = false;
           for (const e of graph.edges.values()) e.free = null;
           park(centre.x, centre.z);
+          hang();
           for (const m of people) if (m.kind === 'wait' && solid.over(m.x, m.z) > 1.5) m.kind = 'gone';
         }, () => { looking = false; });
       }
