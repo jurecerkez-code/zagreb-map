@@ -193,6 +193,31 @@ const PAIRS = [
   ...[1, 3].flatMap(s => [[s, -2.3, 0.70, 1], [s, -1.5, 0.70, 1], [s, 1.5, 0.70, -1], [s, 2.3, 0.70, -1], [s, -0.38, -0.70, 1], [s, 0.42, -0.70, -1]]),
   [2, -0.95, 0.70, 1], [2, 0.95, 0.70, -1], [2, -0.95, -0.70, 1], [2, 0.95, -0.70, -1],
   [4, -1.5, 0.70, 1], [4, -0.7, 0.70, 1], [4, 0.1, 0.70, 1], [4, 0.9, 0.70, 1], [4, -1.5, -0.70, 1], [4, -0.7, -0.70, 1], [4, 0.1, -0.70, 1], [4, 0.9, -0.70, 1]];
+// The tram that stands or runs at (x, z), give or take `grow` metres, or will be there within `soon` seconds. For a car
+// that drives the way the tram does (heading) only the tram beside it counts: the one behind it keeps its distance.
+export function tramAt(boxes, x, z, grow, soon = 0, heading = null) {
+  return boxes.find(b => {
+    const dx = x - b.x, dz = z - b.z, a = dx * b.fx + dz * b.fz;
+    const along = heading !== null && Math.abs(Math.cos(heading) * b.fx + Math.sin(heading) * b.fz) > 0.8;
+    const ahead = b.front && !along ? grow + soon * (b.e.speed ?? 0) : grow * 0.4;
+    return a > -b.half - grow * 0.4 && a < b.half + ahead && Math.abs(dz * b.fx - dx * b.fz) < 1.2 + grow;
+  });
+}
+// How far someone at (x, z) steps aside for a tram that comes, into `out`: to 2.3 m from the middle of its track, on the
+// side they stand on, or the one they are crossing to.
+export const CLEAR = 2.3;
+export function stepAside(boxes, x, z, heading, v, out) {
+  out.x = out.z = 0;
+  for (const b of boxes) {
+    const dx = x - b.x, dz = z - b.z, a = dx * b.fx + dz * b.fz, off = dz * b.fx - dx * b.fz;
+    if (Math.abs(off) >= CLEAR || a < -b.half - 0.8 || a > b.half + (b.front ? 5 + 4.5 * (b.e.speed ?? 0) : 0.8)) continue;
+    const across = Math.sin(heading) * b.fx - Math.cos(heading) * b.fz;
+    const side = v > 0.3 && Math.abs(across) > 0.5 ? Math.sign(across) : off < 0 ? -1 : 1, push = side * CLEAR - off;
+    out.x = -b.fz * push; out.z = b.fx * push;
+    return out;
+  }
+  return out;
+}
 export const SEATS = PAIRS.flatMap(([s, x, y, f]) => [-0.222, 0.222].map(dy => ({ s, x, y: y + dy, f })));
 const STANDS = [[0, 1.35, 0.42, -0.4], [0, 1.15, -0.62, 1.9], [0, -1.25, 0.05, 3.0], [1, 0.05, 0.35, 1.2], [1, 1.05, -0.35, -2.0], [1, -1.0, 0.05, 0.3], [2, 0.0, 0.25, 1.7], [3, 0.0, 0.4, 0.8], [3, -1.05, -0.05, 2.6],
   [4, 2.0, 0.1, 0.6], [4, 1.75, -0.55, 1.4]].map(([s, x, y, h]) => ({ s, x, y, h }));
@@ -214,10 +239,8 @@ export function busyness(hour, away) {
   const a = h[Math.floor(hour) % 24], b = h[(Math.floor(hour) + 1) % 24];
   return (a + (b - a) * (hour % 1)) * Math.max(0.22, 1 - Math.max(0, away - 900) / 4200);
 }
-const clock = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Zagreb', hour: 'numeric', minute: 'numeric', hour12: false });
-const zagrebHour = () => { const [h, m] = clock.format(Date.now()).split(':').map(Number); return h + m / 60; };
 
-export async function makeStreet({ THREE, renderer, scene, uniforms, surfaceAt, ways, pts, trams, before, after, small = false, models = 'models/', hour = zagrebHour }) {
+export async function makeStreet({ THREE, renderer, scene, uniforms, surfaceAt, ways, pts, trams, before, after, small = false, models = 'models/', hour = () => 15 }) {
   const [folk, garage] = await Promise.all([loadPeople(models), loadCars(models)]);
   const crowd = makeCrowd({ THREE, uniforms, data: folk, caps: small ? [10, 60, 260] : [20, 120, 520], cast: 130, layer: MOVER_LAYER });
   const fleet = makeFleet({ THREE, uniforms, data: garage, caps: small ? [7, 30, 240] : [12, 60, 440], cast: 170, layer: MOVER_LAYER });
@@ -436,7 +459,7 @@ export async function makeStreet({ THREE, renderer, scene, uniforms, surfaceAt, 
       for (const [i, f] of e.pose.sections.entries()) boxes.push({ x: f.x, z: f.z, fx: f.fx, fz: f.fz, half: [3.7, 3.5, 2.2, 3.5, 3.7][i] ?? 3.5, e, front: i === 0 });
     }
   }
-  const inTram = (x, z, grow) => boxes.find(b => { const dx = x - b.x, dz = z - b.z, a = dx * b.fx + dz * b.fz; return a > -b.half - grow * 0.4 && a < b.half + grow * (b.front ? 5 : 0.4) && Math.abs(dz * b.fx - dx * b.fz) < 1.2 + grow; });
+  const inTram = (x, z, grow, soon = 0, heading = null) => tramAt(boxes, x, z, grow, soon, heading);
 
   function stepCars(dt) {
     const byLane = new Map(), key = p => p.e.id + (p.dir > 0 ? '+' : '-');
@@ -470,7 +493,7 @@ export async function makeStreet({ THREE, renderer, scene, uniforms, surfaceAt, 
         sample(c, c.s + d, Q);
         let hit = null;
         for (let a = -1; a <= 1 && !hit; a++) for (let b = -1; b <= 1 && !hit; b++) hit = (road.get(cell(Q.x + a * 4, Q.z + b * 4)) ?? []).find(m => Math.hypot(m.x - Q.x, m.z - Q.z) < 1.35);
-        if (hit || inTram(Q.x, Q.z, 0.9)) { behind(Math.max(0.1, d - c.len / 2 - 1.2), 0); break; }
+        if (hit || inTram(Q.x, Q.z, 0.9, 2.5, c.heading ?? 0)) { behind(Math.max(0.1, d - c.len / 2 - 1.2), 0); break; }
       }
       acc = Math.min(acc, idm(c.v, v0, Infinity, 0));
       c.acc += (acc - c.acc) * Math.min(1, dt * 6);
@@ -495,7 +518,7 @@ export async function makeStreet({ THREE, renderer, scene, uniforms, surfaceAt, 
   }
 
   function stepPeople(dt) {
-    const Q = {};
+    const Q = {}, aside = {};
     for (const s of stops) {
       // The tram whose doors stand open here.
       s.tram = null;
@@ -506,12 +529,18 @@ export async function makeStreet({ THREE, renderer, scene, uniforms, surfaceAt, 
         if (m.boss) { if (m.boss.kind === 'ped') { m.path = m.boss.path; m.s = m.boss.s - 0.12; m.v = m.boss.v; } else m.boss = null; }
         else {
           sample(m, m.s + 1.3, Q);
-          const wait = inTram(Q.x, Q.z, 1.1) && !inTram(m.x ?? Q.x, m.z ?? Q.z, 0.5);
+          const wait = inTram(Q.x, Q.z, 1.1, 4) && !inTram(m.x ?? Q.x, m.z ?? Q.z, 0.5, 4);
           m.v += ((wait ? 0 : m.pace) - m.v) * Math.min(1, dt * 5);
           m.s += m.v * dt;
           advance(m);
         }
         smooth(m, m.s, 1.8, Q);
+        if (boxes.length || m.ax || m.az) {
+          stepAside(boxes, Q.x, Q.z, m.heading ?? 0, m.v, aside);
+          const ex = aside.x - (m.ax ??= 0), ez = aside.z - (m.az ??= 0), far = Math.hypot(ex, ez), go = Math.min(1, 1.7 * dt / Math.max(far, 1e-6));
+          m.ax += ex * go; m.az += ez * go;
+          Q.x += m.ax; Q.z += m.az;
+        }
         const dx = m.x === undefined ? 0 : Q.x - m.x, dz = m.x === undefined ? 0 : Q.z - m.z, way = Math.hypot(dx, dz);
         if (m.x === undefined) { smooth(m, m.s + 0.6, 1.8, P); m.heading = Math.atan2(P.z - Q.z, P.x - Q.x); }
         else if (way > 0.002) { const h = Math.atan2(dz, dx), t = Math.atan2(Math.sin(h - m.heading), Math.cos(h - m.heading)); m.heading += t * Math.min(1, dt * 6); }

@@ -7,6 +7,9 @@
 import { test, expect } from '@playwright/test';
 import { settled } from './settled.mjs';
 
+// The ride shows the city as it is, which is how a new visitor finds the page.
+test.use({ storageState: { cookies: [], origins: [] } });
+
 // A background tab throttles rAF to about a frame a second, which is how a five-minute spec read four samples of
 // the page before: bring the page forward so frames and the idle tiers run at the page's own cadence.
 const boot = async page => {

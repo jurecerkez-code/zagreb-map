@@ -16,7 +16,8 @@ import { plaquesByGid, plaqueSection } from './plaque.js';
 import { makeFacts } from './facts.js';
 import { makeArmsRoof } from './arms-roof.js';
 import { makeDolac } from './dolac.js';
-import { sunFor, sunVector, sunIsNight } from './sun.js';
+import { makeEye, makeProbe } from './eye.js';
+import { sunFor, sunVector, sunIsNight, shownHour } from './sun.js';
 import { archaeologySection } from './archaeology.js';
 import { photoSlides, photoFigure } from './photos.js';
 import { metroOnFrom, metroHref, METRO_KEY, stationCard } from './metro.js';
@@ -1332,6 +1333,10 @@ function setRoofYears(v) {
 }
 // The attributes, at last (2.85 MB): behind mapRevealed, so the loader does not wait for them. Then their three
 // readers: a picked building's card, the years on the roofs, the timeline's count.
+// Asked for as soon as the terrain is off the line (loadTerrain) and once: a building can be pressed from the first
+// moment, and its card has nothing to say before this file is in.
+let attrsAsked = null;
+const askAttrs = () => (attrsAsked ??= loadAttrs());
 async function loadAttrs() {
   performance.mark('attrs-start');
   attrs = new DataView(await fetchGz(`${DATA}attrs.bin.gz`));
@@ -1342,6 +1347,7 @@ async function loadAttrs() {
   for (const s of plaqueGroup.children) s.userData.h = readAttrs(attrs, s.userData.gid, config.attrStride).height || 0;
   drawHist();
   syncLegendCounts();
+  if (pinSoon) pinCard(...pinSoon);
   performance.measure('attrs', 'attrs-start');
 }
 // ---------- Monuments ----------
@@ -2165,6 +2171,7 @@ async function loadTerrain(base) {
   const file = withTimeout((signal, alive) => fetchGz(`${DATA}${TERRAIN.file}`, 2, signal, alive), FETCH_TIMEOUT_MS,
     TERRAIN.file);
   const [buf, waterBuf] = await Promise.all([file, base]);
+  askAttrs().catch(() => {});   // the line is free; the attributes' own step waits for the answer, and tells of a failure
   // a worker that errs, refuses the file or hangs (WORKER_TIMEOUT_MS) rejects: the caller then loads the flat land
   const m = await askWorker(new Worker(new URL('terrain-worker.js', import.meta.url), { type: 'module' }), { terrain: buf, water: waterBuf.slice(0),
     chunkCells: Math.round(TERRAIN.chunk / TERRAIN.cell), fadeM: FADE_M }, [buf]);
@@ -2265,11 +2272,12 @@ function applyRelief(R) {
 }
 function setRelief(value, animate = true) {
   relief = Math.min(reliefMax, Math.max(0, Number(value) || 0));
-  invalidate(1400);   // the rise tween runs 600 or 1200 ms (#23)
   const to = terrainState === 'ready' ? relief : 0, from = uRelief.value;
-  const dur = reliefRisen ? 600 : 1200;
+  // The ground rises once, at the start; a device that needs a fifth of a second for a frame would show four of them.
+  const dur = reliefRisen ? 600 : 1200, slow = !reliefRisen && drawnMs > 200;
   if (terrainState === 'ready') reliefRisen = true;
-  reliefTween = animate && !calm.matches && from !== to ? { from, to, t0: performance.now(), dur } : null;
+  reliefTween = animate && !slow && !calm.matches && from !== to ? { from, to, t0: performance.now(), dur } : null;
+  if (reliefTween) invalidate(dur + 200); else arrive(150);   // (#23)
   if (!reliefTween) { applyRelief(to); roads?.relift?.(); }   // the streets ride uRelief; the lamps re-seat themselves
   switcher.markRelief();
 }
@@ -2602,8 +2610,11 @@ function showCard(gid, x, y) {
 }
 // A pinned card is a non-modal dialog: it takes the keyboard focus (its close button) when it opens, and gives it
 // back when it closes, by its button or Escape.
+let pinSoon = null;      // a building picked before the attributes are in: its card opens when they are (loadAttrs)
 function pinCard(gid, x, y) {
   invalidate();
+  pinSoon = gid >= 0 && !attrs ? [gid, x, y] : null;
+  if (pinSoon) { uniforms.uSelected.value = gid; return; }
   if (gid >= 0) boatTip.hide();
   if (gid >= 0 && gid !== pinnedGid) { pickSeq++; slideAt = 0; }   // a new pin (not a redraw): a street's numbers
                                                          // still coming no longer move the camera; today's photo first
@@ -4248,6 +4259,7 @@ function drawShot(kind = postcard.filter) {
   const outlined = highlight.mesh.visible, walk = walkGroup.visible, circle = ring.visible;
   uniforms.uHover.value = -1; uniforms.uSelected.value = -1; uniforms.uForce.value = -1;
   highlight.mesh.visible = false; walkGroup.visible = false; ring.visible = false;
+  castShadows();                                        // of what the shot shows: a building left out leaves no shadow behind
   if (kind === 'poster') {
     uniforms.uSnowEven.value = 1;
     posterPass.render(() => renderer.render(scene, camera), posterInks({ theme: THEME, sky: skyNow(), mode: posterMode(),
@@ -4451,6 +4463,7 @@ function endRide(gone = false) {
   radio.off();
   trams?.ride(null);
   weather.cabin(null);
+  if (eye.reset()) syncDaylight();
   rideExit.hidden = true;
   hud.hide();
   rideFrame.hidden = true;
@@ -4524,6 +4537,7 @@ function stepRide(dt, now = performance.now()) {
   camera.up.set(0, 1, 0);
   if (Math.abs(camera.fov - fov) > 0.01) { camera.fov = fov; camera.updateProjectionMatrix(); }
   weather.cabin(o.pose.sections);
+  stepEye(dt, now);
 
   // The HUD: line, sign, the next stop and when, the speed, and whether the tram's place is live.
   const s = trams.statusOf(o), line = trams.net.lineOf(ride.trip);
@@ -4602,7 +4616,7 @@ function applyStaticText() {
   renderAbout();
   document.getElementById('credit').innerHTML = cornerHtml(config.attribution, T);   // the corner credit
   document.querySelector('.quests-open span').textContent = t('Quests');
-  document.querySelector('.tally-count').childNodes[1].textContent = ' ' + T('ui.buildings');
+  document.getElementById('count-word').textContent = T('ui.buildings');
   document.querySelector('.howto').textContent = t(howto(navigator));
   const ld = document.getElementById('loading');
   if (failedId) ld.textContent = T(failedId);   // a failed start keeps its message, in the new language
@@ -4839,11 +4853,19 @@ function setReal(on, { remember = true, now = false } = {}) {
   syncDaylight();
   invalidate(900);
 }
+// A passenger's eye opens in a shaded street and closes in the sun (web/eye.js).
+const eye = makeEye();
+let eyeProbe = null;
+function stepEye(dt, now) {
+  const kind = weather?.kind;
+  eyeProbe ??= makeProbe({ THREE, renderer, uniforms });
+  if (eye.step(dt, now, { on: ride.inside && realOn(), dark: uniforms.uNight.value > 0.5, soft: kind === 'rain' || kind === 'snow', probe: eyeProbe, p: camera.position })) syncDaylight();
+}
 // The light follows the sun's mode and the weather; both looks share uSun, only this one has colours by the hour.
 function syncDaylight() {
   const kind = weather?.kind;
   setDaylight(uniforms, daylight({ elevation: Math.max(-2, sunState?.elevation ?? 38), night: uniforms.uNight.value > 0.5,
-    overcast: kind === 'rain' ? 0.92 : kind === 'snow' ? 0.85 : 0 }));
+    overcast: kind === 'rain' ? 0.92 : kind === 'snow' ? 0.85 : 0 }), eye.gain);
   uniforms.uOver.value = kind === 'rain' || kind === 'snow' ? 1 : 0;
 }
 function stepReal(dt) {
@@ -4878,7 +4900,8 @@ function stepLife(now) {
   if (want && !lifeAsked) {
     lifeAsked = true;
     makeStreet({ THREE, renderer, scene, uniforms, surfaceAt, ways: roads.ways, pts: roads.points, trams: () => trams,
-      before: tilesAsDepth, after: tilesAsDrawn, small: phone.matches })
+      before: tilesAsDepth, after: tilesAsDrawn, small: phone.matches,
+      hour: () => shownHour(sunMode, sunMode === 'live' ? sunState.when : new Date()) })
       .then(l => { life = l; arrive(300); }).catch(optional('The life in the streets'));
   }
   life?.step(now, camera, ride ? camera.position : controls.target, { shown: want, riding: ride ? { trip: ride.trip, seat: ride.seat ?? -1 } : null });
@@ -4889,7 +4912,7 @@ function castShadows() {
   if (ride) shadowAt.copy(camera.position); else shadowAt.copy(controls.target);
   // While the film plays or tiles drop in, the city changes with every frame: once in a while is enough.
   const settle = playing ? Math.floor(performance.now() / 700) : performance.now() < dirtyUntil ? Math.floor(performance.now() / 500) : 0;
-  const key = `${meshes.length},${meshes.reduce((n, m) => n + m.visible, 0)},${uniforms.uYear.value | 0},${uniforms.uMode.value},${uRelief.value},${uniforms.uMask.value.join('')},${veg ? 1 : 0},${settle && !ride ? settle : 's'}`;
+  const key = `${meshes.length},${meshes.reduce((n, m) => n + m.visible, 0)},${uniforms.uYear.value | 0},${uniforms.uForce.value},${uniforms.uMode.value},${uRelief.value},${uniforms.uMask.value.join('')},${veg ? 1 : 0},${settle && !ride ? settle : 's'}`;
   sunShadows.still({ centre: shadowAt, radius: ride ? 260 : THREE.MathUtils.clamp(dist * 0.95, 260, 4200), sun: uniforms.uSun.value, key });
   // The trams' own shadows run with them, so theirs is a small map drawn with every frame that shows any.
   if (uniforms.uReal.value > 0 && dist < 900 && (life?.busy || (trams?.on && trams.inView(camera)))) sunShadows.movers({ centre: shadowAt, radius: ride ? 90 : Math.max(110, dist * 0.8), sun: uniforms.uSun.value });
@@ -5029,7 +5052,7 @@ function scheduleDeferredLayers() {
     }
   });
   // Attributes follow terrain; they must not wait for the visual layers below.
-  afterReveal.add('attributes', () => loadAttrs().catch(optional('The attributes')));
+  afterReveal.add('attributes', () => askAttrs().catch(optional('The attributes')));
   afterReveal.add('roads', () => startRoads(terrainRoadGrid));
   afterReveal.add('trees', loadTrees);
   if (looks.current === 'foto') afterReveal.add('foto', loadPhotoColours);
@@ -5197,14 +5220,18 @@ renderer.setAnimationLoop(now => {
   const fast = now < dirtyUntil || playing || (typeof flight !== 'undefined' && !!flight) ||
     (typeof reliefTween !== 'undefined' && !!reliefTween) || !!ride || postcard.on || uniforms.uReal.value !== realWant;
   // While the city loads, a slow device draws a quarter of the time and loads for the rest; a fast one never notices.
-  const loading = !settled || loaded < config.tiles.length, steady = drawnMs < 40 ? 0 : Math.min(6000, 4 * drawnMs);
+  const loading = !settled || loaded < config.tiles.length;
+  // Before the map opens nobody waits for a picture, only for the city: a tenth of the time then.
+  const steady = drawnMs < 40 ? 0 : mapRevealed ? Math.min(6000, 4 * drawnMs) : Math.min(9000, 10 * drawnMs);
+  // What moves of its own accord never takes all of a slow device: two thirds of it stay for the cards and the buttons.
+  const ambient = ms => (drawnMs < 60 ? ms : Math.max(ms, Math.min(3000, 3 * drawnMs)));
   let tier;
   if (fast || (!loading && now < arrivedUntil)) tier = 0;
   else if (loading && now < arrivedUntil) tier = steady;
   else if (loading && (weatherMoved || life?.busy)) tier = mapRevealed ? Math.max(33, steady) : Infinity;   // the city first
-  else if (weatherMoved) tier = 33;              // snow falls, rain runs, the water shimmers: 30 fps
-  else if (life?.busy && !calm.matches) tier = 33;   // people walk past: 30 fps
-  else if (trams && tramsShown() && trams.inView(camera)) tier = 50;   // a tram in frame keeps 20 fps
+  else if (weatherMoved) tier = ambient(33);     // snow falls, rain runs, the water shimmers: 30 fps
+  else if (life?.busy && !calm.matches) tier = ambient(33);   // people walk past: 30 fps
+  else if (trams && tramsShown() && trams.inView(camera)) tier = ambient(50);   // a tram in frame keeps 20 fps
   else tier = Infinity;                          // a still map changes nothing: 0 fps, the GPU idles
   if (now < frameDue) {   // a rest: nothing drawn changes until the next due frame, unless a tram has come into the view
     stepHoverTips();
@@ -5256,7 +5283,7 @@ renderer.setAnimationLoop(now => {
     }
     drawHist();
   }
-  if (postcard.on) { sky.step(camera, uniforms.uNight.value > 0.5, renderer.toneMappingExposure); layCarpet(); castShadows(); drawShot(); } else drawScene();
+  if (postcard.on) { sky.step(camera, uniforms.uNight.value > 0.5, renderer.toneMappingExposure); layCarpet(); drawShot(); } else drawScene();
   // The poster's copy of the frame is as large as the screen's buffer: let go once the Poster is not on screen.
   if (!postcard.on || postcard.filter !== 'poster') posterPass.release();
   // Deferred loading is scheduled once, behind the reveal, by scheduleDeferredLayers.
@@ -5302,7 +5329,7 @@ const scenePlayer = mountScenePlayer({ THREE, scene: storyGroup, faint: setFaint
     set: y => { stopPlay(); setHandle('uYearFrom', FROM_REST); setHandle('uYear', y); },
     restore: ([from, to]) => { stopPlay(); uniforms.uYearFrom.value = from; uniforms.uYear.value = to; drawHist(); if (storyReal) setReal(true, { remember: false }); } } });
 
-window.__dbg = { get veg() { return veg; }, get facts() { return facts; }, pinFact, setFacts, setSun,
+window.__dbg = { get settled() { return settled; }, get veg() { return veg; }, get facts() { return facts; }, pinFact, setFacts, setSun,
   get sun() { return sunState; }, applySunMode, get sunMode() { return sunMode; },
   get monuments() { return monuments; }, pinMonument, setMonuments, scenePlayer, renderer, setReal, sunShadows, get life() { return life; }, stepLife, stats, goHome, viewAt, pick, uniforms, camera, controls, setLayer, layers, pinCard, showCard, building, get attrTally() { return attrTally; }, setHideEst, setPhotoOnly, setPlaques, get plaquesOn() { return plaquesOn; }, setMetro, get metroOn() { return metroOn; }, get storyLayers() { return [...storyLayers]; }, metroLayer,
   get ferries() { return ferries; }, setBoats, get boatTip() { return boatTip.shown; }, get boatsOn() { return boatsOn; }, pinStation, plaqueGroup, get photoGids() { return photoGids; }, meshes, labelGroup, get labels() { return labels; }, flyTo, faceNorth, startPlay, questClick, startQuest, get quests() { return quests; },

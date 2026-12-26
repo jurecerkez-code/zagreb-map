@@ -130,10 +130,69 @@ export const WALLS_GLSL = /* glsl */`
   }
   const vec3 GOODS[10] = vec3[10](vec3(0.62, 0.58, 0.50), vec3(0.055, 0.050, 0.050), vec3(0.32, 0.17, 0.08), vec3(0.42, 0.40, 0.37), vec3(0.24, 0.035, 0.035),
     vec3(0.045, 0.075, 0.16), vec3(0.50, 0.36, 0.17), vec3(0.075, 0.12, 0.075), vec3(0.70, 0.69, 0.66), vec3(0.16, 0.15, 0.15));
+  // What a shop shows, by the trade on its board (WORDS): 0 tables, 1 clothes on busts, 2 books, pictures and boxes,
+  // 3 bottles, 4 small things on a plinth, 5 plants. q: metres in the window; the answer's alpha: is anything there.
+  const int WARES[20] = int[20](0, 1, 1, 2, 5, 1, 0, 4, 2, 2, 1, 0, 2, 4, 4, 4, 2, 2, 3, 2);
+  vec4 display(vec2 q, vec2 size, float seed, int wares) {
+    float s = h11(seed * 37.0 + 3.0);
+    vec3 cloth = mix(vec3(0.50, 0.47, 0.41), vec3(0.085, 0.080, 0.080), step(0.55, s));
+    if (wares == 0) {                                          // a table by the window, its lamp over it
+      float w = 1.25, id = floor(q.x / w), x = q.x - (id + 0.5) * w;
+      if (abs(x) < 0.33 && abs(q.y - 0.74) < 0.018) return vec4(0.20, 0.12, 0.06, 1.0);
+      if (abs(x) < 0.02 && q.y < 0.74) return vec4(0.03, 0.03, 0.03, 1.0);
+      if (abs(abs(x) - 0.47) < 0.03 && q.y < 0.92 || abs(abs(x) - 0.38) < 0.11 && abs(q.y - 0.46) < 0.02) return vec4(0.13, 0.075, 0.04, 1.0);
+      if (abs(abs(x) - 0.15) < 0.035 && q.y > 0.75 && q.y < 0.81) return vec4(0.8, 0.8, 0.78, 1.0);
+      if (length(vec2(x, max(q.y - 1.95, 0.0))) < 0.15 && q.y > 1.93) return vec4(3.2, 2.2, 1.1, 1.0);
+      return vec4(0.0);
+    }
+    if (wares == 1) {                                          // a coat or a dress on a bust
+      float w = 0.92, id = floor(q.x / w), r = h21(vec2(id, seed * 63.0)), x = abs(q.x - (id + 0.5 + 0.16 * (r - 0.5)) * w), y = q.y - 0.30;
+      if (q.y < 0.16) return vec4(cloth, 1.0);
+      float hem = r < 0.5 ? 0.22 : 0.44, h = y < hem ? -1.0 : y < 0.86 ? mix(0.12 + 0.12 * r, 0.115, smoothstep(hem, 0.86, y)) : y < 1.24 ? mix(0.115, 0.20, smoothstep(0.86, 1.16, y)) - 0.14 * smoothstep(1.17, 1.24, y) : y < 1.34 ? 0.045 : -1.0;
+      if (x < h) return vec4((y > 1.24 ? vec3(0.62, 0.58, 0.52) : GOODS[int(h11(id * 3.7 + seed * 50.0) * 9.99)]) * (0.62 + 0.38 * sqrt(max(0.0, 1.0 - x * x / (h * h)))) * (y < 0.86 ? 0.88 + 0.12 * sin(x * 95.0 + r * 9.0) : 1.0), 1.0);
+      return x < 0.014 && y < hem ? vec4(0.10, 0.10, 0.10, 1.0) : vec4(0.0);
+    }
+    if (wares == 2) {                                          // tiers of upright covers
+      if (q.y < 0.50) return vec4(cloth, 1.0);
+      float tier = floor((q.y - 0.50) / 0.42), w = 0.24 + 0.09 * h11(tier + seed * 9.0), id = floor(q.x / w), y = q.y - 0.50 - tier * 0.42, x = abs(q.x / w - id - 0.5) * w;
+      if (tier > 2.0) return vec4(0.0);
+      float r = h21(vec2(id + tier * 17.0, seed * 63.0)), r2 = h11(r * 91.0);
+      if (y < 0.022) return vec4(cloth * 0.7, 1.0);
+      if (r < 0.10 || x > w * (0.30 + 0.12 * r2) || y > 0.20 + 0.15 * r2) return vec4(0.0);
+      vec3 c = GOODS[int(h11(r * 53.0) * 9.99)] * 1.15;
+      return vec4(y > 0.12 && y < 0.17 && x < w * 0.22 ? mix(c, vec3(0.75, 0.72, 0.65), 0.8) : c, 1.0);
+    }
+    if (wares == 3) {                                          // two shelves of bottles
+      if (q.y < 0.55) return vec4(cloth, 1.0);
+      float tier = floor((q.y - 0.55) / 0.52), id = floor(q.x / 0.135), y = q.y - 0.55 - tier * 0.52, x = abs(q.x - (id + 0.5) * 0.135), r = h21(vec2(id + tier * 31.0, seed * 63.0));
+      if (tier > 1.0) return vec4(0.0);
+      if (y < 0.02) return vec4(0.16, 0.10, 0.05, 1.0);
+      float h = mix(0.038, 0.014, smoothstep(0.19, 0.245, y));
+      if (r < 0.12 || y > 0.33 || x > h) return vec4(0.0);
+      vec3 c = r < 0.5 ? vec3(0.018, 0.035, 0.016) : r < 0.8 ? vec3(0.055, 0.010, 0.014) : vec3(0.34, 0.31, 0.16);
+      return vec4((y > 0.07 && y < 0.155 ? vec3(0.66, 0.62, 0.52) : c) * (0.7 + 0.5 * step(x, 0.012)), 1.0);
+    }
+    if (wares == 4) {                                          // a plinth in cloth, small things under a lamp
+      float step_ = floor(q.x / 0.42), top = 0.74 + 0.20 * floor(h11(step_ + seed * 21.0) * 3.0) * 0.5;
+      if (q.y < top) return vec4(cloth * (q.y > top - 0.03 ? 1.25 : 0.9), 1.0);
+      float x = abs(fract(q.x / 0.14) - 0.5) * 0.14, y = q.y - top, r = h21(vec2(floor(q.x / 0.14), seed * 63.0));
+      if (r < 0.25 || length(vec2(x, y - 0.03) / vec2(0.05, 0.035 + 0.07 * r)) > 1.0) return vec4(0.0);
+      return vec4(mix(GOODS[int(r * 9.99)], vec3(0.75, 0.62, 0.34), step(0.7, r)) * (0.7 + 0.8 * step(x, 0.012)), 1.0);
+    }
+    float w = 0.36, id = floor(q.x / w), r = h21(vec2(id, seed * 63.0)), x = q.x - (id + 0.5) * w, up = 0.30 + 0.45 * floor(r * 2.99) * 0.5;       // pots on steps
+    if (q.y < up) return vec4(cloth * 0.6, 1.0);
+    if (q.y < up + 0.20 && abs(x) < 0.07 + 0.12 * (q.y - up)) return vec4(mix(vec3(0.30, 0.12, 0.06), vec3(0.5), step(0.6, r)), 1.0);
+    vec2 g = vec2(x, q.y - up - 0.38 - 0.12 * r);
+    float leafy = h21(floor(q / 0.035) + seed);
+    if (length(g / vec2(0.19, 0.22 + 0.14 * r)) > 0.72 + 0.42 * leafy) return vec4(0.0);
+    vec3 flower = r < 0.35 ? vec3(0.60, 0.05, 0.10) : r < 0.6 ? vec3(0.75, 0.70, 0.62) : r < 0.8 ? vec3(0.70, 0.42, 0.04) : vec3(0.42, 0.12, 0.40);
+    return vec4(leafy > 0.80 ? flower : mix(vec3(0.030, 0.075, 0.022), vec3(0.085, 0.16, 0.045), leafy), 1.0);
+  }
+
   // The room behind a pane, by the ray through it: o, metres from the bay's left foot; size, the bay; l, the ray in the
   // wall's own axes, z into the house. A box with a floor, a ceiling, shelves in a shop and furniture upstairs, lit by
   // the window it is seen through and by its own lamps. seed, rnd: the room's own.
-  vec3 roomBehind(vec2 o, vec2 size, vec3 l, float seed, float rnd, bool shop) {
+  vec3 roomBehind(vec2 o, vec2 size, vec3 l, float seed, float rnd, bool shop, int wares) {
     float deep = shop ? 5.2 : 3.9;
     vec3 inv = 1.0 / (abs(l) + 1e-4);
     float tx = (l.x > 0.0 ? size.x - o.x : o.x) * inv.x, ty = (l.y > 0.0 ? size.y - o.y : o.y) * inv.y, tz = deep * inv.z;
@@ -162,14 +221,10 @@ export const WALLS_GLSL = /* glsl */`
       lit += lamp * on * (uNight > 0.5 ? 3.5 : 1.6) * smoothstep(shop ? 0.13 : 0.24, shop ? 0.06 : 0.12, length(g));
     }
     if (shop) {                                                // the display, a hand behind the glass
-      float td = 0.45 * inv.z;
-      vec2 q = o + l.xy * td;
+      float td = (wares == 0 ? 1.0 : 0.45) * inv.z;
       if (td < t) {
-        float id = floor(q.x / 0.55), w = h21(vec2(id, seed * 63.0)), stand = 0.62, high = stand + 0.18 + 0.95 * w * w;
-        float half_ = mix(0.24, 0.10, w), x = abs(fract(q.x / 0.55) - 0.5) * 0.55;
-        if (q.y < stand) lit = mix(vec3(0.52, 0.49, 0.44), vec3(0.20, 0.17, 0.15), step(0.5, rnd)) * (uSkyE * 0.45 + lamp * power * 0.8);
-        else if (q.y < high && x < half_ * (w > 0.62 ? 1.0 - 0.55 * smoothstep(mix(stand, high, 0.6), mix(stand, high, 0.72), q.y) : 1.0) && w > 0.22)
-          lit = GOODS[int(h11(id * 3.7 + seed * 50.0) * 9.99)] * (uSkyE * 0.55 + lamp * power * 1.2) * (0.75 + 0.25 * (x / half_));
+        vec4 w = display(o + l.xy * td, size, seed, wares);
+        lit = mix(lit, w.rgb * (uSkyE * 0.55 + lamp * power * 1.2), w.a);
       }
     }
     return lit;
@@ -224,6 +279,7 @@ export const WALLS_GLSL = /* glsl */`
     vec2 gx = vec2(px.x / bw, 0.0), gy = vec2(0.0, px.y / (ground ? g : fh));
     vec3 col = plaster;
     vec4 N = vec4(0.5, 0.5, 0.6667, 0.0);
+    int wares = 2;
     if (bare) col = vec3(0.30, 0.28, 0.25) * (0.8 + 0.2 * step(0.08, fract(rel / 0.42)) * h21(floor(vec2(along / 0.9 + 0.5 * floor(rel / 0.42), rel / 0.42))) );
     if (uFacOn > 0.5 && !blank) {
       vec4 C = textureGrad(uFacC, vec3(uv, float(layer)), gx, gy);
@@ -231,10 +287,11 @@ export const WALLS_GLSL = /* glsl */`
       vec3 own = C.rgb;
       // A shop is two bays wide or three, one colour, with its trade lettered over one of them: a type, as the facade is.
       if (ground && st < 3) {
-        vec4 board = st == 0 ? vec4(0.105, 0.700, 0.895, 0.836) : st == 1 ? vec4(0.075, 0.747, 0.925, 0.860) : vec4(0.084, 0.674, 0.916, 0.826);
+        vec4 board = st == 0 ? vec4(0.100, 0.689, 0.900, 0.838) : st == 1 ? vec4(0.075, 0.741, 0.925, 0.868) : vec4(0.084, 0.674, 0.916, 0.826);
         // A front is often several short walls in a row: the wall's own length tells one from the next.
         float own1 = h11(floor(len * 10.0 + 0.5) * 0.731 + mod(gid, 997.0)), from = floor(own1 * 7.0);
         float shop = floor((cell.x + from) / 2.0) + floor(own1 * 500.0), sr = h21(vec2(shop, gid * 0.913)), sq = h21(vec2(shop + 31.0, gid * 0.377));
+        wares = WARES[int(sq * 19.99)];
         vec3 paint = sr < 0.22 ? vec3(0.030, 0.034, 0.040) : sr < 0.40 ? vec3(0.022, 0.060, 0.045) : sr < 0.55 ? vec3(0.17, 0.022, 0.024) : sr < 0.70 ? vec3(0.030, 0.050, 0.115)
           : sr < 0.86 ? vec3(0.62, 0.58, 0.50) : vec3(0.23, 0.13, 0.06);
         vec2 b = (uv - board.xy) / (board.zw - board.xy);
@@ -365,7 +422,7 @@ export const WALLS_GLSL = /* glsl */`
       if (fine > 0.0 && kind < 0.5) {
         vec3 in_ = vec3(dot(dir, right), dir.y, max(-dot(dir, n), 0.03));
         vec2 size = vec2(bw, ground ? g - base : fh);
-        room = mix(room, roomBehind(uv * size, size, in_, colRand, bayRand, ground && st != 3 && st != 5), fine);
+        room = mix(room, roomBehind(uv * size, size, in_, colRand, bayRand, ground && st != 3 && st != 5, wares), fine);
       }
       room = mix(room, cloth, hang);
       if (st == 6) { vec3 t = plaster / max(dot(plaster, vec3(0.33)), 0.05); env *= mix(vec3(1.0), t, 0.6); fres = max(fres, 0.42); }

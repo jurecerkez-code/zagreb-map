@@ -159,10 +159,10 @@ def historic(pediment: str) -> Bay:
 def historic_ground() -> Bay:
     b = Bay(3.0, 4.4)
     x0, x1, z0, z1 = 0.32, 2.68, 0.45, 3.05
-    b.wall([(x0, x1, 0.12, 3.75)], "rust")
+    b.wall([(x0, x1, 0.12, 3.66)], "rust")
     b.box(x0, x1, 0.12, z0, 0.10, 0.4, "dark")
     b.window(x0, x1, z0, z1, 0.16, "wood", 2, 0.0, 0.07)
-    b.box(x0 - 0.02, x1 + 0.02, 3.08, 3.68, -0.06, 0.4, "sign", 0.02)
+    b.box(x0 - 0.02, x1 + 0.02, 3.04, 3.68, -0.06, 0.4, "sign", 0.02)
     b.box(x0 + 0.35, x1 - 0.35, 3.27, 3.47, -0.075, 0.0, "awning", 0.01)
     for k in range(8):                                                 # rusticated courses, cut round the opening
         z = 0.62 + k * 0.46
@@ -208,8 +208,9 @@ def secession_ground() -> Bay:
     b.wall([(x0, x1, 0.0, 3.62)], "stone")
     b.box(x0, x1, 0.0, 0.42, 0.10, 0.4, "anthracite")
     b.window(x0, x1, 0.42, 2.72, 0.14, "anthracite", 2, 0.0, 0.05)
-    b.window(x0, x1, 2.78, 3.12, 0.12, "anthracite", 4, 0.0, 0.04)
-    b.box(x0, x1, 3.14, 3.60, -0.04, 0.3, "anthracite", 0.02)
+    b.box(x0, x1, 2.70, 2.80, 0.08, 0.40, "anthracite", 0.01)
+    b.window(x0, x1, 2.78, 3.14, 0.12, "anthracite", 4, 0.0, 0.04)
+    b.box(x0, x1, 3.12, 3.64, -0.04, 0.3, "anthracite", 0.02)
     b.box(x0 + 0.5, x1 - 0.5, 3.27, 3.46, -0.055, 0.0, "awning", 0.01)
     b.band(3.98, 4.20, 0.10)
     return b
@@ -328,9 +329,10 @@ def carriage_door() -> Bay:
         b.box(a, a + 0.87, 0.05, 2.50, 0.25, 0.35, "wood", 0.01)
         for z0, z1b in ((0.20, 0.85), (1.0, 1.65), (1.8, 2.35)):
             b.box(a + 0.12, a + 0.75, z0, z1b, 0.22, 0.3, "wood", 0.02)
+    b.box(x0, x1, 2.50, 2.62, 0.20, 0.40, "wood", 0.01)
     b.window(x0, x1, 2.60, z1, 0.26, "wood", 4, 0.0, 0.05)
     for s, x in ((-1, x0), (1, x1)):
-        b.box(min(x, x + s * 0.28), max(x, x + s * 0.28), 0, z1 + 0.28, -0.09, 0.05, "stone", 0.02)
+        b.box(min(x, x + s * 0.28), max(x, x + s * 0.28), 0, z1, -0.09, 0.05, "stone", 0.02)     # up to the lintel, not into it
     b.box(x0 - 0.28, x1 + 0.28, z1, z1 + 0.28, -0.09, 0.05, "stone", 0.02)
     b.box(1.36, 1.64, z1 - 0.02, z1 + 0.42, -0.17, 0.05, "stone", 0.03)
     b.band(0.0, 0.12, 0.05, "plinth")

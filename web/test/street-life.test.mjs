@@ -5,8 +5,9 @@ import { readFileSync, statSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { BONE, CLIPS, parsePeople, poseBones, strideOf } from '../people.js';
 import { parseCars } from '../cars.js';
-import { idm, laneOff, busyness, SEATS } from '../street.js';
+import { idm, laneOff, busyness, tramAt, stepAside, CLEAR, SEATS } from '../street.js';
 import { layout, CONTACT, SPAN } from '../wires.js';
+import { shownHour } from '../sun.js';
 import { STYLES, PLASTER, HOUSE, styleOf, markLooks, markStoreys, readLooks, KIND_FLOAT, PAINT_FLOAT, STYLE_GLSL } from '../walls.js';
 
 const model = f => new URL(`../models/${f}`, import.meta.url);
@@ -117,4 +118,40 @@ test('who holds a strap in the tram has a hand at it, and stands in the aisle', 
       assert.ok(Math.abs(at.y) < 0.45, `stands ${at.y.toFixed(2)} m off the middle`);
     }
   }
+});
+
+// A tram whose front section's middle is at the origin, coming along +x at 8 m/s.
+const tramBox = (speed = 8) => [{ x: 0, z: 0, fx: 1, fz: 0, half: 3.7, front: true, e: { speed } }, { x: -7, z: 0, fx: 1, fz: 0, half: 3.5, front: false, e: { speed } }];
+
+test('who is on the rails when a tram comes steps off them, to the side they stand on or are crossing to', () => {
+  const o = {};
+  stepAside(tramBox(), 25, 0.4, 0, 1.3, o);                    // walking along the track, a little to its right
+  assert.ok(Math.abs(0.4 + o.z - CLEAR) < 1e-9 && Math.abs(o.x) < 1e-9, JSON.stringify(o));
+  stepAside(tramBox(), 25, -0.4, 0, 1.3, o);
+  assert.ok(Math.abs(-0.4 + o.z + CLEAR) < 1e-9, JSON.stringify(o));
+  stepAside(tramBox(), 25, -0.4, Math.PI / 2, 1.3, o);         // crossing towards +z: on, not back
+  assert.ok(Math.abs(-0.4 + o.z - CLEAR) < 1e-9, JSON.stringify(o));
+  stepAside(tramBox(), 60, 0, 0, 1.3, o);                      // far off, or behind it, nobody moves
+  assert.deepEqual(o, { x: 0, z: 0 });
+  stepAside(tramBox(), 25, 3, 0, 1.3, o);
+  assert.deepEqual(o, { x: 0, z: 0 });
+});
+
+test('nobody steps out before a tram that will be there in a few seconds; one that stands at its stop holds no one', () => {
+  assert.ok(tramAt(tramBox(), 25, 0, 1.1, 4));
+  assert.equal(tramAt(tramBox(0), 25, 0, 1.1, 4), undefined);
+  assert.equal(tramAt(tramBox(), 60, 0, 1.1, 4), undefined);
+  // A car across the track waits; one that drives ahead of the tram, the same way, drives on.
+  assert.ok(tramAt(tramBox(), 15, 0, 0.9, 2.5, Math.PI / 2));
+  assert.equal(tramAt(tramBox(), 15, 0, 0.9, 2.5, 0), undefined);
+});
+
+test('the streets are as busy as the light says: an afternoon in the golden look at midnight, an evening at Night', () => {
+  const midnight = new Date('2026-12-26T23:30:00Z'), noon = new Date('2026-12-26T11:00:00Z');      // 00:30 and 12:00 in Zagreb
+  assert.equal(shownHour('golden', midnight), 15);
+  assert.equal(shownHour('day', midnight), 12);
+  assert.equal(shownHour('live', midnight), 0.5);
+  assert.equal(shownHour('live', { hour: 7, minute: 30 }), 7.5);
+  assert.equal(shownHour('night', midnight), 0.5);
+  assert.equal(shownHour('night', noon), 21);
 });

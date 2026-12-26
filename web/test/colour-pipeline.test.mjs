@@ -53,8 +53,8 @@ test('every real ShaderMaterial writes the required ordered display tail', () =>
     ['air.js', 'const SKY_FRAG =', 'fragmentShader: SKY_FRAG', 0, 'gl_FragColor'],
   ];
   // Discover new shader-bearing files, not just new include calls. Raw display-byte passes are registered explicitly.
-  // street.js draws no colour of its own: a depth copy for the kerbs and the black of a contact shadow.
-  const covered = new Set([...blocks.map(b => b[0]), 'poster.js', 'street.js']);
+  // street.js draws no colour of its own: a depth copy for the kerbs and the black of a contact shadow. eye.js: one pixel, read back as a number.
+  const covered = new Set([...blocks.map(b => b[0]), 'poster.js', 'street.js', 'eye.js']);
   for (const file of readdirSync(new URL('..', import.meta.url)).filter(f => f.endsWith('.js'))) {
     if (read(file).includes('new THREE.ShaderMaterial')) assert.ok(covered.has(file), `${file}: register each shader/raw pass here`);
   }

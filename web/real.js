@@ -46,9 +46,9 @@ export function realUniforms(THREE) {
   };
 }
 
-export function setDaylight(uniforms, d) {
-  uniforms.uSunE.value.set(...d.sun); uniforms.uSkyE.value.set(...d.sky); uniforms.uGrdE.value.set(...d.ground);
-  uniforms.uZen.value.set(...d.zenith); uniforms.uHor.value.set(...d.horizon); uniforms.uGlow.value.set(...d.glow);
+// gain: how far the eye is open (web/eye.js); lamps and screens are not the day's, and stay as they are.
+export function setDaylight(uniforms, d, gain = 1) {
+  for (const [u, of] of [['uSunE', 'sun'], ['uSkyE', 'sky'], ['uGrdE', 'ground'], ['uZen', 'zenith'], ['uHor', 'horizon'], ['uGlow', 'glow']]) uniforms[u].value.set(...d[of]).multiplyScalar(gain);
   uniforms.uHaze.value = d.haze;
 }
 

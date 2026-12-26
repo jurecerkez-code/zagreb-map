@@ -295,6 +295,7 @@ def pieces(d: Data, p: dict, atlas: Atlas, wbase: np.ndarray):
     # --- clothes
     crotch, waist = v[region == 7][:, 1].max(), None
     waist = v[(region == 2)][:, 1].min() * 0.35 + v[(region == 2)][:, 1].max() * 0.65 - 1.9
+    hem = np.inf                                                 # where the top or the coat ends
     for name, part, coat, ease in p["wear"]:
         g = fit(d, v, name)
         pos, faces = g["pos"], g["faces"]
@@ -310,14 +311,14 @@ def pieces(d: Data, p: dict, atlas: Atlas, wbase: np.ndarray):
         if coat:
             # A coat out of a jacket: what hangs below the waist hangs further, straight down, and swings with the thighs.
             y = pos[:, 1]
-            hem = y < waist
-            drop = np.where(hem, (waist - y) * (coat - 1), 0)
+            skirt = y < waist
+            drop = np.where(skirt, (waist - y) * (coat - 1), 0)
             arm = w[:, 5:11].sum(1) > 0.5
             drop[arm] = 0
             pos[:, 1] -= drop
             t = np.clip((waist - pos[:, 1]) / 5.0, 0, 1)
             t[arm] = 0
-            c = pos[hem & ~arm].mean(0) if (hem & ~arm).any() else np.zeros(3)
+            c = pos[skirt & ~arm].mean(0) if (skirt & ~arm).any() else np.zeros(3)
             pos[:, 0] = np.where(t > 0, c[0] + (pos[:, 0] - c[0]) * (1 + 0.10 * t), pos[:, 0])
             pos[:, 2] = np.where(t > 0, c[2] + (pos[:, 2] - c[2]) * (1 + 0.22 * t), pos[:, 2])
             side = np.clip(0.5 + pos[:, 0] / 1.6, 0, 1)
@@ -326,14 +327,30 @@ def pieces(d: Data, p: dict, atlas: Atlas, wbase: np.ndarray):
             w = np.where((t > 0)[:, None], swing, w)
         m = tex[name.split("_", 1)[1]]
         place = atlas.tile(m["diffuse"], (0, 0, 1, 1), True)
-        if part == "all":                                        # one mesh for both halves: the belt says which is which
-            for kind, test in ((TOP, lambda f: pos[f][:, 1].mean() >= waist - 1.2), (BOTTOM, lambda f: pos[f][:, 1].mean() < waist - 1.2)):
-                k = [i for i in sel if test(faces[i])]
+        lower = [isl[f[0]] in leg for f in faces]
+        if part == "all":                                        # shirt and trousers in one piece: the cut of the cloth tells them apart
+            cut = islands(len(g["uv"]), g["uvf"])
+            cut = np.array([cut[u[0]] for u in g["uvf"]])
+            mid = np.array([pos[f][:, 1].mean() for f in faces])
+            legs = {c for c in np.unique(cut) if mid[cut == c].min() < crotch - 2.0}
+            lower = [c in legs for c in cut]
+        if part != "bottom":
+            at = np.unique(np.concatenate([f for f, b in zip(faces, lower, strict=True) if not b and np.ptp(pos[isl == isl[f[0]], 1]) > 2.0]))
+            at = at[w[at, 5:11].sum(1) < 0.5]
+            hem = min(hem, np.percentile(pos[at, 1], 2) + (1.5 if coat else 0.35))
+        if part == "all":
+            for kind in (TOP, BOTTOM):
+                k = [i for i in sel if lower[i] == (kind == BOTTOM)]
                 add(kind, pos, [faces[i] for i in k], [place(g["uv"][g["uvf"][i]]) for i in k], w, 0.24 if kind == TOP else 0.20)
         else:
             add(TOP if part == "top" else BOTTOM, pos, [faces[i] for i in sel], [place(g["uv"][g["uvf"][i]]) for i in sel], w,
                 0.30 if part == "top" else 0.14)
         hidden[g["hide"]] = True
+    # Trousers under a coat are never seen, and in a stride or on a seat they came through it.
+    for o in out:
+        if o["kind"] == BOTTOM:
+            k = [i for i, f in enumerate(o["faces"]) if o["pos"][f][:, 1].min() * 10 < hem]
+            o["faces"], o["uvc"] = [o["faces"][i] for i in k], [o["uvc"][i] for i in k]
     if p["shoes"]:
         g = fit(d, v, p["shoes"])
         place = atlas.tile(tex[p["shoes"].split("_", 1)[1]]["diffuse"], (0, 0, 1, 1), False)
@@ -366,8 +383,13 @@ def pieces(d: Data, p: dict, atlas: Atlas, wbase: np.ndarray):
     w[:, 4] = 1
     add(SKIN, g["pos"], g["faces"], [place(g["uv"][u]) for u in g["uvf"]], w, 0.03)
 
-    # --- hair, and a hat
+    # --- hair, and a hat: what a hat or a cap covers of the hair goes, or it stands out through the cloth
     ball = v[region == 0].mean(0)
+    under = np.inf
+    if p.get("cap"):
+        under = v[d.meta["joints"]["eye.L____head"]].mean(0)[1] + 0.42 + 0.20
+    elif p.get("hat"):
+        under = fit(d, v, p["hat"])["pos"][:, 1].min() + 0.55
     for name, share, kind in ((p["hair"], 0.24, HAIR), (p.get("hat"), 0.07, TOP)):
         if not name:
             continue
@@ -378,7 +400,8 @@ def pieces(d: Data, p: dict, atlas: Atlas, wbase: np.ndarray):
         if kind == HAIR:                                         # long hair lies on the shoulders
             down = np.clip((v[region == 1][:, 1].mean() - g["pos"][:, 1]) / 1.0, 0, 1)
             w[:, 4], w[:, 2] = 1 - down, down
-        add(kind, g["pos"], g["faces"], [place(g["uv"][u]) for u in g["uvf"]], w, share, ball if kind == HAIR else None)
+        k = [i for i, f in enumerate(g["faces"]) if kind != HAIR or g["pos"][f][:, 1].min() < under]
+        add(kind, g["pos"], [g["faces"][i] for i in k], [place(g["uv"][g["uvf"][i]]) for i in k], w, share, ball if kind == HAIR else None)
     # --- knitted things, made here: a scarf wound round the neck and a cap pulled over the hair
     neck, plain = v[region == 1], atlas.tile("outfit_male_casualsuit01.jpg", (0.02, 0.30, 0.30, 0.55), True)
 
@@ -479,6 +502,8 @@ def reduce(piece: dict, target: int):
 def assemble(ps, budget, far=False):
     """One person at one level: unique corners, their two bones, and the triangles."""
     seen, verts, index = {}, [], []
+    if far:                                                      # a cap of nine triangles is no cap
+        ps = [p | dict(share=0.14) if p["kind"] == KNIT else p for p in ps]
     total = sum(p["share"] for p in ps)
     for p in ps:
         if far:                                                  # down the street: no eyes to poke through, and hair that covers

@@ -167,6 +167,8 @@ function buildV1(t) {
   return { ...writeAttrs(t, pos.subarray(0, v * 3), bld.subarray(0, v), idx.subarray(0, k), top), wall: wall.subarray(0, v) };
 }
 
+const ENDS = [0.12, 0.88], ALONG = [0.12, 0.5, 0.88];           // where along a wall its neighbours are looked for
+
 // Does the triangle's normal climb? Every roof triangle's must: the map culls back faces (#27).
 const climbs = (p, a, b, c) => (p[3 * b + 2] - p[3 * a + 2]) * (p[3 * c] - p[3 * a])
   - (p[3 * b] - p[3 * a]) * (p[3 * c + 2] - p[3 * a + 2]) >= 0;
@@ -188,7 +190,8 @@ export function withoutLid(roof, foot) {
   return { rxz, ry, rtri: tri };
 }
 
-// The rim of a building's real roof, [ax, ay, az, cx, cy, cz] an edge, turned so that a wall hung from one (a and c at
+const RIM = 6;              // numbers to an edge of a rim, laid flat: every wall of the city looks through its building's
+// The rim of a building's real roof, ax, ay, az, cx, cy, cz an edge, turned so that a wall hung from one (a and c at
 // its foot, then c and a on top) faces out. With every triangle turned to face up, two roof planes that meet run along
 // their shared edge in opposite directions and cancel; an edge left over has roof on one side only. A closed shell (a
 // roof modelled with its underside) folds at its rim, where both run the same way: that is an edge left over too.
@@ -204,27 +207,52 @@ function roofRim({ rxz, ry, rtri }) {
       edges.set(key, (edges.get(key) ?? 0) + (p < q ? 1 : -1));
     }
   }
-  const rim = [];
+  let n = 0;
+  const rim = new Float64Array(edges.size * RIM);
   for (const [key, net] of edges) {
     if (!net) continue;
-    const lo = Math.floor(key / 65536), hi = key % 65536, [p, q] = net > 0 ? [lo, hi] : [hi, lo];
-    rim.push([rxz[2 * p], ry[p], rxz[2 * p + 1], rxz[2 * q], ry[q], rxz[2 * q + 1]]);
+    const lo = Math.floor(key / 65536), hi = key % 65536, p = net > 0 ? lo : hi, q = net > 0 ? hi : lo;
+    rim[n] = rxz[2 * p]; rim[n + 1] = ry[p]; rim[n + 2] = rxz[2 * p + 1];
+    rim[n + 3] = rxz[2 * q]; rim[n + 4] = ry[q]; rim[n + 5] = rxz[2 * q + 1];
+    n += RIM;
   }
-  return rim;
+  return rim.subarray(0, n);
 }
 
+// Does the point (x, z) lie along the edge (within 4 dm of it)?
+function along(x, z, px, pz, qx, qz, ends = false) {
+  const dx = qx - px, dz = qz - pz, len = dx * dx + dz * dz, off = (x - px) * dz - (z - pz) * dx;
+  if (!len || off * off > 16 * len) return false;
+  const t = ((x - px) * dx + (z - pz) * dz) / len;
+  return ends ? t >= -0.02 && t <= 1.02 : t > -0.02 && t < 1.02;
+}
+// The lowest rim over a point of a wall, Infinity with none: a gable's rim counts by its lower end.
+function rimOver(rim, x, z) {
+  let low = Infinity;
+  for (let i = 0; i < rim.length; i += RIM) {
+    if (along(x, z, rim[i], rim[i + 2], rim[i + 3], rim[i + 5])) low = Math.min(low, rim[i + 1], rim[i + 4]);
+  }
+  return low;
+}
 // The height a footprint's wall reaches: the lowest rim that runs along it (within 4 dm of its middle), never above the
-// building's own height; with no rim over it, null.
+// building's own height; with no rim over it, null. But where the roof lies over the whole of the wall and all of it
+// well above that height, the height is the slip and not the roof (some 1,800 buildings): the wall goes up to the roof in
+// one piece, with one ground floor. Hung from the rim in two, it had two.
 function eaveOver(rim, ax, az, cx, cz, roof) {
   const mx = (ax + cx) / 2, mz = (az + cz) / 2;
-  let eave = null;
-  for (const [px, py, pz, qx, qy, qz] of rim) {
-    const dx = qx - px, dz = qz - pz, len = dx * dx + dz * dz;
-    if (!len) continue;
-    const t = ((mx - px) * dx + (mz - pz) * dz) / len;
-    if (t < -0.02 || t > 1.02) continue;
-    if (Math.abs((mx - px) * dz - (mz - pz) * dx) > 4 * Math.sqrt(len)) continue;
+  let eave = null, over = Infinity;
+  for (let i = 0; i < rim.length; i += RIM) {
+    if (!along(mx, mz, rim[i], rim[i + 2], rim[i + 3], rim[i + 5], true)) continue;
+    const py = rim[i + 1], qy = rim[i + 4];
+    over = Math.min(over, py, qy);
     eave = Math.min(eave ?? roof, Math.max(py, qy) > roof + 3 ? roof : Math.min(py, qy));
+  }
+  if (over < Infinity && over > roof + 12) {
+    for (const f of ENDS) {
+      const y = rimOver(rim, ax + (cx - ax) * f, az + (cz - az) * f);
+      over = Math.min(over, y === Infinity ? 0 : y);           // no roof over this end of it: not the whole wall
+    }
+    if (over > roof + 12) return over;
   }
   return eave === null ? null : Math.max(eave, Math.min(roof, 10));
 }
@@ -247,24 +275,24 @@ const SLIVER = 3;           // decimetres
 
 // How high the walls already drawn stand along the whole edge from a to c (within 4 dm of it): -1 where any of three
 // points on it has none.
-const ALONG = [0.12, 0.5, 0.88];
 function reach(walls, ax, az, cx, cz) {
   let least = Infinity;
   for (const f of ALONG) {
     const mx = ax + (cx - ax) * f, mz = az + (cz - az) * f;
     let most = -1;
-    for (const [px, pz, qx, qz, high] of walls) {
-      if (high <= most) continue;
-      const dx = qx - px, dz = qz - pz, len = dx * dx + dz * dz;
-      if (!len) continue;
-      const s = ((mx - px) * dx + (mz - pz) * dz) / len;
-      if (s > -0.02 && s < 1.02 && Math.abs((mx - px) * dz - (mz - pz) * dx) <= 4 * Math.sqrt(len)) most = high;
+    for (let i = 0; i < walls.length; i += 5) {
+      if (walls[i + 4] > most && along(mx, mz, walls[i], walls[i + 1], walls[i + 2], walls[i + 3])) most = walls[i + 4];
     }
     if (most < 0) return -1;
     least = Math.min(least, most);
   }
   return least;
 }
+
+// A list to every point set() is given was a third of this worker's time: these write the numbers straight in.
+function point(pos, v, x, y, z) { pos[3 * v] = x; pos[3 * v + 1] = y; pos[3 * v + 2] = z; }
+function quad(idx, k, v) { idx[k] = v; idx[k + 1] = v + 1; idx[k + 2] = v + 2; idx[k + 3] = v; idx[k + 4] = v + 2; idx[k + 5] = v + 3; }
+function runs(wall, v, L) { wall[v] = -L; wall[v + 1] = L; wall[v + 2] = L; wall[v + 3] = -L; }
 
 function buildV2(t) {
   let v1Verts = 0, v1Idx = 0, extraVerts = 0, extraIdx = 0;
@@ -279,7 +307,7 @@ function buildV2(t) {
     extraVerts += r.rxz.length / 2;
     extraIdx += r.rtri.length;
     rims[b] = roofRim(r);
-    extraVerts += rims[b].length * 4; extraIdx += rims[b].length * 6;
+    extraVerts += rims[b].length / RIM * 4; extraIdx += rims[b].length / RIM * 6;
   }
   const pos = new Int16Array((v1Verts + extraVerts) * 3), bld = new Uint16Array(v1Verts + extraVerts);
   const wall = new Int16Array(v1Verts + extraVerts);
@@ -306,9 +334,8 @@ function buildV2(t) {
           const found = rim ? eaveOver(rim, ax, az, cx, cz, roof) : roof, eave = found ?? roof;
           // Two parts often share a side a hand apart: the later one stands on what the earlier has built, never in it.
           const have = p > t.partStart[b] && rim ? reach(walls, ax, az, cx, cz) : -1, foot = have > 0 && have < eave ? have : 0;
-          pos.set([ax, foot, az, cx, foot, cz, cx, eave, cz, ax, eave, az], v * 3);
-          const L = wallLength(ax, az, cx, cz);
-          wall.set([-L, L, L, -L], v);
+          point(pos, v, ax, foot, az); point(pos, v + 1, cx, foot, cz); point(pos, v + 2, cx, eave, cz); point(pos, v + 3, ax, eave, az);
+          runs(wall, v, wallLength(ax, az, cx, cz));
           bld.fill(b, v, v + 4);
           const key = `${ax},${az},${cx},${cz}`;
           // A part inside the outline whose wall no rim runs along stands under the roof: St Mark's nave would come
@@ -317,11 +344,11 @@ function buildV2(t) {
             && (have >= 0 || roofed(real, (ax + cx) / 2, (az + cz) / 2));
           if (!under && have < eave && !(stands.get(key) >= eave)) {
             stands.set(key, eave);
-            if (rim) walls.push([ax, az, cx, cz, eave]);
-            idx.set([v, v + 1, v + 2, v, v + 2, v + 3], k);
+            if (rim) walls.push(ax, az, cx, cz, eave);
+            quad(idx, k, v);
             k += 6;
           }
-          flatIdx.set([v, v + 1, v + 2, v, v + 2, v + 3], fk);
+          quad(flatIdx, fk, v);
           v += 4; fk += 6;
           ring.push(new Vector2(ax, az));
         }
@@ -330,39 +357,39 @@ function buildV2(t) {
       }
       for (const { contour, holes } of shapes) {
         const start = v;
-        for (const pt of contour.concat(...holes)) { pos.set([pt.x, roof, pt.y], v * 3); bld[v] = b; v++; }
+        for (const pt of contour.concat(...holes)) { point(pos, v, pt.x, roof, pt.y); bld[v] = b; v++; }
         for (const tri of ShapeUtils.triangulateShape(contour, holes)) {
-          const [a, b2, c] = tri.map(i => start + i);
-          let [t0, t1, t2] = [a, b2, c];
+          const t0 = start + tri[0];
+          let t1 = start + tri[1], t2 = start + tri[2];
           const ux = pos[3 * t1] - pos[3 * t0], uz = pos[3 * t1 + 2] - pos[3 * t0 + 2];
           const vx = pos[3 * t2] - pos[3 * t0], vz = pos[3 * t2 + 2] - pos[3 * t0 + 2];
           if (uz * vx - ux * vz < 0) { const d = t1; t1 = t2; t2 = d; }
-          flatIdx.set([t0, t1, t2], fk); fk += 3;
-          if (!real) { idx.set([t0, t1, t2], k); k += 3; }
+          flatIdx[fk++] = t0; flatIdx[fk++] = t1; flatIdx[fk++] = t2;
+          if (!real) { idx[k++] = t0; idx[k++] = t1; idx[k++] = t2; }
         }
       }
     }
     if (!real) continue;
     const start = v;
     for (let i = 0; i < real.rxz.length; i += 2) {
-      pos.set([real.rxz[i], real.ry[i / 2], real.rxz[i + 1]], v * 3); bld[v] = b; v++;
+      point(pos, v, real.rxz[i], real.ry[i / 2], real.rxz[i + 1]); bld[v] = b; v++;
     }
     for (let i = 0; i < real.rtri.length; i += 3) {
-      let [t0, t1, t2] = [real.rtri[i], real.rtri[i + 1], real.rtri[i + 2]].map(i => start + i);
-      if (!climbs(pos, t0, t1, t2)) [t1, t2] = [t2, t1];
-      idx.set([t0, t1, t2], k); k += 3;
+      const t0 = start + real.rtri[i], t1 = start + real.rtri[i + 1], t2 = start + real.rtri[i + 2], up = climbs(pos, t0, t1, t2);
+      idx[k++] = t0; idx[k++] = up ? t1 : t2; idx[k++] = up ? t2 : t1;
     }
     const body = Math.round(t.height[t.partStart[b]] * 10);
-    for (const [ax, ay, az, cx, cy, cz] of rim) {
+    for (let i = 0; i < rim.length; i += RIM) {
+      const ax = rim[i], ay = rim[i + 1], az = rim[i + 2], cx = rim[i + 3], cy = rim[i + 4], cz = rim[i + 5];
       if (Math.max(ay, cy) > body + 3) {
         if (reach(walls, ax, az, cx, cz) >= Math.min(ay, cy) - 3) continue;      // a part's own wall reaches it
         // A rim above the walls: a tower's storeys over a lower roof, a gable, a raised eave. A wall hangs from it to
         // the height the footprint's walls reach; without it the upper roof floated over the street.
-        pos.set([ax, Math.min(ay, body), az, cx, Math.min(cy, body), cz, cx, cy, cz, ax, ay, az], v * 3);
+        point(pos, v, ax, Math.min(ay, body), az); point(pos, v + 1, cx, Math.min(cy, body), cz); point(pos, v + 2, cx, cy, cz); point(pos, v + 3, ax, ay, az);
         const L = wallLength(ax, az, cx, cz);
-        if (Math.abs(ay - cy) < 0.12 * L) wall.set([-L, L, L, -L], v);   // near level: a storey, with windows
+        if (Math.abs(ay - cy) < 0.12 * L) runs(wall, v, L);   // near level: a storey, with windows
         bld.fill(b, v, v + 4);
-        idx.set([v, v + 1, v + 2, v, v + 2, v + 3], k);
+        quad(idx, k, v);
         v += 4; k += 6;
       } else if (Math.abs(ay - cy) >= SLIVER) {
         // Below them a rim that climbs is a gable's end: one triangle down to its lower end, seen from either side.
