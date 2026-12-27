@@ -1,12 +1,14 @@
-"""Two things that make Zagreb's green horseshoe: King Tomislav on his horse (Robert Frangeš-Mihanović, set up in 1947) and
-the music pavilion on Zrinjevac (1891), for the real look.
+"""What makes Zagreb's green horseshoe: King Tomislav on his horse (Robert Frangeš-Mihanović, set up in 1947), and on
+Zrinjevac the music pavilion (1891), the Mushroom (Hermann Bollé's fountain) and the Twins, for the real look.
 
     $S/bin/python blender/parks.py --out web/models [--preview DIR]
 
 Measured: the steps and the shaft under the king (5.8 x 8.8 m and 2.0 x 5.0 m) and the pavilion's octagon and height come
 from the city's own 3D model. The rest is modelled by eye: the king to the photograph on his card (Diego Delso, CC BY-SA
 3.0), whose upright lines are upright, so that heights could be read off it against the people on the steps; the pavilion to
-its general type, an iron one of its time. The horse is the ban's own (blender/trg.py), held straighter.
+its general type, an iron one of its time. The fountains' basins are OpenStreetMap's outlines (47 and 132 square metres);
+that the Mushroom swells like its name and that the Twins are plain and loud is all that was to be read about them, so its
+proportions and their jets are guesses. The horse is the ban's own (blender/trg.py), held straighter.
 
 The file is blender/trg.py's: x to the front, y to the left, z up, the origin on the pavement.
 """
@@ -21,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import bpy  # isort: skip
 import numpy as np
 from mathutils import Matrix, Vector
-from trg import BRONZE, GILT, GRANITE, SLATE, Mesh, assemble, box, cast_in_one, from_mesh, horse, limb, preview, spline, tack, write
+from trg import BRONZE, FOAM, GILT, GRANITE, SLATE, WATER, Mesh, assemble, box, cast_in_one, from_mesh, horse, limb, preview, spline, tack, write
 
 RED, CREAM = 12, 13                         # polished red granite; iron painted a light stone colour
 SHAFT, STEPS = 7.30, 1.05                   # metres: the top of the granite, the two steps
@@ -198,6 +200,58 @@ def pavilion(cream, slate, stone, gilt):
     limb(gilt, [(0, 0, top - 0.1, 0.05, 0.05), (0, 0, top + 0.10, 0.12, 0.12), (0, 0, top + 0.26, 0.04, 0.04), (0, 0, top + 0.62, 0.006, 0.006)], 3, 10)
 
 
+def basin(stone, water, half, r, along, n=20):
+    """A long pool with round ends (half: metres from its middle to the middle of an end; r: its water's half width), or
+    with half = 0 a round one: a kerb a foot high, rounded, and the water a hand under its top."""
+    side = Vector((-along.y, along.x, 0))
+
+    def ring(q, z):
+        out = []
+        for way in (1, -1):
+            for t in np.linspace(-math.pi / 2, math.pi / 2, n):
+                p = way * (along * (half + (r + q) * math.cos(t)) + side * ((r + q) * math.sin(t)))
+                out.append((p.x, p.y, z))
+        return out
+    prof = [(0.30, -0.5), (0.30, 0.05), (0.27, 0.07), (0.27, 0.29), (0.31, 0.32), (0.31, 0.36), (0.25, 0.41), (0.10, 0.43), (-0.06, 0.43), (-0.12, 0.40), (-0.14, 0.34), (-0.14, 0.10)]
+    stone.grid([ring(q, z) for q, z in prof], cap=False)
+    rim = ring(-0.12, 0.27)
+    water.add([*rim, (0, 0, 0.27)], [(j, (j + 1) % len(rim), len(rim)) for j in range(len(rim))])
+
+
+def spout(foam, x, y, z, tall, r, seed, n=9):
+    """Water thrown straight up: thin, ragged, thicker where it falls back."""
+    rows = []
+    for k, t in enumerate(np.linspace(0, 1, 12)):
+        w = r * (0.62 + 0.75 * math.sin(math.pi * min(1, 0.15 + t)) * t) * (1 if t < 0.93 else 0.45) + (0.16 * (1 - t / 0.12) if t < 0.12 else 0)
+        rows.append([(x + w * (1 + 0.22 * math.sin(3 * a + 1.9 * k + seed)) * math.cos(a), y + w * (1 + 0.20 * math.cos(2 * a - 2.3 * k + seed)) * math.sin(a), z + tall * t) for a in (math.tau * j / n for j in range(n))])
+    foam.grid(rows)
+
+
+def fall(foam, r0, z0, r1, z1, a, wide, n=5):
+    """A thread of water from a rim down into the basin."""
+    limb(foam, [(r * math.cos(a), r * math.sin(a), z, wide, wide * 0.7) for r, z in ((r0 + (r1 - r0) * (1 - (1 - t) ** 1.6), z0 + (z1 - z0) * t * t) for t in np.linspace(0, 1, n))], 1, 5)
+
+
+def mushroom(stone, water, foam):
+    basin(stone, water, 0.0, 3.82, Vector((1, 0, 0)), 24)
+    ring = lambda r, z, n=40: [(r * math.cos(a), r * math.sin(a), z) for a in (math.tau * j / n for j in range(n))]  # noqa: E731
+    prof = [(1.02, -0.3), (1.02, 0.42), (0.92, 0.50), (0.60, 0.56), (0.44, 0.70), (0.36, 1.00), (0.34, 1.35), (0.42, 1.66), (0.72, 1.86), (1.18, 1.94), (1.46, 1.95), (1.58, 2.00), (1.60, 2.08), (1.52, 2.20), (1.30, 2.38), (0.96, 2.56), (0.58, 2.68), (0.30, 2.73), (0.20, 2.80), (0.21, 2.92), (0.12, 3.00)]
+    stone.grid([[(x * (1 + 0.012 * math.sin(5 * math.atan2(y, x) + 3 * z)), y * (1 + 0.012 * math.sin(5 * math.atan2(y, x) + 3 * z)), z) for x, y, z in ring(r, z)] for r, z in prof])
+    spout(foam, 0, 0, 2.96, 0.62, 0.07, 1.0)
+    for j in range(46):
+        a = math.tau * (j + 0.35 * math.sin(7.3 * j)) / 46
+        fall(foam, 1.60, 2.02, 1.74 + 0.05 * math.sin(5 * j), 0.26, a, 0.016 + 0.010 * math.sin(3.1 * j) ** 2)
+
+
+def twin(stone, water, foam):
+    along = Vector((0.129, -0.992, 0)).normalized()
+    basin(stone, water, 4.64, 4.2, along, 18)
+    for k, (d, tall) in enumerate(((-3.2, 1.9), (0, 3.1), (3.2, 1.9))):
+        p = along * d
+        spout(foam, p.x, p.y, 0.25, tall, 0.11 if k == 1 else 0.08, 2.0 * k)
+        stone.grid([[(p.x + r * math.cos(a), p.y + r * math.sin(a), z) for a in (math.tau * j / 12 for j in range(12))] for r, z in ((0.34, 0.0), (0.34, 0.24), (0.24, 0.31), (0.10, 0.33))])
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", type=Path, default=Path("web/models"))
@@ -224,16 +278,21 @@ def main():
     cream, slate, base, gilt = Mesh(), Mesh(), Mesh(), Mesh()
     pavilion(cream, slate, base, gilt)
     music = assemble([(base, GRANITE), (cream, CREAM), (slate, SLATE), (gilt, GILT)], {GRANITE: 30, CREAM: 45, SLATE: 25, GILT: 50})
-    for name, q in (("tomislav", tomislav), ("pavilion", music)):
+    pools = []
+    for build in (twin, mushroom):
+        kerb, wet, drops = Mesh(), Mesh(), Mesh()
+        build(kerb, wet, drops)
+        pools.append(assemble([(kerb, GRANITE), (wet, WATER), (drops, FOAM)], {GRANITE: 40, WATER: 30, FOAM: 180}, turned={GRANITE, WATER, FOAM}))
+    for name, q in (("tomislav", tomislav), ("pavilion", music), ("twin", pools[0]), ("mushroom", pools[1])):
         print(name, len(q[0]), "corners", len(q[4]), "triangles, tallest", round(q[0][:, 2].max(), 2))
     a.out.mkdir(parents=True, exist_ok=True)
-    print(f"parks {write(a.out / 'parks.bin.gz', [tomislav, music]) / 1024:.0f} KB")
+    print(f"parks {write(a.out / 'parks.bin.gz', [tomislav, music, *pools]) / 1024:.0f} KB")
     if a.preview:
         a.preview.mkdir(parents=True, exist_ok=True)
         import trg
         trg.LOOK |= {RED: ((0.17, 0.075, 0.055), 0.25, 0.0), CREAM: ((0.62, 0.58, 0.48), 0.5, 0.0)}
-        preview(a.preview, [tomislav, music], (("king-front", (15.5, -7.5, 1.7), (0, 0, 6.6), 30, (853, 1280)), ("king-close", (8.0, -5.5, 9.0), (0.4, 0, 10.2), 40, (1000, 1000)),
-                                               ("king-back", (-12, 9, 1.7), (0, 0, 6.6), 30, (800, 1100)), ("pavilion", (54, -9, 1.7), (40, 0, 3.6), 30, (1200, 900))))
+        preview(a.preview, [tomislav, music, *pools], (("king-front", (15.5, -7.5, 1.7), (0, 0, 6.6), 30, (853, 1280)), ("king-close", (8.0, -5.5, 9.0), (0.4, 0, 10.2), 40, (1000, 1000)),
+                                               ("king-back", (-12, 9, 1.7), (0, 0, 6.6), 30, (800, 1100)), ("pavilion", (54, -9, 1.7), (40, 0, 3.6), 30, (1200, 900)), ("twin", (90, -9, 3.5), (80, 0, 0.8), 30, (1200, 800)), ("mushroom", (129, -7, 2.2), (120, 0, 1.3), 35, (1200, 900))))
 
 
 if __name__ == "__main__":

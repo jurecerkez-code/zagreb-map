@@ -1,5 +1,5 @@
 // What stands in the parks of the centre and the city's model has only as a box: King Tomislav before the station, the
-// music pavilion on Zrinjevac (both blender/parks.py) and the bronze model of the city by Kaptol (pipeline/s26_model.py,
+// music pavilion and the three fountains on Zrinjevac (blender/parks.py) and the bronze model of the city by Kaptol (pipeline/s26_model.py,
 // its low stone base and the curved wall behind it built here). The real look only; the map by year keeps its small figures.
 import { steady } from './net.js';
 import { gunzip } from './gz.js';
@@ -9,6 +9,10 @@ import { cast, pieceOf, parseMeshes } from './trg.js';
 export const KING = { x: 111.7, z: 828.05, front: [-0.02, 1], from: 1947, id: 'way/580200893' };
 export const PAVILION = { x: 81.1, z: 299.4, front: [0.15, 0.99], from: 1891 };
 export const MODEL = { x: 111.44, z: -34.35, half: [1.82, 1.75], tall: 0.44, near: 70, id: 'way/1063022539' };
+// The Mushroom and the Twins, which lie the same way: their middles, the circles nobody walks into, and their years.
+const twin = (x, z) => ({ x, z, from: 1894, r: 8.9, rounds: [-4.64, 0, 4.64].map(d => ({ x: x + 0.129 * d, z: z + 0.992 * d, r: 4.6 })) });
+export const FOUNTAINS = [twin(110.0, 347.9), twin(65.8, 354.4), { x: 53.3, z: 250.0, from: 1893, r: 4.2, rounds: [{ x: 53.3, z: 250.0, r: 4.2 }] }];
+const SPRINGS = ['way/587744876', 'way/587744877'];
 const SCALE = 500, TALLER = 1.15, MIDDLE = [-50, 130];     // pipeline/s26_model.py: its scale and the middle of its window
 const GRANITE = 2, CAST = 14, WALL = 15;                    // kinds (web/trg.js)
 // The wall round the model, along the lawn's edge (OpenStreetMap's park), and how high and thick it is.
@@ -69,7 +73,7 @@ export function wall(line, high, thick, ground, [ox, oz]) {
 export async function makeParks({ THREE, uniforms, surfaceAt, yearMax, invalidate = () => {}, small = null, base = 'models/' }) {
   const res = await steady(`${base}parks.bin.gz`);
   if (!res.ok) throw new Error(`parks.bin.gz: ${res.status}`);
-  const [king, pavilion] = parseMeshes(await gunzip(await res.arrayBuffer()));
+  const [king, pavilion, twins, mushroom] = parseMeshes(await gunzip(await res.arrayBuffer()));
   const material = cast({ THREE, uniforms }), group = new THREE.Group();
   group.name = 'parks';
   const make = (m, at, name, unit) => {
@@ -81,10 +85,11 @@ export async function makeParks({ THREE, uniforms, surfaceAt, yearMax, invalidat
     return mesh;
   };
   const rider = make(king, KING, 'tomislav'), music = make(pavilion, PAVILION, 'pavilion');
+  const pools = FOUNTAINS.map((at, i) => make(i < 2 ? twins : mushroom, at, i < 2 ? 'blizanci' : 'gljiva'));
   const low = make(quads([...block(MODEL.half, -0.5, MODEL.tall - 0.05)], GRANITE), MODEL, 'maketa-base');
   const plate = make(quads([...block([1.765, 1.705], MODEL.tall - 0.06, MODEL.tall)], CAST), MODEL, 'maketa-plate');
   let bench = null, city = [], asked = false, laid = NaN;
-  const spots = [[KING, rider], [PAVILION, music], [MODEL, low], [MODEL, plate]];
+  const spots = [[KING, rider], [PAVILION, music], [MODEL, low], [MODEL, plate], ...FOUNTAINS.map((at, i) => [at, pools[i]])];
   // Everything stands on the ground as the hills are drawn; the wall is laid anew with them.
   function lay() {
     const relief = uniforms.uRelief.value, g = surfaceAt(MODEL.x, MODEL.z) + surfaceAt(KING.x, KING.z);
@@ -120,7 +125,7 @@ export async function makeParks({ THREE, uniforms, surfaceAt, yearMax, invalidat
   }
   const from = (camera, at) => camera.position.distanceTo(new THREE.Vector3(at.x, surfaceAt(at.x, at.z), at.z));
   return {
-    group, stands: [KING.id, MODEL.id],
+    group, stands: [KING.id, MODEL.id, ...SPRINGS],
     // Once a drawn frame. boxes: the numbers of the city model's boxes under them, which go while these stand.
     step(camera, boxes = []) {
       const y = uniforms.uYear.value, on = uniforms.uReal.value === 1;
@@ -130,6 +135,7 @@ export async function makeParks({ THREE, uniforms, surfaceAt, yearMax, invalidat
       lay();
       rider.visible = y >= KING.from && from(camera, KING) < 2600;
       music.visible = y >= PAVILION.from && from(camera, PAVILION) < 1600;
+      FOUNTAINS.forEach((at, i) => { pools[i].visible = y >= at.from && from(camera, at) < 1400; });
       // The model has no year on record, so like a house without one it is there today.
       const d = from(camera, MODEL), here = y >= yearMax && d < 500;
       low.visible = plate.visible = bench.visible = here;

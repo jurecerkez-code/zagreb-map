@@ -261,30 +261,32 @@ def hotel():
     belt = [(0.0, 6.0), (0.10, 6.05), (0.16, 6.15), (0.30, 6.22), (0.32, 6.38), (0.0, 6.44)]
     eave = [(0.0, 23.7), (0.16, 23.78), (0.42, 23.92), (0.46, 24.1), (0.0, 24.14)]
 
-    def front(side, s0, s1, axes, out=0.0, ends=(1, 1), doors=(), giant=False, low=True, narrow=False):
-        """One stretch of wall with its six rows of windows over the axes."""
+    def front(side, s0, s1, axes, out=0.0, ends=(1, 1), low=True, narrow=False, span=(FOOT, 24.3)):
+        """One stretch of wall with its six rows of windows over the axes, or as much of it as span has (z from, to)."""
+        z0, z1 = span
+        has = lambda z: z0 < z < z1  # noqa: E731
         w = 1.36
         rows = [dict(s=a, w=1.6 if narrow else 1.95, z=0.1 if narrow else 0.35, h=4.4 if narrow else 4.85, arch=True, bars=(1, 2), sill=False, deep=0.45) for a in axes] if low else []
         rows += [dict(s=a, w=w, z=6.9, h=1.45, bars=(1, 0)) for a in axes] if low else []
-        if not giant:
+        if has(12):
             rows += [dict(s=a, w=w, z=10.15, h=2.0) for a in axes] + [dict(s=a, w=w, z=14.0, h=1.95) for a in axes] + [dict(s=a, w=w, z=17.75, h=1.95) for a in axes]
-        rows += [dict(s=a, w=1.25, z=21.95, h=1.15, bars=(1, 0), sill=False) for a in axes]
-        side.wall(P, s0, s1, FOOT, 24.0, rows, out, T)
+        rows = [r for r in rows if has(r["z"])] + [dict(s=a, w=1.25, z=21.95, h=1.15, bars=(1, 0), sill=False) for a in axes if has(22)]
+        side.wall(P, s0, s1, z0, min(z1, 24.0), rows, out, T)
         for x, way in ((s0, -1), (s1, 1)):
             if out:
-                side.b.face(P, [side.at(x, -0.1, FOOT), side.at(x, out, FOOT), side.at(x, out, 24.3), side.at(x, -0.1, 24.3)], side.along() * way)
+                side.b.face(P, [side.at(x, -0.1, z0), side.at(x, out, z0), side.at(x, out, z1), side.at(x, -0.1, z1)], side.along() * way)
         shift = lambda p: [(o + out, z) for o, z in p]  # noqa: E731
-        side.run(P, shift(belt), s0, s1, ends, out)
-        side.run(P, shift(cornice), s0, s1, ends, out)
-        side.run(P, shift(eave), s0, s1, ends, out)
-        side.run(SLATE, shift([(0.46, 24.1), (0.52, 24.14), (0.52, 24.24), (0.0, 24.3)]), s0, s1, ends, out)
-        if not giant:
-            side.run(P, shift(ledge), s0, s1, ends, out)
+        for kind, p in ((P, belt), (P, ledge), (P, cornice), (P, eave), (SLATE, [(0.46, 24.1), (0.52, 24.14), (0.52, 24.24), (0.0, 24.3)])):
+            if has(p[-1][1] - 0.01):
+                side.run(kind, shift(p), s0, s1, ends, out)
+        if has(12):
             for a in axes:                                                  # the modelled fields under the upper windows
                 side.box(P, a - 0.62, a + 0.62, out, out + 0.05, 12.75, 13.65)
                 side.box(TRIM, a - 0.50, a + 0.50, out, out + 0.09, 12.87, 13.53)
                 side.box(P, a - 0.62, a + 0.62, out, out + 0.05, 16.45, 17.4)
                 side.box(TRIM, a - 0.50, a + 0.50, out, out + 0.09, 16.57, 17.28)
+        if not has(22):
+            return
         for x in sorted({round((p + q) / 2, 3) for p, q in itertools.pairwise(axes) if q - p < 4}):
             side.box(P, x - 0.24, x + 0.24, out, out + 0.12, 21.72, 23.72)        # short pilasters between the attic's windows
         n = int((s1 - s0) / 1.02)
@@ -297,11 +299,10 @@ def hotel():
     wing = [c + s for s in (-19.4, -16.3, -13.4, -10.5)]
     front(east, 0, c - 8.95, wing, ends=(1, 0))
     front(east, c + 8.95, east.long, [2 * c - s for s in wing[::-1]], ends=(0, 1))
-    middle, step = [c + s for s in (-5.8, -2.9, 0, 2.9, 5.8)], 0.55
-    front(east, c - 8.95, c + 8.95, middle, step, ends=(1, 1), giant=True)
-    east.run(P, [(o + step, z) for o, z in ledge], c - 8.95, c + 8.95, (1, 1), step)
-    # The columns stand before a wall set back between two piers. The wall() above has closed this field: the recess is
-    # built in front of it instead, the piers and the beam standing out from it.
+    middle, step, attic = [c + s for s in (-5.8, -2.9, 0, 2.9, 5.8)], -0.95, 0.2
+    front(east, c - 8.95, c + 8.95, middle, 0.55, span=(FOOT, 9.96))
+    front(east, c - 8.95, c + 8.95, middle, attic, span=(21.6, 24.3))
+    # The columns stand between two piers in a loggia as deep as they are thick.
     for a in middle:
         for z in (10.15, 14.0, 17.55):
             hi = 2.0
@@ -324,28 +325,25 @@ def hotel():
     east.box(P, c - 9.0, c + 9.0, step, step + 1.55, 19.7, 21.0)
     east.run(P, [(o + step + 1.55, z) for o, z in cornice], c - 9.0, c + 9.0, (1, 1), step + 1.55)
     east.b.face(P, [east.at(c - 9.0, step, 21.7), east.at(c + 9.0, step, 21.7), east.at(c + 9.0, step + 1.55, 21.7), east.at(c - 9.0, step + 1.55, 21.7)], (0, 0, 1))
-    east.box(P, c - 9.0, c + 9.0, step - 0.02, step + 1.75, 9.35, 9.95)
-    for s in (-5.8, -2.9, 0, 2.9, 5.8):
-        east.box(P, c + s - 1.25, c + s - 1.0, step, step + 1.4, 8.75, 9.35)
-        east.box(P, c + s + 1.0, c + s + 1.25, step, step + 1.4, 8.75, 9.35)
+    east.box(P, c - 8.95, c + 8.95, step, 0.56, 9.35, 9.95)
     for s in (-4.35, -1.45, 1.45, 4.35):                                    # a carved figure over each column
-        east.turned(TRIM, c + s, step + 0.9, [(0.30, 21.7), (0.26, 22.0), (0.34, 22.4), (0.24, 22.75), (0.30, 23.0), (0.17, 23.2), (0.19, 23.42), (0.0, 23.6)], 10)
+        east.turned(TRIM, c + s, attic + 0.32, [(0.30, 21.7), (0.26, 22.0), (0.34, 22.4), (0.24, 22.75), (0.30, 23.0), (0.17, 23.2), (0.19, 23.42), (0.0, 23.6)], 10)
     words(east, "HOTEL ESPLANADE", c, 20.15, 0.52, step + 1.56, BRONZE)
-    east.box(P, c - 9.0, c + 9.0, step, step + 0.62, 23.7, 24.3)
-    east.gable(P, c - 8.7, c + 8.7, 24.3, 2.95, step + 0.45, 3.6)
+    east.box(P, c - 9.0, c + 9.0, attic, attic + 0.62, 23.7, 24.3)
+    east.gable(P, c - 8.7, c + 8.7, 24.3, 2.95, attic + 0.45, 3.6)
     oval = [(c + 0.95 * math.cos(q), 25.75 + 0.68 * math.sin(q)) for q in np.linspace(0, math.tau, 20, endpoint=False)]
-    east.slab(TRIM, [(c + (s - c) * 1.28, 25.75 + (z - 25.75) * 1.32) for s, z in oval], step + 0.45, step + 0.58)
-    east.b.face(WINDOW, [east.at(s, step + 0.60, z) for s, z in oval], east.front)
+    east.slab(TRIM, [(c + (s - c) * 1.28, 25.75 + (z - 25.75) * 1.32) for s, z in oval], attic + 0.45, attic + 0.58)
+    east.b.face(WINDOW, [east.at(s, attic + 0.60, z) for s, z in oval], east.front)
     for k in (0, 1, 2, 3):
         q = math.pi * k / 4 + 0.39
         a, u = (0.95 * math.cos(q), 0.68 * math.sin(q)), Vector((-math.sin(q), math.cos(q))) * 0.045
-        b.face(T, [east.at(c + x, step + 0.63, 25.75 + z) for x, z in ((a[0] + u.x, a[1] + u.y), (a[0] - u.x, a[1] - u.y), (-a[0] - u.x, -a[1] - u.y), (-a[0] + u.x, -a[1] + u.y))], east.front)
+        b.face(T, [east.at(c + x, attic + 0.63, 25.75 + z) for x, z in ((a[0] + u.x, a[1] + u.y), (a[0] - u.x, a[1] - u.y), (-a[0] - u.x, -a[1] - u.y), (-a[0] + u.x, -a[1] + u.y))], east.front)
     for way in (1, -1):                                                     # the garlands on either side
         pts = [(c + way * (1.5 + 0.55 * t * 4), 25.55 - 0.42 * math.sin(math.pi * ((t * 2) % 1)) + 0.12 * (1 - t)) for t in np.linspace(0, 1, 13)]
         for (s0, z0), (s1, z1) in itertools.pairwise(pts):
-            east.slab(TRIM, [(s0, z0 - 0.13), (s1, z1 - 0.13), (s1, z1 + 0.13), (s0, z0 + 0.13)], step + 0.45, step + 0.60)
+            east.slab(TRIM, [(s0, z0 - 0.13), (s1, z1 - 0.13), (s1, z1 + 0.13), (s0, z0 + 0.13)], attic + 0.45, attic + 0.60)
         for s in (1.5, 2.6, 3.7):
-            east.turned(TRIM, c + way * s, step + 0.46, [(0.0, 25.28), (0.17, 25.5), (0.20, 25.72), (0.0, 25.95)], 8)
+            east.turned(TRIM, c + way * s, attic + 0.46, [(0.0, 25.28), (0.17, 25.5), (0.20, 25.72), (0.0, 25.95)], 8)
     east.turned(IRON, c, -1.6, [(0.06, 27.4), (0.05, 31.0), (0.10, 31.05), (0.0, 31.15)], 8)
 
     # The street front with the entrance, and the one across the yard: all but the ends stands two metres forward, and over

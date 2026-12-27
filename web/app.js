@@ -22,7 +22,7 @@ import { makeCafes } from './cafe.js';
 import { makeDolac } from './dolac.js';
 import { makeFurniture, parseFurniture } from './furniture.js';
 import { makeTrg, onSquare, BAN, WELL, PIT_GLSL } from './trg.js';
-import { makeParks, boxesUnder } from './parks.js';
+import { makeParks, boxesUnder, FOUNTAINS } from './parks.js';
 import { makeLandmarks, boxesFor } from './landmarks.js';
 import { makeCathedral, CATHEDRAL } from './cathedral.js';
 import { makeMarko, MARKO } from './marko.js';
@@ -2303,7 +2303,12 @@ function stepClipmap() {
 
 // The fountains: a kerb around each basin, and its water up to it (the terrain's file has every water at least a metre down).
 function rimPools(polys, m, geometryOf) {
-  const rim = poolKerbs(polys, m.levels, { skip: (x, z) => Math.hypot(x - COLUMN.x, z - COLUMN.z) < COLUMN.r, ground: (x, z) => ground.surfaceAt(x, z, 1, uCutK.value) });
+  // Zrinjevac's have kerbs of their own in the real look (web/parks.js): theirs here are a mesh apart.
+  const modelled = (x, z) => FOUNTAINS.some(f => Math.hypot(x - f.x, z - f.z) < 3), at = (x, z) => ground.surfaceAt(x, z, 1, uCutK.value);
+  for (const own of [false, true]) rimSome(poolKerbs(polys, m.levels, { ground: at, skip: (x, z) => modelled(x, z) !== own || Math.hypot(x - COLUMN.x, z - COLUMN.z) < COLUMN.r }), own, geometryOf);
+}
+let plainKerbs = null;      // hidden while web/parks.js draws the three
+function rimSome(rim, own, geometryOf) {
   if (!rim.pools) return;
   const water = waterLevels.geometry, at = water.attributes.position, level = water.attributes.aLevel;
   for (let k = 0; k < at.count; k++) level.array[k] = rim.raised.get(`${at.getX(k)},${at.getZ(k)}`) ?? level.array[k];
@@ -2313,6 +2318,7 @@ function rimPools(polys, m, geometryOf) {
   kerbs.geometry.boundingBox = water.boundingBox;
   kerbs.geometry.boundingSphere = water.boundingSphere;
   waterLevels.add(kerbs);   // drawn, and hidden in the pick pass, with their water
+  if (own) plainKerbs = kerbs;
 }
 async function loadTerrain(base) {
   performance.mark('terrain-start');
@@ -5636,6 +5642,7 @@ function drawScene() {
   dolac?.step(camera); cafes?.step(camera); stepFurniture();
   trg?.step(camera, boxOfBan());
   parks?.step(camera, boxesOfParks());
+  if (plainKerbs) plainKerbs.visible = !(parks?.on && uniforms.uYear.value >= FOUNTAINS[0].from);
   landmarks?.step(camera, boxesOfLandmarks());
   cathedral?.step(camera, boxOfChurch(), clockTime(), !quality.lite);
   marko?.step(camera, attrs ? MARKO.gid : -1, clockTime(), !quality.lite);

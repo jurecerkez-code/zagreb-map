@@ -76,8 +76,10 @@ const VERT = /* glsl */`
     vec3 p = position;
     if (aKind > 4.5 && aKind < 5.5) {                                       // the jet shakes, more the higher it is thrown
       float up = max(0.0, p.y + ${(DEEP - 0.265).toFixed(3)});
-      p.xz *= 1.0 + 0.22 * sin(uNow * 13.0 + up * 21.0 + atan(p.z, p.x) * 3.0);
-      p.y += up * (0.10 * sin(uNow * 7.3) + 0.07 * sin(uNow * 17.1 + 2.0));
+      if (length(p.xz) < 0.5 && p.y < 0.05) {                                 // the spring of Manduševac, down in its pit
+        p.xz *= 1.0 + 0.22 * sin(uNow * 13.0 + up * 21.0 + atan(p.z, p.x) * 3.0);
+        p.y += up * (0.10 * sin(uNow * 7.3) + 0.07 * sin(uNow * 17.1 + 2.0));
+      } else p += normalize(aDir.xyz + 1e-4) * 0.012 * sin(uNow * 15.0 + p.y * 9.0 + p.x * 3.0 + p.z * 5.0);      // Zrinjevac's threads only ripple
     }
     vN = mat3(modelMatrix) * aDir.xyz;
     vec4 w = modelMatrix * vec4(p, 1.0);

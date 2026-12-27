@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { parseMeshes } from '../trg.js';
-import { boxesUnder, quads, block, wall, KING, PAVILION, MODEL, BENCH, HIGH, THICK } from '../parks.js';
+import { boxesUnder, quads, block, wall, KING, PAVILION, MODEL, FOUNTAINS, BENCH, HIGH, THICK } from '../parks.js';
 
 const current = JSON.parse(readFileSync(new URL('../data/current.json', import.meta.url)));
 const open = f => { const raw = gunzipSync(readFileSync(new URL(f, import.meta.url))); return parseMeshes(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.length)); };
@@ -16,6 +16,14 @@ test('the king is some thirteen metres with his shaft, the pavilion eight, both 
   assert.ok(reach(king, 0)[1] < 4500 && reach(king, 2)[1] < 3000);
   assert.ok(reach(pavilion, 1)[1] > 7500 && reach(pavilion, 1)[1] < 8600);
   assert.ok(king.idx.length / 3 < 21000 && pavilion.idx.length / 3 < 9000);
+});
+test('the fountains fill their mapped outlines, and nobody walks into them', () => {
+  const [, , twins, mushroom] = open('../models/parks.bin.gz'), far = m => { let r = 0; for (let i = 0; i < m.pos.length; i += 4) r = Math.max(r, Math.hypot(m.pos[i], m.pos[i + 2]) / 1000); return r; };
+  assert.ok(Math.abs(far(twins) - 9.15) < 0.1, `${far(twins)}`); assert.ok(Math.abs(far(mushroom) - 4.13) < 0.1, `${far(mushroom)}`);
+  for (const [f, m] of [[FOUNTAINS[0], twins], [FOUNTAINS[2], mushroom]]) for (let i = 0; i < m.pos.length; i += 4) {
+    const x = f.x + m.pos[i] / 1000, z = f.z + m.pos[i + 2] / 1000;
+    assert.ok(f.rounds.some(c => Math.hypot(x - c.x, z - c.z) < c.r + 0.65), `${x},${z}`);
+  }
 });
 test('the bronze city lies on its base, a hand high at most, tenths of a millimetre', () => {
   for (const m of open(`../data/${current.streets_version}/model.bin.gz`)) {

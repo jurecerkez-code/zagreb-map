@@ -2,7 +2,7 @@
 // "under the tail", where Zagreb has always met. Simulated, like the rest of the street (web/street.js draws them); the
 // place is measured, the people are nobody. Pure.
 import { BAN, WELL, RIM, FRONT, SQUARE, onSquare } from './trg.js';
-import { KING, PAVILION, MODEL } from './parks.js';
+import { KING, PAVILION, MODEL, FOUNTAINS } from './parks.js';
 
 export const MIDDLE = { x: 10, z: 2, r: 90 };
 // What nobody walks through: the ban on his steps and the spring in its pit.
@@ -10,6 +10,7 @@ export const OBSTACLES = [{ x: BAN.x, z: BAN.z, r: 4.7 }, { x: WELL.x, z: WELL.z
 // And all over town: the king, the pavilion, the bronze model and every monument, by its kind; metres round the middle.
 const GIRTH = { equestrian: 3, fountain: 2.6, obelisk: 1.3, statue: 1.1, stele: 0.8, memorial: 0.8, sculpture: 0.8, bust: 0.6 };
 export const standing = (monuments = []) => [...OBSTACLES, { x: KING.x, z: KING.z, r: 4.7 }, { x: PAVILION.x, z: PAVILION.z, r: 5.4 }, { x: MODEL.x, z: MODEL.z, r: 2.4 },
+  ...FOUNTAINS.flatMap(f => f.rounds),
   ...monuments.map(m => ({ x: m.x, z: m.z, r: GIRTH[m.kind] ?? 0.8 }))];
 const TAIL = { x: BAN.x - FRONT[0] * 7.2, z: BAN.z - FRONT[1] * 7.2 };
 
