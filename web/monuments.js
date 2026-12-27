@@ -378,11 +378,11 @@ export function monumentCard(m, { T, esc, link, lang, photoHtml }) {
   return `
     <button class="card-close" aria-label="${esc(T('card.close'))}">×</button>
     ${media}
-    <header class="card-head" style="--band:var(--panel);--band-ink:var(--ink)">
+    <div class="card-head" style="--band:var(--panel);--band-ink:var(--ink)">
       <h3 id="card-title">${esc(m.name || kind)}</h3>
       ${m.en && lang === 'en' ? `<p class="en">${esc(m.en)}</p>` : ''}
       <div class="when"><span class="y">${esc(m.year || '')}</span><span class="period">${esc(T('monument.kind'))} · ${esc(kind)}</span></div>
-    </header>
+    </div>
     <p class="dating">${esc(year)}${evidence}${removed ? ` · ${esc(removed)}` : ''}</p>
     <section><dl>${facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl></section>
     ${excerpt}

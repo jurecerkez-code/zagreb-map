@@ -139,7 +139,7 @@ body:not(.real) .home-acts { left: 352px; bottom: calc(env(safe-area-inset-botto
   .film-count { max-width: 34vw; font-size: 13px; }
   .film-tag b { font-size: 13.5px; }
 }
-@media (max-height: 480px) { .film-year { font-size: 44px; } .film-floor { gap: 4px; padding-top: 40px; padding-bottom: 6px; } .film::before, .film::after { height: 10px; } .film-floor { bottom: 10px; } }
+@media (max-height: 480px) { .film-on.real .credits { top: calc(env(safe-area-inset-top, 0px) + 18px) !important; bottom: auto; } .film-year { font-size: 44px; } .film-floor { gap: 4px; padding-top: 40px; padding-bottom: 6px; } .film::before, .film::after { height: 10px; } .film-floor { bottom: 10px; } }
 @media (prefers-reduced-motion: reduce) { .film::before, .film::after, .film-tag::before, .film-tag p { animation: none; } }
 
 /* The building's card, About and the sheets over the real city: one dark sheet nearly without transparency, so small
@@ -155,3 +155,6 @@ body:not(.real) .home-acts { left: 352px; bottom: calc(env(safe-area-inset-botto
 .real .card .photo img { border-radius: 0; }
 .real .card.monument .photo img { max-height: 300px; object-position: 50% 6%; }
 .real .card .monument-credit { padding: 0 16px 12px; }
+/* The card's small links: a finger's height without moving a line. */
+.card .year-cta a, .card .card-wrong { display: inline-block; padding: 5px 0; margin: -5px 0; }
+.card .why { padding-top: 5px; padding-bottom: 5px; margin-top: -5px; margin-bottom: -5px; }

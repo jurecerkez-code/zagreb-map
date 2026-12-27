@@ -49,9 +49,10 @@
 </head>
 <body>
 <noscript><p class="noscript">Zagreb, building by building is a 3D map of Zagreb, with known and unknown years. It needs JavaScript and WebGL. The fork is based on Hus för hus and Amsterdam, building by building (MIT). Its code and data sources: <a href="https://github.com/jurecerkez-code/zagreb-map">github.com/jurecerkez-code/zagreb-map</a>.</p></noscript>
-<canvas id="scene" tabindex="0" aria-label="3D map of Zagreb's buildings, coloured by when they were built. Arrow keys move, + and − zoom, Enter opens the building in the middle." data-i18n-aria="ui.canvas"></canvas>
+<main><canvas id="scene" tabindex="0" aria-label="3D map of Zagreb's buildings, coloured by when they were built. Arrow keys move, + and − zoom, Enter opens the building in the middle." data-i18n-aria="ui.canvas"></canvas>
 <!-- The middle of the screen while the map has the keyboard: Enter opens the building under it (app.js). -->
 <div class="crosshair" aria-hidden="true"></div>
+</main>
 <div class="veil veil-top" aria-hidden="true"></div>
 <div class="veil veil-bottom" aria-hidden="true"></div>
 
@@ -161,6 +162,7 @@
 <div class="home-acts">
   <button type="button" class="grow-open"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5v11l9-5.5z"/></svg><span data-i18n="ui.grow">Watch the city grow</span></button>
 </div>
+<footer>
 <p class="howto">Drag to move. Right-drag or Ctrl-drag to turn. Scroll or press + / − to zoom.</p>
 <!-- The corner credit (Plan 4b, web/credits.js): always shown on a desktop; on a phone it folds to (i) after 5 s. -->
 <div class="credits">
@@ -168,6 +170,7 @@
   <button class="credit-open" aria-controls="credit" aria-expanded="true" data-i18n-aria="credit.open"
     aria-label="Show the map's sources" hidden>i</button>
 </div>
+</footer>
 <!-- Postcard mode's bar (web/postcard.js): the filters, Download and Close, at the bottom while the rest of the page
      steps aside. "Share image" shows only when a phone's share sheet refused the first try. -->
 <section class="postcard-bar" aria-label="Postcard" data-i18n-aria="postcard.open" hidden>

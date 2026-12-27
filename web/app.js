@@ -1593,7 +1593,7 @@ let factsOn = true;      // the discs, on by default; the Look panel's switch re
 async function loadFacts() {
   const list = await getJson('data/facts.json');
   if (!Array.isArray(list) || !list.length) return;
-  facts = makeFacts({ THREE, list, surfaceAt, camera, renderer });
+  facts = makeFacts({ THREE, list, surfaceAt, camera, renderer, quiet: () => realWant > 0.5 });
   facts.setYear(uniforms.uYear.value);
   scene.add(facts.group);
 }
@@ -2604,14 +2604,14 @@ function cardHtml(gid, pinned) {
   const band = unknown ? THEME.unknown : isEstimate(b) ? estColors[b.period] : p.color;
   const place = placeLine({ ...more, dist: districtOf(gid) }, T);   // the first address and the stadsdel
   const head = `
-    <header class="card-head" style="--band:${unknown ? unknownFill(THEME) : band};--band-ink:${inkOn(band)}">
+    <div class="card-head" style="--band:${unknown ? unknownFill(THEME) : band};--band-ink:${inkOn(band)}">
       <p class="lab-kicker" aria-hidden="true">${esc(T('ui.lab.record'))}</p>
       ${place || (pinned && !b.private) ? `<p class="place" id="card-place">${place ? `<span>${esc(place)}</span>` : ''}${pinned && !b.private ? mapsPin(b) : ''}</p>` : ''}
       ${more.name ? `<h3 id="card-title">${esc(more.name)}</h3>` : ''}
       ${more.en && LANG === 'en' ? `<p class="en">${esc(more.en)}</p>` : ''}
       <div class="when"><span class="y" ${more.name ? '' : 'id="card-title"'}>${approx(yearLine(b, label, T))}</span>
         ${unknown || b.yflag === YFLAG.PERIOD ? '' : `<span class="period">${esc(label)}</span>`}</div>
-    </header>`;
+    </div>`;
   const why = pinned && whyAnchor(b);   // the pinned card links About's explanation of its year
   // A shard that failed: say so, in place of "No open record dates this building yet", which it cannot tell
   const failed = pinned && cardOf.failed(gid);
@@ -2653,7 +2653,7 @@ function cardHtml(gid, pinned) {
   const links = cardLinks(more, b, T, config.links);
   // Undated includes a one-sided cadastre bound: it names a latest year, not a construction year, so a reader can
   // still supply evidence.
-  const yearCta = (unknown || boundClass(b)) && pinned ? `<section class="year-cta"><h3>${esc(T('card.year.cta'))}</h3><p>${yearIssueUrl(gid, more.addr || '')
+  const yearCta = (unknown || boundClass(b)) && pinned ? `<section class="year-cta"><h2>${esc(T('card.year.cta'))}</h2><p>${yearIssueUrl(gid, more.addr || '')
     ? `<a href="${esc(yearIssueUrl(gid, more.addr || ''))}" target="_blank" rel="noopener">${esc(T('card.year.link'))}</a>` : ''}</p></section>` : '';
   const picked = gid === forcedGid && hiddenByMap(b) ? `<p class="picked">${esc(T('card.picked'))}</p>` : '';
   return `
@@ -2867,10 +2867,10 @@ function pinFact(f, x, y) {
   card.innerHTML = `
     <button class="card-close" aria-label="${esc(T('card.close'))}">×</button>
     ${photo}
-    <header class="card-head" style="--band:var(--panel);--band-ink:var(--ink)">
+    <div class="card-head" style="--band:var(--panel);--band-ink:var(--ink)">
       <h3 id="card-title">${title}</h3>
       <div class="when"><span class="y">${esc(String(f.year))}</span><span class="period">${esc(f.place_hr || '')}</span></div>
-    </header>
+    </div>
     <section><p>${text}</p></section>
     ${links ? `<section class="sources"><h4>${esc(T('credit.sources'))}</h4><p>${links}</p></section>` : ''}`;
   card.classList.add('pinned', 'fact');

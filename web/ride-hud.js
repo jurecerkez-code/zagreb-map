@@ -40,7 +40,7 @@ export function makeRideHud({ T, on = {}, stations = [] }) {
   const line = $('.ride-line'), dest = $('.ride-dest'), next = $('.ride-next'), speedEl = $('.ride-speed'), liveEl = $('.ride-live'),
     view = $('.ride-view'), radio = $('.ride-radio'), now = $('.radio-now'), tip = $('.ride-tip');
   const put = (node, text) => { if (node.textContent !== text) node.textContent = text; };   // a live region speaks on change only
-  const label = (k, text, title = text) => { const b = $(`[data-do="${k}"]`); put(b.querySelector('span'), text); b.title = title; b.setAttribute('aria-label', title); };
+  const label = (k, text, title = text) => { const b = $(`[data-do="${k}"]`); put(b.querySelector('span'), text); b.title = title; b.setAttribute('aria-label', title.includes(text) ? title : `${title}: ${text}`); };
 
   function fmtMins(seconds) {
     const m = Math.max(0, Math.round(seconds / 60));

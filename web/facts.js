@@ -4,39 +4,48 @@
 // A gold disc marks the place, the same size on screen at any distance, following the relief as it changes. The
 // timeline drives them: an event appears once the year on the slider reaches it, and goes again when it is scrubbed
 // back, so the map tells the city's story in the order it happened.
-export function makeFacts({ THREE, list, surfaceAt, camera, renderer }) {
+// Over the city as it is (`quiet`) the mark is a small light one with a soft shadow, so that the houses are seen first.
+export function makeFacts({ THREE, list, surfaceAt, camera, renderer, quiet = () => false }) {
   const group = new THREE.Group();
   group.name = 'facts';
 
   // A four-pointed gold star with a dark edge: a mark that says "a story happened here", and that can never be read as
   // a letter or a punctuation mark (an "i" in a disc was tried first and read as an exclamation mark).
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = 96;
-  const ctx = canvas.getContext('2d');
-  const star = (outer, inner) => {
-    ctx.beginPath();
-    for (let i = 0; i < 8; i++) {
-      const r = i % 2 ? inner : outer;
-      const a = (i * Math.PI) / 4 - Math.PI / 2;
-      const x = 48 + r * Math.cos(a);
-      const y = 48 + r * Math.sin(a);
-      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  const drawn = (fill, edge, wide, soft) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 96;
+    const ctx = canvas.getContext('2d');
+    const star = (outer, inner) => {
+      ctx.beginPath();
+      for (let i = 0; i < 8; i++) {
+        const r = i % 2 ? inner : outer;
+        const a = (i * Math.PI) / 4 - Math.PI / 2;
+        const x = 48 + r * Math.cos(a);
+        const y = 48 + r * Math.sin(a);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.closePath();
+    };
+    ctx.lineJoin = 'round';
+    star(soft ? 36 : 44, soft ? 14 : 17);
+    if (soft) { ctx.shadowColor = edge; ctx.shadowBlur = 14; ctx.strokeStyle = edge; ctx.lineWidth = wide; ctx.stroke(); }
+    ctx.fillStyle = fill;
+    ctx.fill();
+    if (!soft) {
+      ctx.lineWidth = wide;
+      ctx.strokeStyle = edge;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(48, 48, 6.5, 0, Math.PI * 2);
+      ctx.fillStyle = '#fffaf0';
+      ctx.fill();
     }
-    ctx.closePath();
+    const map = new THREE.CanvasTexture(canvas);
+    map.colorSpace = THREE.SRGBColorSpace;
+    return map;
   };
-  ctx.lineJoin = 'round';
-  star(44, 17);
-  ctx.fillStyle = '#e0b437';
-  ctx.fill();
-  ctx.lineWidth = 8;
-  ctx.strokeStyle = '#241f16';
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.arc(48, 48, 6.5, 0, Math.PI * 2);
-  ctx.fillStyle = '#fffaf0';
-  ctx.fill();
-  const map = new THREE.CanvasTexture(canvas);
-  map.colorSpace = THREE.SRGBColorSpace;
+  const map = drawn('#e0b437', '#241f16', 8, false);
+  let light = null;                                       // drawn when it is first wanted
   // All the marks are one draw: points, each PX wide on any screen.
   const PX = 22;
   const material = new THREE.PointsMaterial({ map, size: PX, sizeAttenuation: false, depthTest: false, transparent: true });
@@ -57,7 +66,10 @@ export function makeFacts({ THREE, list, surfaceAt, camera, renderer }) {
   function step() {
     const w = renderer.domElement.clientWidth, h = renderer.domElement.clientHeight;
     if (!group.visible || !w || !h) return;
-    material.size = PX * renderer.getPixelRatio();
+    const calm = quiet();
+    if (calm) light ??= drawn('#ffe9b0', 'rgba(16, 14, 24, .85)', 9, true);
+    material.map = calm ? light : map;
+    material.size = (calm ? 17 : PX) * renderer.getPixelRatio();
     seen.length = 0;
     let n = 0;
     for (const mark of marks) {
