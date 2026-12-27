@@ -94,6 +94,7 @@ function chromeFixture() {
   doc.patches.set('.corner .buttons', dock);
   doc.children.get('panel').queries.set('.sheet-handle', handle);
   doc.children.get('lab-more').queries.set('.lab-more-close', close);
+  doc.children.get('lab-more').append(close);        // as in index.html
   doc.children.get('lab-more').showModal = function () { this.open = true; close.focus(); };
   doc.children.get('lab-more').close = function () { this.open = false; this.emit('close'); };
   doc.observationCallback = null;
@@ -127,6 +128,19 @@ test('More reuses existing controls, restores its trigger, and is idempotent acr
   assert.equal(trigger.hidden, true);
   first.sync('lab'); first.sync('paper');
   assert.equal(north.parentNode, dock, 'each Paper sync restores, never duplicates, the original node');
+});
+
+test('a late word that More has closed leaves the focus where the visitor has taken it since', () => {
+  const { doc } = chromeFixture();
+  const more = doc.children.get('lab-more'), trigger = doc.children.get('lab-more-button'), look = new Element(doc, 'look');
+  mountLabChrome(doc).sync('lab');
+  trigger.click();
+  more.close = function () { this.open = false; };             // a browser queues the event...
+  more.emit('click');
+  look.focus();                                                // ...and the next panel is open before it comes
+  more.emit('close');
+  assert.equal(doc.activeElement, look);
+  assert.equal(trigger.attrs['aria-expanded'], 'false');
 });
 
 test('Layers forwards to the real sheet and reflects its expanded state; missing chrome fails softly', () => {
