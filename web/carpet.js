@@ -138,6 +138,9 @@ export const UNDER_CARPET_GLSL = /* glsl */`
 // Within this many metres of Ban Jelacic Square the pavements are granite; further out Zagreb walks on asphalt between
 // granite kerbs. The square's own slabs: metres, and the angle they are laid at.
 export const GRANITE_R = 420, SLAB = [1.05, 0.62];
+// St Mark's Square is laid in setts from wall to wall, its carriageway too: the photograph on the church's card shows
+// them. The church's own frame (web/marko.js): its portal, the way its nave runs, and the square's sides from there.
+const SETTS = { x: -278, z: -357.3, along: [0.9927, 0.1211], from: [-25, -39], to: [31, 47] };
 
 // Needs REAL_GLSL, WEATHER_GLSL (wNoise, wHash, drift, uWet, uSnow), MEADOW_GLSL (web/fall.js) and UNDER_CARPET_GLSL.
 // uSt: the baked materials (pipeline/s20_street_materials.py): four layers of colour with roughness in alpha (granite,
@@ -167,6 +170,20 @@ export const STREET_GLSL = /* glsl */`
     s.g *= keep;
     return s;
   }
+  // Setts in rows, no two alike: worn round and polished on top, sand and dirt between. m: metres in the square's frame.
+  Stuff setts(vec2 m, vec3 dirt, float d) {
+    const vec2 A = vec2(${SETTS.along.join(', ')});
+    float row = floor(m.y / 0.155), long_ = 0.185 + 0.05 * wHash(vec2(row, 2.0));
+    vec2 q = vec2(m.x / long_ + 7.0 * wHash(vec2(row, 5.0)) + 0.16 * sin(m.x * 2.3 + row), m.y / 0.155), f = fract(q) - 0.5, id = vec2(floor(q.x), row);
+    float own = wHash(id), soft = max(fwidth(m.x), fwidth(m.y)) / 0.155, seen = 1.0 - smoothstep(0.28, 0.72, soft);
+    vec2 e = abs(f) * vec2(long_, 0.155), room = vec2(long_, 0.155) * 0.5 - 0.006 - 0.008 * wHash(id + 3.0) - e;
+    float joint = 1.0 - smoothstep(0.0, 0.012 + soft * 0.04, min(room.x, room.y));
+    vec3 stone = mix(vec3(0.100, 0.088, 0.070), vec3(0.190, 0.170, 0.136), own) * mix(vec3(1.0), vec3(1.10, 0.98, 0.84), step(0.72, fract(own * 7.0)));
+    vec3 c = mix(vec3(0.126, 0.112, 0.090), mix(stone, vec3(0.055, 0.048, 0.038), joint * 0.85), seen);
+    c *= (0.80 + 0.42 * dirt.r) * mix(1.0, mix(0.74, 1.24, wNoise(m / vec2(0.62, 0.31))), 1.0 - smoothstep(0.7, 2.2, soft)) * mix(0.88, 1.12, wNoise(m / 2.7));      // laid and mended by the barrow
+    vec2 g = (f * abs(f) * 1.9 + (vec2(wHash(id + 11.0), wHash(id + 23.0)) - 0.5) * 0.22) * seen * (1.0 - joint) * (1.0 - smoothstep(12.0, 60.0, d));
+    return Stuff(c, g.x * A + g.y * vec2(A.y, -A.x), mix(0.62, 0.92, joint * seen));
+  }
   // The street at p over the bare ground c, lit. eye: from the camera to p.
   vec3 realStreet(vec3 c, vec3 p, vec3 n, float vis, vec3 eye) {
     float d = length(eye);
@@ -188,11 +205,17 @@ export const STREET_GLSL = /* glsl */`
     // The bare ground.
     Stuff s = Stuff(c, vec2(0.0), 0.95);
     if (onWalk < 0.99 && uStOn > 0.5) s = lawn(p.xz, c * mix(1.0, mix(0.86, 1.12, wNoise(p.xz / 9.0) * 0.6 + blot * 0.4), mid), d);
+    vec2 onMark = p.xz - vec2(${SETTS.x.toFixed(1)}, ${SETTS.z.toFixed(1)});
+    onMark = vec2(dot(onMark, vec2(${SETTS.along.join(', ')})), dot(onMark, vec2(${SETTS.along[1]}, ${-SETTS.along[0]})));
+    bool cobbled = all(greaterThan(onMark, vec2(${SETTS.from.map(v => v.toFixed(1)).join(', ')}))) && all(lessThan(onMark, vec2(${SETTS.to.map(v => v.toFixed(1)).join(', ')})));
+    Stuff sett = s;
+    if (cobbled) sett = setts(onMark, dirt, d);
     // The pavement.
     float granite = 1.0 - smoothstep(${(GRANITE_R - 30).toFixed(1)}, ${(GRANITE_R + 30).toFixed(1)}, out_ + 60.0 * (wide - 0.5));
     if (onWalk > 0.01) {
       Stuff w = Stuff(vec3(0.205, 0.202, 0.196) * mix(0.90, 1.10, wide), vec2(0.0), 0.88);
-      if (granite > 0.5) {
+      if (cobbled) w = sett;
+      else if (granite > 0.5) {
         vec2 sl = vec2(p.x * 0.940 + p.z * 0.342, p.z * 0.940 - p.x * 0.342) / vec2(${SLAB.map(v => v.toFixed(2)).join(', ')});
         sl.x += 0.5 * mod(floor(sl.y), 2.0) + 0.21 * wHash(vec2(floor(sl.y), 3.0));
         vec2 id = floor(sl), f = fract(sl), side = step(0.5, f), e = (0.5 - abs(f - 0.5)) * vec2(${SLAB.map(v => v.toFixed(2)).join(', ')}), w2 = max(vec2(length(vec2(dx.x, dy.x)), length(vec2(dx.y, dy.y))), 1e-4);
@@ -245,6 +268,7 @@ export const STREET_GLSL = /* glsl */`
         w.c = mix(mix(w.c * 0.72, vec3(0.085, 0.080, 0.076) * (0.70 + 0.5 * grime), lid) * mix(1.0, 0.78 + 0.22 * knob, lid * near), vec3(0.012), ring);
         w.rough = mix(w.rough, 0.45, lid);
       }
+      if (cobbled) w = Stuff(sett.c * (0.90 - 0.10 * wheel * mid), sett.g, sett.rough);
       s = Stuff(mix(s.c, w.c, onRoad), mix(s.g, w.g, onRoad), mix(s.rough, w.rough, onRoad));
     }
     // Paint, worn by the wheels down to the stones.

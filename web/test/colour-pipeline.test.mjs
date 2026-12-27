@@ -43,7 +43,6 @@ test('every real ShaderMaterial writes the required ordered display tail', () =>
     ['wires.js', 'const WIRE_FRAG =', 'fragmentShader: WIRE_FRAG', 1, 'o'],
     ['wires.js', 'const POLE_FRAG =', 'fragmentShader: POLE_FRAG', 1, 'o'],
     ['people.js', 'const PHONE_FRAG =', 'fragmentShader: PHONE_FRAG', 1, 'o'],
-    ['arms-roof.js', 'const FRAG =', 'fragmentShader: FRAG', 1, 'o'],
     ['dolac.js', 'const FRAG =', 'fragmentShader: FRAG', 1, 'o'],
     ['dust.js', 'const FRAG =', 'fragmentShader: FRAG', 1, 'o'],
     ['trg.js', 'const FRAG =', 'fragmentShader: FRAG', 1, 'o'],

@@ -17,10 +17,10 @@ import { makeFacts } from './facts.js';
 import { FALL_GLSL, MEADOW_GLSL, FALL_S, WAVE_S, TOWN, townMap } from './fall.js';
 import { makeFilm, paceYear, paceTime, pathAt } from './film.js';
 import { makeDust } from './dust.js';
-import { makeArmsRoof } from './arms-roof.js';
 import { makeDolac } from './dolac.js';
 import { makeTrg, onSquare, BAN, WELL, PIT_GLSL } from './trg.js';
 import { makeCathedral, CATHEDRAL } from './cathedral.js';
+import { makeMarko, MARKO } from './marko.js';
 import { makeColumn, COLUMN } from './maria.js';
 import { makeEye, makeProbe } from './eye.js';
 import { sunFor, sunVector, sunIsNight, shownHour } from './sun.js';
@@ -384,7 +384,9 @@ renderer.setOpaqueSort((a, b) => a.groupOrder - b.groupOrder || a.renderOrder - 
 renderer.setClearColor(THEME.sky);
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(35, 1, 5, 60000);
-camera.layers.enableAll(); camera.layers.disable(MOVER_LAYER);   // the pick pass narrows to layer 1 (tiles and terrain); the view wants 0 and 1
+// The view wants 0 and 1 and no more: the layers above belong to the sun's, the sky's and the street's own looks, and what
+// has stepped aside for a finer model (web/cathedral.js) stays on them. The pick pass narrows it to 1 (tiles and terrain).
+camera.layers.set(0); camera.layers.enable(1);
 const controls = new MapControls(camera, canvas);
 controls.enableDamping = true;
 // The invalidation clock (#23): what changes what is drawn asks for frames through __dbg.invalidate; the loop's
@@ -766,8 +768,8 @@ const uniforms = {
   uForce: { value: -1 },                           // the building picked from search: drawn whatever hides it
   uLast: { value: new THREE.Vector3() },           // the film's last wave: where it starts, and 1 while it runs (web/fall.js)
   uTown: { value: new THREE.Vector4() }, uTownMap: { value: null },   // the film's meadows, where no building stands yet (web/fall.js)
-  // the boxes and the ground that the modelled square and cathedral replace (web/trg.js, web/cathedral.js)
-  uGone: { value: new THREE.Vector2(-1, -1) }, uPit: { value: new THREE.Vector3() },
+  // the boxes and the ground that the modelled square and churches replace (web/trg.js, web/cathedral.js, web/marko.js)
+  uGone: { value: new THREE.Vector3(-1, -1, -1) }, uPit: { value: new THREE.Vector3() },
   uBlind: { value: 0 },
   uFogColor: { value: col(THEME.sky) },
   // #24: display-space partner to the working colour. syncDisplaySky updates both sky paths.
@@ -920,7 +922,7 @@ const WAVE_GLSL = /* glsl */`
 
 const VERT = /* glsl */`
   uniform float uReal;
-  uniform vec2 uGone;
+  uniform vec3 uGone;
   in float bld;
   in float wall;         // half-signed length of this vertex's wall in decimetres: -L at its left end, +L at its right
   uniform sampler2D uAttr;
@@ -1000,7 +1002,7 @@ const VERT = /* glsl */`
     if (abs(a.w - uForce) < 0.5) { vis = 1.0; g = 1.0; }
     bool gone = abs(a.w - uGone.x) < 0.5;
     #ifndef PICK
-      gone = gone || abs(a.w - uGone.y) < 0.5;       // a click still finds the block the cathedral's model stands for
+      gone = gone || abs(a.w - uGone.y) < 0.5 || abs(a.w - uGone.z) < 0.5;       // a click still finds the block a church's model stands for
     #endif
     if (uReal > 0.5 && gone) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
     #ifdef FAINT
@@ -5062,7 +5064,7 @@ scene.add(sky.mesh);
 // Plaster, stone and glass under the light over Zagreb now, or the colours of the periods: uReal dissolves between the
 // two. The facades' atlas (200 KB) is fetched the first time it is asked for.
 const REAL_KEY = 'zagreb-real';
-let realWant = 0, facadesAsked = false, armsRoof = null, dolac = null, trg = null, banBox = -1, cathedral = null, column = null, churchBox = -1;
+let realWant = 0, facadesAsked = false, marko = null, dolac = null, trg = null, banBox = -1, cathedral = null, column = null, churchBox = -1;
 const realOn = () => realWant === 1;
 // The map opens as the city is, unless the visitor last looked at it by year or the address asks for something that
 // only the coloured map shows. ?real=1 and ?real=0 say it outright.
@@ -5097,6 +5099,14 @@ async function loadCathedral() {
   cathedral.group.children[0].layers.enable(SOLID_LAYER);
   await compiled(cathedral.group, 'both');
   scene.add(cathedral.group);
+  arrive(300);
+}
+// St Mark's (web/marko.js), whose number the monuments and the film already go by.
+async function loadMarko() {
+  marko = await makeMarko({ THREE, uniforms, year: () => building(MARKO.gid).year, invalidate: () => arrive(300), anisotropy: Math.min(8, renderer.capabilities.getMaxAnisotropy()) });
+  marko.group.children[0].layers.enable(SOLID_LAYER);
+  await compiled(marko.group, 'both');
+  scene.add(marko.group);
   arrive(300);
 }
 // The Virgin Mary's column before its door (web/maria.js), in place of the small figure.
@@ -5151,10 +5161,9 @@ function setReal(on, { remember = true, now = false } = {}) {
     getJson('models/wall-kinds.json').then(k => {
       seenLooks = readLooks(k);
       dressTiles();
-      armsRoof = makeArmsRoof({ THREE, uniforms, glazed: k.glazed }); compiled(armsRoof.mesh, 'both').then(() => { scene.add(armsRoof.mesh); arrive(300); });
       dolac = makeDolac({ THREE, uniforms }); compiled(dolac.mesh, 'both').then(() => { scene.add(dolac.mesh); arrive(300); });
     }).catch(optional('The looks')),
-    loadTrg().catch(optional('The square')), loadCathedral().catch(optional('The cathedral')), loadColumn().catch(optional('The column'))]));
+    loadTrg().catch(optional('The square')), loadCathedral().catch(optional('The cathedral')), loadMarko().catch(optional('St Mark’s')), loadColumn().catch(optional('The column'))]));
   }
   if (now || calm.matches) uniforms.uReal.value = realWant;
   document.body.classList.toggle('real', realOn());
@@ -5238,7 +5247,7 @@ function castShadows() {
   // Buildings that fall bring their shadows along where the machine can afford it (the sky's map follows more slowly).
   const falls = playing || uniforms.uLast.value.z > 0.5, quick = falls && uniforms.uReal.value > 0.5 && frameRate(frameMs) > 40;
   const settle = falls ? Math.floor(performance.now() / 700) : performance.now() < dirtyUntil ? Math.floor(performance.now() / 500) : 0;
-  const key = `${meshes.length},${meshes.reduce((n, m) => n + m.visible, 0)},${uniforms.uYear.value | 0},${uniforms.uForce.value},${uniforms.uGone.value.x},${uniforms.uGone.value.y},${uniforms.uMode.value},${uRelief.value},${uniforms.uMask.value.join('')},${veg ? 1 : 0},${settle && !ride ? settle : 's'}`;
+  const key = `${meshes.length},${meshes.reduce((n, m) => n + m.visible, 0)},${uniforms.uYear.value | 0},${uniforms.uForce.value},${uniforms.uGone.value.toArray()},${uniforms.uMode.value},${uRelief.value},${uniforms.uMask.value.join('')},${veg ? 1 : 0},${settle && !ride ? settle : 's'}`;
   const lit = roads?.lampsAt(uniforms.uReal.value > 0.5, dist);
   if (uniforms.uReal.value > 0) skyMap.draw({ centre: shadowAt, radius: ride ? 240 : THREE.MathUtils.clamp(dist * 0.9, 240, 3600),
     lamps: uniforms.uNight.value > 0.5 ? lit ?? [] : null, key: `${key},${terrainMeshes.length},${uniforms.uNight.value},${roads ? 1 : 0}` });
@@ -5493,10 +5502,10 @@ function drawScene() {
   sky.step(camera, uniforms.uNight.value > 0.5, renderer.toneMappingExposure);
   layCarpet();
   castShadows();
-  armsRoof?.step(camera);
   dolac?.step(camera);
   trg?.step(camera, boxOfBan());
   cathedral?.step(camera, boxOfChurch(), clockTime(), !quality.lite);
+  marko?.step(camera, attrs ? MARKO.gid : -1, clockTime(), !quality.lite);
   column?.step(camera, renderer.domElement.clientHeight / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))), !quality.lite);
   // From a seat the city wears no pins: the marks, names and years of the map step aside for the draw alone.
   // The film in the real look keeps the names of its own, and the statues wait for its end.

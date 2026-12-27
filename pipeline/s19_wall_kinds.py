@@ -17,9 +17,7 @@ import re
 import struct
 from pathlib import Path
 
-import numpy as np
 
-from pipeline.tiles_decode import parse
 
 DATA = Path("web/data")
 OUT = Path("web/models/wall-kinds.json")
@@ -41,7 +39,7 @@ SEEN: dict[str, tuple[str, int | None, int]] = {
     "6e78fba85549fee8": ("c99a6e", HISTORIC, PALACE),
     "ca663658015b13a1": ("c9c6bd", None, PLAIN),           # Lotrščak tower
     "d3939fa082f4046f": ("dccfa9", HISTORIC, PALACE),
-    "e4af619952c96b4a": ("d8cdb6", SECESSION, PALACE),       # the parliament
+    "e4af619952c96b4a": ("d8cdb6", HISTORIC, PALACE),       # the parliament
     "e7259b9add88f380": ("a39c80", HISTORIC, PALACE),        # the Music Institute
     "a2953b8c7db06b7e": ("d9d6cb", HISTORIC, PALACE),
     "e055746b2d0d24cb": ("b08a74", HISTORIC, PALACE),        # the Academy
@@ -122,6 +120,10 @@ BEHIND: dict[str | int, tuple[str, int | None, int]] = {
     "Trg bana Josipa Jelačića 7": ("c9bba8", HISTORIC, HOME),
     "Trg bana Josipa Jelačića 8": ("c7907a", HISTORIC, HOME),
 }
+# St Mark's Square is the government's, the parliament's, the Constitutional Court's and the parish's: gates, no shops. The
+# yellow of Banski dvori is that of the picture on the church's card (cd5137fd5b6448ea), where it stands on the left.
+SQUARE_OF_ST_MARK = {f"Trg svetog Marka {n}": ("ead9a6" if n == 1 else "", HISTORIC if n == 1 else None, PALACE) for n in (1, 2, 3, 4, 5, 9)}
+BEHIND.update(SQUARE_OF_ST_MARK)
 ROWS = {89799: 3.5, 89776: 5.0, 92655: 5.0}      # metres from one row of their windows to the next
 # The photograph's key: metres from one row of windows to the next, the building's height over the rows one can count.
 STOREY = {
@@ -139,11 +141,9 @@ COPPER = {
     "dde6afeeffa8374c",   # St Blaise
     "ca8dbd603f88e1dd",
     "53b00b929141c619",   # Christ the King, Mirogoj
-    "cd5137fd5b6448ea",   # St Mark's: its tower's helm, the rest is glazed
+    "cd5137fd5b6448ea",   # St Mark's: its tower's helm; the model of blender/marko.py stands in for the rest
 }
 PLINTH_M = 4.5           # a building whose middle lies this near a monument's is the monument's own foot
-ST_MARK = "cd5137fd5b6448ea"   # its roof is known by its glazed tiles and two coats of arms (web/arms-roof.js)
-SPIRE_FOOT = 30.0        # metres: what stands higher on St Mark's is its tower
 PIECES_M = 90.0          # how far from each other the middles of one palace's pieces lie at most
 CATHEDRAL_TOP = 60.0     # metres: the part of the cathedral's complex that is the church, not a tower of its walls
 CANONS = "Kanonička kurija"   # the canons' houses on Kaptol: homes with a gate, never a shop
@@ -153,37 +153,12 @@ def is_church(name: str, height: float) -> bool:
     return bool(CHURCH.match(name)) or ("Katedrale Uznesenja" in name and height >= CATHEDRAL_TOP)
 
 
-def glazed(root: Path, gid: int) -> dict:
-    """The sloping roof of one building, as triangles in decimetres round the city's origin, y from its own ground."""
-    config = json.loads((root / "zagreb.json").read_text())
-    packs: dict[str, bytes] = {}
-    for tile in config["tiles"]:
-        name = config["packs"][tile["pack"]] if isinstance(tile["pack"], int) else tile["pack"]
-        name = name["file"] if isinstance(name, dict) else name
-        if name not in packs:
-            packs[name] = gzip.decompress((root / name).read_bytes())
-        t = parse(packs[name], tile["offset"])
-        at = np.flatnonzero(t["gid"] == gid)
-        if not len(at):
-            continue
-        b = int(at[0])
-        roof = t["roofs"][b]
-        xz = roof["xz"].astype(int) + np.round(np.array(t["origin"]) * 10).astype(int)
-        p = np.column_stack([xz[:, 0], roof["y"].astype(int), xz[:, 1]])[roof["tri"].astype(int)]
-        n = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]).astype(float)
-        area = np.linalg.norm(n, axis=1) / 200
-        slope = np.abs(n[:, 1]) / np.maximum(area * 200, 1e-9)
-        keep = (area > 1) & (slope > 0.2) & (slope < 0.9) & (p[:, :, 1].max(axis=1) < SPIRE_FOOT * 10)
-        return {"gid": gid, "ground": int(t["ground"][b]), "tris": p[keep].reshape(-1).tolist()}
-    raise ValueError(f"building {gid} is in no tile")
-
-
 def main() -> None:
     version = json.loads((DATA / "current.json").read_text())["version"]
     root = DATA / version
     stride = json.loads((root / "zagreb.json").read_text())["attrStride"]
     attrs = gzip.decompress((root / "attrs.bin.gz").read_bytes())
-    found, copper, cards, mark = [], [], {}, -1
+    found, copper, cards = [], [], {}
     for shard in sorted((root / "cards").glob("*.json")):
         cards.update((int(gid), card) for gid, card in json.loads(shard.read_text()).items())
 
@@ -195,8 +170,6 @@ def main() -> None:
         if look:
             if card["photo"]["key"].split("-")[0] in COPPER:
                 copper.append(gid)
-            if card["photo"]["key"].split("-")[0] == ST_MARK:
-                mark = gid
             seen[gid] = [gid, look[0], -1 if look[1] is None else look[1], look[2], STOREY.get(card["photo"]["key"].split("-")[0], 0)]
     # A palace the model cuts into pieces (the Art Pavilion's portico is one, its hall another) is one house: the
     # pieces that bear its name round it take its look.
@@ -223,7 +196,7 @@ def main() -> None:
             if h_dm < 140 and abs(x - m["x"]) < PLINTH_M and abs(z - m["z"]) < PLINTH_M and gid not in seen:
                 seen[gid] = [gid, "", -1, PLAIN, 0]
                 plinths += 1
-    OUT.write_text(json.dumps({"church": found, "seen": list(seen.values()), "copper": copper, "glazed": glazed(root, mark)}, separators=(",", ":")) + "\n")
+    OUT.write_text(json.dumps({"church": found, "seen": list(seen.values()), "copper": copper}, separators=(",", ":")) + "\n")
     print(f"{len(found)} churches and chapels, {photographed} buildings as photographed, {plinths} monuments' feet, {len(copper)} copper roofs")
 
 

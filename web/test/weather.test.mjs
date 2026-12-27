@@ -489,7 +489,7 @@ test('the weather\'s uniforms are declared up front, and the hooks: one sky, the
   assert.ok(pick.includes('renderer.render(scene, camera);'));
   assert.doesNotMatch(pick, /weather\.group\.visible|labelGroup\.visible|veg\.group\.visible/);
   assert.match(pick, /camera\.layers\.set\(1\)/);
-  assert.match(src, /camera\.layers\.enableAll\(\)/);
+  assert.match(src, /camera\.layers\.set\(0\); camera\.layers\.enable\(1\);/);      // and the view 0 and 1, nobody's private layers
   assert.match(src, /renderer\.setClearColor\(skyNow\(\), 1\);/);
   // the sky's one source; the look's own sky reaches the clear colour and the fog only through it
   assert.match(src, lines('const skyNow = () => weather.sky(THEME.sky);', 'function applySky() {', 'const sky = skyNow();',

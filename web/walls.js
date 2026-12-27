@@ -428,7 +428,7 @@ export const WALLS_GLSL = /* glsl */`
       if (fine > 0.0 && kind < 0.5) {
         vec3 in_ = vec3(dot(dir, right), dir.y, max(-dot(dir, n), 0.03));
         vec2 size = vec2(bw, ground ? g - base : fh);
-        room = mix(room, ground && st != 3 && st != 5 ? shopBehind(uv * size, size, in_, room_, second, colRand, px) : roomBehind(uv * size, size, in_, colRand, bayRand), fine);
+        room = mix(room, ground && !palace && st != 3 && st != 5 ? shopBehind(uv * size, size, in_, room_, second, colRand, px) : roomBehind(uv * size, size, in_, colRand, bayRand), fine);
       }
       room = mix(room, cloth, hang);
       if (st == 6) { vec3 t = plaster / max(dot(plaster, vec3(0.33)), 0.05); env *= mix(vec3(1.0), t, 0.6); fres = max(fres, 0.42); }
@@ -449,15 +449,17 @@ export const WALLS_GLSL = /* glsl */`
     // Until the roofs' colours are in, a roof drawn flat from afar is most likely clay as well.
     vec3 c = photo ? own : mix(felt, clay, max(pitched, uFoto > 0.5 ? 0.0 : step(h11(gid + 3.0), 0.8)));
     float near = 1.0 - smoothstep(60.0, 260.0, d);
+    // Which way the slope runs, in steps: the normal comes from differences between pixels, and half a kilometre from the
+    // origin its last digits would shake every course of tiles by half a tile.
+    float turn = floor(atan(n.z, n.x) * 81.4873 + 0.5) / 81.4873, steep = max(0.3, floor(n.y * 64.0 + 0.5) / 64.0);
+    vec2 down = vec2(cos(turn), sin(turn));
     if (look >= ${f(COPPER)}) {
       // Copper gone green, in sheets with standing seams that run down the slope, streaked by the rain.
-      vec2 down = n.xz / max(length(n.xz), 1e-3);
       float across = dot(p.xz, vec2(-down.y, down.x)), seam = abs(fract(across / 0.6) - 0.5);
       c = mix(vec3(0.22, 0.32, 0.235), vec3(0.35, 0.455, 0.345), wNoise(vec2(across * 1.7, p.y * 0.25)));
       c *= mix(1.0, 0.72 + 0.28 * smoothstep(0.0, 0.06, 0.5 - seam), near * pitched);
     } else if (near > 0.0) {
-      vec2 down = n.xz / max(length(n.xz), 1e-3);
-      float row = dot(p.xz, down) / max(n.y, 0.3) / 0.34, colm = dot(p.xz, vec2(-down.y, down.x)) / 0.22;
+      float row = dot(p.xz, down) / steep / 0.34, colm = dot(p.xz, vec2(-down.y, down.x)) / 0.22;
       float tile = h21(vec2(floor(colm + 0.5 * mod(floor(row), 2.0)), floor(row)));
       c *= mix(1.0, (0.80 + 0.34 * tile) * (0.72 + 0.28 * smoothstep(0.0, 0.25, fract(row))), near * pitched);
       c *= mix(1.0, 0.80 + 0.26 * wNoise(p.xz / 1.9) + 0.14 * wNoise(p.xz * 2.3), near * (1.0 - pitched));

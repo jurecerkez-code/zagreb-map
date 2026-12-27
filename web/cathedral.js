@@ -9,8 +9,7 @@ import { gunzip } from './gz.js';
 
 // The front's middle, between the spires; the foot the city's model gives the building, metres above the sea; the way it
 // faces (x, z); the middle of its own plan as the attributes have it, by which app.js finds its number.
-export const CATHEDRAL = { x: 169.671, z: -160.041, up: 32.1, front: [-0.96330, -0.26841], centre: [204.4, -152.6], tall: 60 };
-export const NEAR = 430;            // metres from the eye: closer than this every crocket is there
+export const CATHEDRAL = { x: 169.671, z: -160.041, up: 32.1, front: [-0.96330, -0.26841], centre: [204.4, -152.6], tall: 60, middle: [30, 45, 8], near: 430 };
 const UNIT = 0.004, TOWER = 11.05, DEEP = 6.15, DIAL = 64.78, REACH = 1.50;     // as blender/cathedral.py has them
 
 // The hands' angles from twelve, clockwise, for an hour of the day (13.5: half past one).
@@ -42,6 +41,15 @@ const FRAG = /* glsl */`
   uniform vec3 uSun;
   uniform vec2 uHands;
   uniform float uSnow, uWet, uNight, uPillar, uSkyT;
+  #ifdef MARK
+    // St Mark's (web/marko.js): where the square meets its walls, and the way its lamps shine.
+    uniform sampler2D uTiles;
+    const float SQUARE = 3.6, LAMPED = 40.0;
+    const vec3 FLOOD = vec3(0.80, -0.30, 0.10);
+  #else
+    const float SQUARE = 0.0, LAMPED = 60.0;
+    const vec3 FLOOD = vec3(-0.80, -0.30, 0.10);
+  #endif
   ${SHADOWMAP_GLSL}
   ${REAL_GLSL}
   in vec3 vN, vW, vL, vM;
@@ -87,7 +95,12 @@ const FRAG = /* glsl */`
       c *= 1.0 - 0.20 * smoothstep(0.45, 0.95, run) * (1.0 - 0.6 * near);
       c = mix(c, vec3(0.200, 0.190, 0.165), 0.50 * smoothstep(0.62, 0.20, vSky) + 0.16 * smoothstep(0.3, 0.9, m.y) * n2(vL.xz * 1.3));
       c *= 0.93 + 0.14 * n2(vL.xy * 9.0 + vL.zz * 7.0) * near;
-      c *= 1.0 - 0.32 * smoothstep(1.5, -3.5, vL.y + 2.2 * n2(vec2(along * 0.6, 2.0))) * step(vKind, 6.5);       // splashed from the square
+      c *= 1.0 - 0.32 * smoothstep(1.5, -3.5, vL.y - SQUARE + 2.2 * n2(vec2(along * 0.6, 2.0))) * step(vKind, 6.5);       // splashed from the square
+      #ifdef MARK
+      // The portal is of a browner stone than the walls, darkest where no rain has washed it.
+      c *= mix(vec3(1.0), mix(vec3(0.80, 0.60, 0.36), vec3(0.54, 0.37, 0.20), smoothstep(2.95, 1.45, vL.x) * (0.55 + 0.45 * n2(vL.zy * 2.1))),
+        step(1.0, vL.x) * step(vL.x, 3.12) * step(abs(vL.z), 2.52) * step(vL.y, 10.9) * step(2.3, vL.y));
+      #endif
       c *= 1.0 - 0.25 * uWet * (0.5 + 0.5 * run);
     } else if (vKind < 1.5) {
       // Slate in small courses.
@@ -111,6 +124,19 @@ const FRAG = /* glsl */`
     } else if (vKind < 4.5) {
       c = vec3(0.560, 0.320, 0.045); metal = 1.0;                                       // gilding, lit below
     } else if (vKind < 5.5) {
+      #ifdef MARK
+      // The dial: black figures on white in a red frame, and the time.
+      float side = abs(m.x) > abs(m.z) ? (vL.z + 16.4) * -sign(m.x) : (vL.x + 21.1) * sign(m.z);
+      vec2 p = vec2(side, vL.y - 32.15) / 0.90;
+      float r = length(p), a = atan(p.x, p.y) / 6.2831853 * 12.0, f = fwidth(r) + 0.004;
+      float ink = smoothstep(0.58 - f, 0.58, r) * (1.0 - smoothstep(0.80, 0.80 + f, r)) * (1.0 - smoothstep(0.15 - f, 0.15 + 2.0 * f, abs(fract(a + 0.5) - 0.5)));
+      ink = max(ink, 1.0 - smoothstep(0.02, 0.02 + f, abs(r - 0.88)));
+      ink = max(ink, max(hand(p, uHands.x, 0.50, 0.070), hand(p, uHands.y, 0.78, 0.050)));
+      vec2 q = abs(p);
+      float frame = smoothstep(0.90, 0.90 + f, r), star = 1.0 - smoothstep(0.10, 0.10 + f, abs(q.x - 0.80) + abs(q.y - 0.80));
+      c = mix(mix(vec3(0.640, 0.630, 0.600), vec3(0.020), ink), mix(vec3(0.360, 0.055, 0.035), vec3(0.600), max(star, step(0.95, max(q.x, q.y)))), frame);
+      gloss = 0.08; tight = 50.0;
+      #else
       // The dial: gilt figures on black, and the time.
       float side = abs(m.x) > abs(m.z) ? (vL.z - sign(vL.z) * ${TOWER.toFixed(2)}) * -sign(m.x) : (vL.x + ${DEEP.toFixed(2)}) * sign(m.z);
       vec2 p = vec2(side, vL.y - ${DIAL.toFixed(2)}) / ${REACH.toFixed(2)};
@@ -122,6 +148,7 @@ const FRAG = /* glsl */`
       gold = max(gold, max(hand(p, uHands.x, 0.52, 0.055), hand(p, uHands.y, 0.80, 0.040)));
       c = mix(vec3(0.022, 0.020, 0.019), vec3(0.620, 0.430, 0.140), gold);
       gloss = 0.10 + 0.35 * gold; metal = gold; tight = 50.0;
+      #endif
     } else if (vKind > 7.5 && vKind < 10.5) {
       // The column's marble, white where the rain washes it and grey under every ledge; its carving stands out by its own shade.
       float run = n2(vec2(atan(vL.z, vL.x) * 5.0, vL.y * 0.35)), proud = 1.0;
@@ -143,7 +170,13 @@ const FRAG = /* glsl */`
       c *= 1.0 - 0.22 * uWet;
       gloss = 0.05 + 0.20 * uWet; tight = 30.0;
     } else if (vKind > 10.5 && vKind < 11.5) {
+      #ifdef MARK
+      // Copper gone nearly black, green only where the rain runs off it.
+      c = mix(vec3(0.026, 0.034, 0.027), vec3(0.085, 0.125, 0.092), smoothstep(0.45, 0.9, 0.6 * n2(vec2(atan(vL.z + 16.4, vL.x + 21.1) * 9.0, vL.y * 0.5)) + 0.4 * n2(vL.xy * 3.0 + vL.z)));
+      c *= 1.0 - 0.35 * near * line(atan(vL.z + 16.4, vL.x + 21.1) * 5.093, 0.04);        // the seams of its sheets
+      #else
       c = mix(vec3(0.030, 0.060, 0.052), vec3(0.130, 0.225, 0.190), smoothstep(0.25, 0.8, n2(vL.xy * 17.0 + vL.z * 13.0))) * (0.6 + 0.6 * vSky);
+      #endif
       gloss = 0.18; tight = 24.0;
     } else if (vKind > 11.5 && vKind < 12.5) {
       // The basin: shallow, green, stirred where the jets fall in.
@@ -164,6 +197,35 @@ const FRAG = /* glsl */`
       c = mix(c, vec3(0.055, 0.052, 0.047), joint * near);
       n = normalize(n + near * 0.22 * vec3(lot - 0.5, 0.0, h2(floor(q) + 5.0) - 0.5));
       c *= 1.0 - 0.35 * uWet; gloss = 0.04 + 0.35 * uWet; tight = 30.0;
+    #ifdef MARK
+    } else if (vKind > 13.5 && vKind < 14.5) {
+      // White plaster: brushed, a little warm, greyer under every ledge and where the rain runs.
+      float run = n2(vec2(along * 1.7, vL.y * 0.14)), big = n2(vec2(along * 0.33 + 3.0, vL.y * 0.27));
+      c = mix(vec3(0.720, 0.700, 0.645), vec3(0.775, 0.765, 0.730), big);
+      c *= 0.97 + 0.06 * n2(vec2(along, vL.y) * 7.0) * near;
+      c *= 1.0 - 0.10 * smoothstep(0.55, 0.95, run);
+      c = mix(c, vec3(0.330, 0.310, 0.270), 0.42 * smoothstep(0.55, 0.15, vSky));
+      n = normalize(n + 0.035 * near * vec3(n2(vL.xy * 11.0 + vL.z * 9.0) - 0.5, n2(vL.yz * 13.0 + vL.x) - 0.5, n2(vL.zx * 12.0) - 0.5));
+      c *= 1.0 - 0.18 * uWet;
+    } else if (vKind > 14.5) {
+      // Glazed tiles: the painted slope (15), the plain ones by the height of their eaves, a ridge's own gold row (19).
+      float slope = max(length(m.xz), 0.2), foot = vKind < 16.5 ? 16.1 : vKind < 17.5 ? 11.3 : 10.3;
+      vec2 across = normalize(vec2(m.z, -m.x) + 1e-5);
+      float way = dot(vL.xz, across), up = (vL.y - foot) / slope;
+      if (vKind < 15.5) { way = -vL.z + 12.6; up = (vL.y - 12.4) / slope; }
+      vec2 at = vKind < 15.5 ? vec2(way / 24.7, 0.5 + 0.5 * clamp(up / 15.7, 0.002, 0.998)) : vec2(way / 24.7, 0.5 * clamp(up / 15.7, 0.002, 0.998));
+      vec2 dx = vec2(dFdx(way) / 24.7, dFdx(up) / 31.4), dy = vec2(dFdy(way) / 24.7, dFdy(up) / 31.4);
+      c = vKind < 18.5 ? textureGrad(uTiles, at, dx, dy).rgb : vec3(0.560, 0.330, 0.060) * (0.7 + 0.5 * step(0.5, fract((vL.x + vL.z) / 0.35)));
+      // Each tile a scale of its own: a shadow under its edge, a tilt of its own to the sky.
+      vec2 q = vec2(way / 0.145, up / 0.157); q.x += 0.5 * mod(floor(q.y), 2.0);
+      vec2 e = fract(q) - 0.5;
+      float fine_ = 1.0 - smoothstep(0.25, 0.8, max(fwidth(q.x), fwidth(q.y))), lot = h2(floor(q));
+      c *= 1.0 - fine_ * 0.45 * smoothstep(0.10, 0.30, 0.38 * (4.0 * e.x * e.x) - e.y - 0.32 + 0.20) * step(e.y, 0.0);
+      c *= mix(1.0, 0.86 + 0.28 * lot, fine_);
+      n = normalize(n + fine_ * 0.10 * vec3(lot - 0.5, h2(floor(q) + 7.0) - 0.5, h2(floor(q) + 13.0) - 0.5));
+      c = mix(c, c * 0.72, 0.5 * smoothstep(0.55, 0.15, vSky));
+      gloss = 0.16 + 0.20 * uWet; tight = 60.0;
+    #endif
     } else if (vKind > 13.5) {
       c = vec3(0.70, 0.76, 0.80) * (0.75 + 0.5 * n2(vec2(length(vL.xz) * 22.0 - uSkyT * 9.0, vL.y * 9.0)));
       gloss = 0.35; tight = 60.0;
@@ -177,8 +239,8 @@ const FRAG = /* glsl */`
     float vis = mapShadow(vW, n).x;
     vec3 lit = c * realLight(n, vis, open);
     // After dark the front and the spires stand in floodlight from the square: warm, from below, spent towards the top.
-    vec3 lamp = vec3(1.0, 0.74, 0.44) * uNight * (0.10 + 0.30 * max(0.0, dot(n, normalize(vec3(-0.80, -0.30, 0.10))))) * (0.45 + 0.55 * open)
-      * (0.35 + 0.65 * smoothstep(0.0, 45.0, vL.y)) * (1.0 - 0.45 * smoothstep(60.0, 105.0, vL.y)) * (vL.x > -16.0 ? 1.0 : 0.35);
+    vec3 lamp = vec3(1.0, 0.74, 0.44) * uNight * (0.10 + 0.30 * max(0.0, dot(SQUARE > 1.0 ? m : n, normalize(FLOOD)))) * (0.45 + 0.55 * open)
+      * (0.35 + 0.65 * smoothstep(0.0, 45.0, vL.y + SQUARE * 5.0)) * (1.0 - 0.45 * smoothstep(LAMPED, 105.0, vL.y)) * (vL.x > -16.0 || SQUARE > 1.0 ? 1.0 : 0.35);
     if (uPillar > 0.5) lamp = vec3(1.0, 0.80, 0.54) * uNight * (0.16 + 0.34 * clamp(0.55 - 0.75 * n.y, 0.0, 1.0)) * (0.4 + 0.6 * open) * (1.0 - 0.35 * smoothstep(6.0, 15.0, vL.y));
     lit += c * lamp * 0.95;
     lit += c * shine;
@@ -242,19 +304,21 @@ export async function loadStone(THREE, material, url, unit = UNIT) {
   return new THREE.Mesh(g, material);
 }
 
-export async function makeCathedral({ THREE, uniforms, year, invalidate = () => {}, base = 'models/' }) {
-  const material = stoneMaterial(THREE, uniforms), own = material.uniforms;
-  const load = async name => {
-    const mesh = await loadStone(THREE, material, `${base}${name}.bin.gz`);
-    mesh.name = name;
+// A church that stands in place of the city model's blank block: its light mesh, and the full one for whoever comes near.
+// at: where it stands (as CATHEDRAL); slot: which of uGone's places tells the walls that its block is to go.
+export async function makeChurch({ THREE, uniforms, material, year, at, name, slot, invalidate = () => {}, base = 'models/' }) {
+  const own = material.uniforms;
+  const load = async file => {
+    const mesh = await loadStone(THREE, material, `${base}${file}.bin.gz`);
+    mesh.name = file;
     group.add(mesh);
     return mesh;
   };
-  const group = new THREE.Group(), middle = new THREE.Vector3(CATHEDRAL.x + 30, 45, CATHEDRAL.z + 8);
-  group.name = 'cathedral';
-  group.position.set(CATHEDRAL.x, 0, CATHEDRAL.z);
-  group.rotation.y = Math.atan2(-CATHEDRAL.front[1], CATHEDRAL.front[0]);
-  const far = await load('cathedral');
+  const group = new THREE.Group(), middle = new THREE.Vector3(at.x + at.middle[0], at.middle[1], at.z + at.middle[2]);
+  group.name = name;
+  group.position.set(at.x, 0, at.z);
+  group.rotation.y = Math.atan2(-at.front[1], at.front[0]);
+  const far = await load(name);
   far.layers.enable(STILL_LAYER);                          // the light one casts the shadows of both (web/real.js)
   let close = null, asked = false;
   return {
@@ -263,13 +327,13 @@ export async function makeCathedral({ THREE, uniforms, year, invalidate = () => 
     step(camera, gid, hours, fine = true) {
       const u = uniforms, s = u.uReal.value === 1 && gid >= 0 ? standing({ year: year(), uYear: u.uYear.value, uRise: u.uRise.value, playing: u.uPlaying.value > 0.5 }) : null;
       group.visible = !!s;
-      u.uGone.value.y = u.uReal.value === 1 ? gid : -1;
+      u.uGone.value[slot] = u.uReal.value === 1 ? gid : -1;
       if (!s) return;
-      group.position.y = CATHEDRAL.up * u.uRelief.value + s[0];
+      group.position.y = at.up * u.uRelief.value + s[0];
       group.scale.y = s[1];
       own.uHands.value.fromArray(hands(hours));
-      const by = fine && camera.position.distanceTo(middle) < NEAR;
-      if (by && !asked) { asked = true; load('cathedral-near').then(m => { close = m; invalidate(); }).catch(() => {}); }
+      const by = fine && camera.position.distanceTo(middle) < at.near;
+      if (by && !asked) { asked = true; load(`${name}-near`).then(m => { close = m; invalidate(); }).catch(() => {}); }
       if (close) close.visible = by;
       if (by && close) far.layers.disable(0); else far.layers.enable(0);
     },
@@ -277,3 +341,5 @@ export async function makeCathedral({ THREE, uniforms, year, invalidate = () => 
     get near() { return !!close?.visible; },
   };
 }
+
+export const makeCathedral = o => makeChurch({ ...o, material: stoneMaterial(o.THREE, o.uniforms), at: CATHEDRAL, name: 'cathedral', slot: 'y' });

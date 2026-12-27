@@ -88,6 +88,8 @@ export const SHADOWMAP_GLSL = /* glsl */`
       up = p.y - uSkyAt.w - s.b;
     }
     lampOn = s.a * cover * mix(1.0, 0.62, out_) * (1.0 - smoothstep(3.5, 11.0, up));
+    // A roof has no lamp over it, and at its edge the map's own softness must not give it the street's.
+    if (lampOn > 0.0 && out_ < 0.5) lampOn *= smoothstep(0.0, 0.03, texelFetch(uSkyMap, ivec2(uv * vec2(textureSize(uSkyMap, 0))), 0).a) * (1.0 - smoothstep(4.0, 5.5, up));
     float open = mix(s.r, s.g, clamp(up / ${SKY_STEP.toFixed(1)}, 0.0, 1.0));
     open = mix(open, 1.0, smoothstep(12.0, 34.0, up));
     open *= 1.0 - 0.6 * smoothstep(1.2, 3.0, -up) * (1.0 - out_);      // under a roof
