@@ -94,12 +94,13 @@ const FRAG = /* glsl */`
   in vec3 vN, vW, vL;
   in float vSky;
   flat in float vKind;
+  ${PIT_GLSL}
   out vec4 o;
   float h2(vec2 p) { vec3 q = fract(p.xyx * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
   float n2(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(h2(i), h2(i + vec2(1, 0)), f.x), mix(h2(i + vec2(0, 1)), h2(i + vec2(1, 1)), f.x), f.y); }
   float line(float x, float w) { float f = fwidth(x); return (1.0 - smoothstep(w, w + f * 1.5, 0.5 - abs(fract(x) - 0.5))) * (1.0 - smoothstep(0.25, 0.7, f)); }
   void main() {
-    vec3 n = normalize(vN), eye = vW - cameraPosition, dir = normalize(eye), c;
+    vec3 eye = vW - cameraPosition, n = dot(vN, vN) > 0.01 ? normalize(vN) : normalize(cross(dFdx(eye), dFdy(eye))), dir = normalize(eye), c;
     float d = length(eye), near = 1.0 - smoothstep(12.0, 60.0, d), gloss = 0.0, tight = 40.0, metal = 0.0;
     float open = vSky * vSky * 0.75 + vSky * 0.25;
     if (vKind > 5.5) {
@@ -110,6 +111,31 @@ const FRAG = /* glsl */`
       else if (vKind < 8.5) { c = mix(vec3(0.115, 0.205, 0.170), vec3(0.215, 0.330, 0.275), stain); gloss = 0.05; }
       else if (vKind < 9.5) { c = vec3(0.150, 0.158, 0.165) * (0.75 + 0.5 * stain); gloss = 0.10; tight = 24.0; }
       else if (vKind < 10.5) { c = vec3(0.560, 0.360, 0.100); gloss = 0.45; tight = 50.0; metal = 1.0; }
+      else if (vKind > 14.5) {
+        // Cut blocks of pale granite, four rows to a low wall, dark in the joints.
+        vec2 t = normalize(vec2(-n.z, n.x) + 1e-5);
+        float along = dot(vW.xz, t), row = vL.y / 0.12, block = along / 0.24 + 0.5 * mod(floor(row), 2.0);
+        bool top = n.y > 0.6;
+        c = vec3(0.300, 0.290, 0.275) * (0.80 + 0.30 * stain) * (top ? 1.0 : 0.80 + 0.40 * h2(vec2(floor(block), floor(row)))) * mix(1.0, 0.82 + 0.36 * h2(floor((vL.xz + vL.yy) * 170.0)), near);
+        if (!top) c *= 1.0 - 0.55 * max(line(row, 0.05), line(block, 0.03));
+        gloss = 0.03;
+      }
+      else if (vKind > 13.5) {
+        // The city in bronze: brown where hands and rain keep it bare, green in its streets and yards.
+        float old = n2(vL.xz * 9.0) * 0.6 + n2(vL.xz * 41.0) * 0.4;
+        c = mix(vec3(0.062, 0.036, 0.025), vec3(0.150, 0.082, 0.050), old * (0.35 + 0.65 * vSky));
+        c = mix(c, vec3(0.095, 0.150, 0.125), (1.0 - smoothstep(0.35, 0.85, vSky)) * 0.55 * smoothstep(0.3, 0.7, n2(vL.xz * 23.0 + 7.0)) + 0.25 * smoothstep(0.62, 0.8, old));
+        gloss = 0.16 + 0.10 * old; tight = 16.0; metal = 0.6;
+      }
+      else if (vKind > 12.5) { c = vec3(0.600, 0.560, 0.470) * (0.86 + 0.16 * stain); gloss = 0.10; tight = 30.0; }
+      else if (vKind > 11.5) {
+        // Red granite, polished: blocks a good metre high, each its own shade, a dark joint, and grains to be seen close to.
+        float along = abs(n.x) > 0.7 ? vW.z : vW.x, course = vL.y / 1.24 + 0.15, brick = along / 2.2 + 0.5 * mod(floor(course), 2.0);
+        c = vec3(0.190, 0.082, 0.060) * (0.86 + 0.28 * h2(vec2(floor(brick), floor(course)) + 7.0)) * (0.90 + 0.2 * stain) * mix(1.0, 0.70 + 0.60 * h2(floor((vL.xy + vL.zz * 1.3) * 130.0)), near);
+        if (abs(n.y) < 0.6) c *= 1.0 - 0.5 * max(line(course, 0.006), line(brick, 0.003));
+        gloss = 0.09; tight = 260.0;
+        n = normalize(n + 0.012 * (vec3(h2(vec2(floor(brick), floor(course)) + 1.0), h2(vec2(floor(brick), floor(course)) + 2.0), h2(vec2(floor(brick), floor(course)) + 3.0)) - 0.5));
+      }
       else { c = vec3(0.020, 0.024, 0.028); gloss = 0.85; tight = 300.0; }
     } else if (vKind < 0.5) {
       // Bronze gone dark in the weather: green where the rain stands, rubbed to a shine where it runs.
@@ -130,10 +156,10 @@ const FRAG = /* glsl */`
       // Granite: speckled, laid in long blocks up the steps and in wedges round the basin, dark where the wind drops the spray.
       float r = length(vL.xz), a = atan(vL.z, vL.x);
       vec3 q = floor(vL * 150.0);
-      c = vec3(0.262, 0.240, 0.222) * (0.80 + 0.36 * n2(vL.xz * 1.7 + 4.0)) * mix(1.0, 0.84 + 0.32 * h2(q.xy + q.zz * 1.7), near);
+      c = vec3(0.345, 0.322, 0.297) * (0.80 + 0.36 * n2(vL.xz * 1.7 + 4.0)) * mix(1.0, 0.84 + 0.32 * h2(q.xy + q.zz * 1.7), near);
       if (vL.y < ${(-DEEP + 0.02).toFixed(2)}) c *= 1.0 - 0.5 * max(max(line(a / 0.2617994, 0.004 * 9.0 / max(r, 1.0)), line((r - 3.95) / 40.0 + 0.5 - 0.5, 0.0003)), line((r - 5.35) / 40.0, 0.0003));
       else if (r > 5.0) { float s = max(abs(vL.x), abs(vL.z)) > (abs(vL.x) + abs(vL.z)) * 0.70710678 ? (abs(vL.x) > abs(vL.z) ? vL.z : vL.x) : (vL.x * sign(vL.z) - vL.z * sign(vL.x)) * 0.7071; c *= 1.0 - 0.42 * line(s / 1.45 + 0.25, 0.006); }
-      float splash = smoothstep(3.9, 2.4, r + 1.6 * n2(vL.xz * 1.3) - 0.5 * vL.x * 0.3) * step(r, 4.4);
+      float splash = smoothstep(4.4, 2.9, r + 1.6 * n2(vL.xz * 1.3) - 0.5 * vL.x * 0.3) * step(r, 4.9);
       c *= 1.0 - 0.42 * max(splash, uWet);
       gloss = 0.03 + 0.10 * max(splash, uWet); tight = 60.0;
     } else if (vKind < 3.5) {
@@ -144,7 +170,7 @@ const FRAG = /* glsl */`
       vec2 chop = (vec2(n2(vL.xz * 6.0 + vec2(t * 0.9, -t * 0.7)), n2(vL.zx * 6.0 + vec2(-t * 0.8, t * 0.6))) - 0.5) * 0.10;
       n = normalize(vec3(out2.x * ring + chop.x, 1.0, out2.y * ring + chop.y));
       float bright = pow(n2(vL.xz * 7.0 + vec2(t * 0.5, t * 0.3)) * n2(vL.zx * 9.0 - t * 0.4), 1.5);
-      c = mix(vec3(0.105, 0.190, 0.172), vec3(0.200, 0.320, 0.292), bright + 0.5 * smoothstep(1.2, 0.35, r));
+      c = mix(vec3(0.135, 0.285, 0.250), vec3(0.260, 0.450, 0.400), bright + 0.5 * smoothstep(1.2, 0.35, r));
       c = mix(c, vec3(0.62, 0.70, 0.70), smoothstep(0.75, 0.3, r + 0.25 * n2(vL.xz * 9.0 - t)));
       gloss = 1.0; tight = 220.0;
     } else if (vKind < 4.5) {
@@ -152,7 +178,11 @@ const FRAG = /* glsl */`
     } else {
       c = vec3(0.80, 0.85, 0.86) * (0.72 + 0.4 * n2(vL.xy * 22.0 + vec2(uNow * 5.0, -uNow * 9.0))); gloss = 0.1; tight = 20.0;
     }
-    float vis = mapShadow(vW, n).x;
+    // The maps of sun and sky know the ground as closed: in the pit they are asked at its edge, and whether the sun gets down
+    // there is told by where its way out crosses the edge.
+    bool pit = uPit.z > 0.0 && vL.y < 0.02 && overPit(vW.xz);
+    float vis = mapShadow(pit ? vW - vec3(0.0, vL.y - 0.05, 0.0) : vW, pit && n.y < 0.5 ? vec3(0.0, 1.0, 0.0) : n).x;
+    if (pit) vis *= overPit(vW.xz + uSun.xz / max(uSun.y, 0.05) * -vL.y) ? 1.0 : 0.0;
     if (uSnow > 0.0 && (vKind < 2.5 || (vKind > 3.5 && vKind < 4.5) || vKind > 5.5)) c = mix(c, vec3(0.84, 0.87, 0.92), uSnow * smoothstep(0.35, 0.8, n.y) * smoothstep(0.2, 0.6, vSky) * (0.55 + 0.4 * n2(vW.xz * 1.9)));
     vec3 lit = c * realLight(n, vis, open);
     vec3 m = reflect(dir, n);
@@ -168,25 +198,33 @@ const FRAG = /* glsl */`
   }
 `;
 
+// The one material of blender/trg.py's files, for others who carry them (web/parks.js).
+export const cast = ({ THREE, uniforms }) => new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, uniforms, vertexShader: VERT, fragmentShader: FRAG, side: THREE.DoubleSide });
+// unit: how many of the file's steps a metre has.
+export function pieceOf(THREE, m, material, unit = 1000) {
+  const n = m.pos.length / 4, g = new THREE.BufferGeometry(), xyz = new Float32Array(3 * n), kind = new Float32Array(n);
+  for (let i = 0; i < n; i++) { for (let k = 0; k < 3; k++) xyz[3 * i + k] = m.pos[4 * i + k] / unit; kind[i] = m.pos[4 * i + 3]; }
+  g.setAttribute('position', new THREE.BufferAttribute(xyz, 3));
+  g.setAttribute('aKind', new THREE.BufferAttribute(kind, 1));
+  g.setAttribute('aDir', new THREE.BufferAttribute(m.dir, 4, true));
+  g.setIndex(new THREE.BufferAttribute(m.idx, 1));
+  g.computeBoundingSphere();
+  const mesh = new THREE.Mesh(g, material);
+  mesh.layers.enable(STILL_LAYER);                         // it casts a shadow (web/real.js)
+  return mesh;
+}
+
 export async function makeTrg({ THREE, uniforms, surfaceAt, base = 'models/' }) {
   const res = await steady(`${base}trg.bin.gz`);
   if (!res.ok) throw new Error(`trg.bin.gz: ${res.status}`);
   const { ban, well, houses } = parseTrg(await gunzip(await res.arrayBuffer()));
-  const material = new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, uniforms, vertexShader: VERT, fragmentShader: FRAG, side: THREE.DoubleSide });
+  const material = cast({ THREE, uniforms });
   const group = new THREE.Group();
   group.name = 'trg';
   const make = (m, at, turned = true) => {
-    const n = m.pos.length / 4, g = new THREE.BufferGeometry(), xyz = new Float32Array(3 * n), kind = new Float32Array(n);
-    for (let i = 0; i < n; i++) { for (let k = 0; k < 3; k++) xyz[3 * i + k] = m.pos[4 * i + k] / 1000; kind[i] = m.pos[4 * i + 3]; }
-    g.setAttribute('position', new THREE.BufferAttribute(xyz, 3));
-    g.setAttribute('aKind', new THREE.BufferAttribute(kind, 1));
-    g.setAttribute('aDir', new THREE.BufferAttribute(m.dir, 4, true));
-    g.setIndex(new THREE.BufferAttribute(m.idx, 1));
-    g.computeBoundingSphere();
-    const mesh = new THREE.Mesh(g, material);
+    const mesh = pieceOf(THREE, m, material);
     if (turned) mesh.rotation.y = Math.atan2(-FRONT[1], FRONT[0]);
     mesh.position.set(at.x, 0, at.z);
-    mesh.layers.enable(STILL_LAYER);                       // both cast shadows (web/real.js)
     group.add(mesh);
     return mesh;
   };

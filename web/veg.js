@@ -16,7 +16,7 @@ export { gunzip } from './gz.js';
 import { REAL_GLSL, SHADOWMAP_GLSL, STILL_LAYER } from './real.js';
 import { CLIPMAP_GLSL } from './ortho-clipmap.js';
 import { makeTrees, KINDS, LEAF_GLSL, VIEWS } from './trees.js';
-import { makeCanopy } from './canopy.js';
+import { makeCanopy, parseCrowns } from './canopy.js';
 
 // The trees' seasons (#33): the crown keeps the look's own colour and takes a hue shift on top, month by month. Every
 // tint's Rec. 709 luminance is at or above 1, so a season can never darken the picture — the picture gate holds mean
@@ -104,6 +104,12 @@ export function offTheRoad(loaded, moved) {
   return { ...loaded, trees: stay(trees, 3), scales: stay(loaded.scales, 1), items: stay(loaded.items, 1) };
 }
 
+// Each tree's display scale from the crown the city's picture shows (pipeline/s25_trees.py: its radius in 10 cm, 0 where
+// none is seen), a tree of 1 being 9.5 m high; null where the file does not fit these trees.
+export const TALL = 9.5;
+export const scaleOf = (i, crown) => (crown ? (3.2 + 0.235 * crown) / TALL * (0.94 + ((i * 7) % 11) * 0.012) : 0.88 + ((i * 7) % 11) * 0.028);
+export const crownScales = (crowns, n) => (crowns?.length === n ? Float32Array.from(crowns, (c, i) => scaleOf(i, c)) : null);
+
 // DataTexture bytes remain authored sRGB even though THREE.Color's working values are linear. getHex converts
 // the shaded working colour back to display bytes; sampling the sRGB-tagged texture then decodes it exactly once.
 export function srgbLut(THREE, classes, palette, shade = 1) {
@@ -115,8 +121,9 @@ export function srgbLut(THREE, classes, palette, shade = 1) {
   return lut;
 }
 
-export async function makeVeg({ THREE, renderer = null, base, scene, uniforms, on = true, config = null, surfaceAt = null, small = false, compiled = async () => {}, moved = null }) {
-  const loaded = offTheRoad(await loadVegetationData(base, config, surfaceAt), moved);
+export async function makeVeg({ THREE, renderer = null, base, scene, uniforms, on = true, config = null, surfaceAt = null, small = false, compiled = async () => {}, moved = null, crowns = null, single = null }) {
+  const [all, seen, lone] = await Promise.all([loadVegetationData(base, config, surfaceAt), crowns, single]);
+  const loaded = offTheRoad({ ...all, scales: crownScales(seen, all.trees.length / 3) ?? all.scales }, moved);
   const { meta, trees, scales: packedScales, mask } = loaded;
   const nTrees = trees.length / 3;
   const m = meta.green.mask;
@@ -312,7 +319,7 @@ export async function makeVeg({ THREE, renderer = null, base, scene, uniforms, o
   for (let j = 0; j < nTrees; j++) {
     const i = order[j];
     offsets.set(trees.subarray(i * 3, i * 3 + 3), j * 3);
-    scales[j] = packedScales ? packedScales[i] : 0.88 + ((i * 7) % 11) * 0.028; // v2's persisted display scale
+    scales[j] = packedScales ? packedScales[i] : scaleOf(i, 0);
     const h = 0.86 + ((i * 13) % 17) * 0.0125;          // ... and the same per-tree hue
     colors[j * 3] = h; colors[j * 3 + 1] = h * 1.04; colors[j * 3 + 2] = h * 0.92;
     phases[j] = ((i * 2654435761) % 1000) / 1000;
@@ -327,7 +334,7 @@ export async function makeVeg({ THREE, renderer = null, base, scene, uniforms, o
     geo.setAttribute('uv', plane.getAttribute('uv'));
     for (const [name, all, size] of [['iOffset', offsets, 3], ['iScale', scales, 1], ['iColor', colors, 3], ['iPhase', phases, 1]]) geo.setAttribute(name, new THREE.InstancedBufferAttribute(all.subarray(a * size, b * size), size));
     geo.instanceCount = b - a;
-    geo.boundingSphere = box.expandByScalar(12).getBoundingSphere(new THREE.Sphere());
+    geo.boundingSphere = box.expandByScalar(24).getBoundingSphere(new THREE.Sphere());
     const quads = new THREE.Mesh(geo, treeMat);
     quads.name = 'trees';
     quads.layers.enable(STILL_LAYER);     // it casts a shadow (web/real.js)
@@ -335,7 +342,7 @@ export async function makeVeg({ THREE, renderer = null, base, scene, uniforms, o
     a = b;
   }
   // The woods and parks between the mapped trees, in the real look.
-  const canopy = surfaceAt ? makeCanopy({ THREE, mask, m, classes, mapped: offsets, surfaceAt, cap: small ? 6000 : 16000,
+  const canopy = surfaceAt ? makeCanopy({ THREE, mask, m, classes, mapped: offsets, surfaceAt, scaleOf, crown: lone ? parseCrowns(lone, m) : undefined, cap: small ? 6000 : 16000,
     material: treeMaterial({ ...treeMat.uniforms, uNearAt: { value: new THREE.Vector4(0, 0, 0, 0) } }) }) : null;
   if (canopy) group.add(canopy.mesh);
 

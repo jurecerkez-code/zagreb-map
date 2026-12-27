@@ -306,7 +306,24 @@ def lettering(lines):
 
 # ---------- Mandusevac ----------
 RIM, LEDGE, FLOOR_R, DEEP = 7.10, 6.30, 5.50, 0.92             # the octagon's reach at the pavement, at the ledge; the round floor
+FULL = 0.335                                                  # the water over the floor
 SPAN = math.tan(math.pi / 8)
+
+
+def turn_out(stone):
+    """Every face of the pit towards who looks at it: treads and floor up, walls to the middle, the basin's outside and the
+    coping's edge away from it. The light goes by which way a face looks."""
+    for i, q in enumerate(stone.f):
+        p = [Vector(stone.v[k]) for k in q]
+        n = sum(((p[k] - p[0]).cross(p[k + 1] - p[0]) for k in range(1, len(p) - 1)), Vector())
+        c = sum(p, Vector()) / len(p)
+        r = math.hypot(c.x, c.y)
+        if abs(n.z) > 0.6 * n.length:
+            good = n.z > 0
+        else:
+            good = (n.x * c.x + n.y * c.y > 0) == (r > RIM + 0.45 or 2.55 < r < 3.2)
+        if not good:
+            stone.f[i] = q[::-1]
 
 
 def well(stone, water, iron, foam):
@@ -348,14 +365,15 @@ def well(stone, water, iron, foam):
         stone.add([at(RIM, -o0, -DEEP), at(RIM, o0, -DEEP), at(o1, o1 * SPAN, -DEEP), at(o1, -o1 * SPAN, -DEEP)], [(0, 1, 2, 3)])
     seg = 56
     ring = lambda r, z: [(r * math.cos(math.tau * j / seg), r * math.sin(math.tau * j / seg), z) for j in range(seg)]  # noqa: E731
-    # the basin: a footing, a gutter, and a rim as round as a tyre
-    prof = [(2.62, -0.02), (2.60, 0.05), (2.44, 0.07), (2.36, 0.07), (2.34, 0.16), (2.31, 0.26), (2.24, 0.335), (2.14, 0.365), (2.03, 0.350), (1.95, 0.29), (1.92, 0.20), (1.92, -0.05), (0.01, -0.06)]
+    # the basin: a footing, a gutter, and a rim as round as a tyre, the water nearly at its top
+    prof = [(3.12, -0.02), (3.10, 0.05), (2.94, 0.07), (2.86, 0.07), (2.85, 0.17), (2.80, 0.29), (2.70, 0.375), (2.57, 0.405), (2.45, 0.385), (2.37, 0.32), (2.34, 0.22), (2.34, -0.05), (0.01, -0.06)]
     stone.grid([ring(r, z - DEEP) for r, z in prof], cap=False)
-    water.add([*ring(1.95, 0.265 - DEEP), (0, 0, 0.265 - DEEP)], [(j, (j + 1) % seg, seg) for j in range(seg)])
+    turn_out(stone)
+    water.add([*ring(2.38, FULL - DEEP), (0, 0, FULL - DEEP)], [(j, (j + 1) % seg, seg) for j in range(seg)])
     # the spring in the middle: a hand-high mound and the water thrown up out of it
     jet = lambda r, z, k: [(r * (1 + 0.16 * math.sin(3 * a + 1.7 * k) + 0.10 * math.sin(5 * a - k)) * math.cos(a), r * math.sin(a) * (1 + 0.12 * math.cos(4 * a + k)), z)  # noqa: E731
                            for a in (math.tau * j / 14 for j in range(14))]
-    foam.grid([jet(r, z + 0.265 - DEEP, k) for k, (r, z) in enumerate(((0.20, -0.01), (0.185, 0.05), (0.165, 0.12), (0.145, 0.22), (0.120, 0.33), (0.085, 0.43), (0.045, 0.50), (0.008, 0.54)))], cap=False)
+    foam.grid([jet(r, z + FULL - DEEP, k) for k, (r, z) in enumerate(((0.20, -0.01), (0.185, 0.05), (0.165, 0.12), (0.145, 0.22), (0.120, 0.33), (0.085, 0.43), (0.045, 0.50), (0.008, 0.54)))], cap=False)
     # posts and chains round it, open where the steps are
     r1 = (RIM + 0.42) / math.cos(math.pi / 8)
     posts = [turn[k] @ Vector((r1 * math.cos(math.pi / 8), r1 * math.sin(math.pi / 8) * s, 0)) for k in range(8) for s in (-1, 1)][::1]
@@ -622,7 +640,7 @@ LOOK = {BRONZE: ((0.022, 0.030, 0.027), 0.42, 0.7), STONE: ((0.030, 0.030, 0.031
         GILT: ((0.75, 0.48, 0.12), 0.35, 0.8), PANE: ((0.03, 0.035, 0.04), 0.1, 0.0)}
 
 
-def preview(folder, meshes):
+def preview(folder, meshes, views=None):
     for i, (p, n, sky, kind, tri) in enumerate(meshes):
         me = bpy.data.meshes.new("shown")
         me.from_pydata([tuple(q) for q in p], [], [tuple(t) for t in tri])
@@ -655,7 +673,7 @@ def preview(folder, meshes):
     scene.camera, scene.render.engine = cam, "CYCLES"
     scene.cycles.samples, scene.cycles.use_denoising = 24, False
     scene.view_settings.view_transform = "Standard"
-    for name, eye, at, lens, size in (("ban-side", (7.5, -18, 1.7), (0.4, 0, 5.4), 38, (900, 1000)), ("ban-front", (13, -8, 1.7), (0.3, 0, 5.6), 38, (900, 1000)),
+    for name, eye, at, lens, size in views or (("ban-side", (7.5, -18, 1.7), (0.4, 0, 5.4), 38, (900, 1000)), ("ban-front", (13, -8, 1.7), (0.3, 0, 5.6), 38, (900, 1000)),
                                       ("ban-close", (5.6, -11.0, 7.6), (0.5, 0, 8.1), 42, (1000, 1000)), ("well", (31.2, 2.0, 1.65), (40, 0, -0.6), 26, (1200, 800)),
                                       ("houses", (55, -24, 8.5), (82.5, 1.5, 20.3), 52, (1500, 1000)), ("bay", (70, -20, 12), (76.5, 1.0, 17.5), 62, (900, 1100))):
         cam.location = eye

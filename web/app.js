@@ -22,6 +22,7 @@ import { makeCafes } from './cafe.js';
 import { makeDolac } from './dolac.js';
 import { makeFurniture, parseFurniture } from './furniture.js';
 import { makeTrg, onSquare, BAN, WELL, PIT_GLSL } from './trg.js';
+import { makeParks, boxesUnder } from './parks.js';
 import { makeCathedral, CATHEDRAL } from './cathedral.js';
 import { makeMarko, MARKO } from './marko.js';
 import { makeColumn, COLUMN } from './maria.js';
@@ -88,7 +89,7 @@ import { ERA_GLSL, FACADE_GLSL, SKIN_GLSL } from './facade.js';
 import { makePosterPass, posterInks, posterColours, posterYear, nearestIndex } from './poster.js';
 import { DISPLAY_FOG_GLSL, syncDisplaySky } from './display-fog.js';
 import { REAL_GLSL, SHADOWMAP_GLSL, realUniforms, setDaylight, daylight, makeSunShadows, makeSkyMap, STILL_LAYER, HOUSE_LAYER, MOVER_LAYER } from './real.js';
-import { STREET_GLSL, UNDER_CARPET_GLSL, carpetUniforms, makeCarpet, loadStreet, withRails } from './carpet.js';
+import { STREET_GLSL, UNDER_CARPET_GLSL, carpetUniforms, makeCarpet, parseSquares, loadStreet, withRails } from './carpet.js';
 import { STYLE_GLSL, WALLS_GLSL, wallUniforms, loadFacades, loadShops, markLooks, markStoreys, readLooks } from './walls.js';
 import { makeStartupQueue, buildInfoAllowed } from './startup-load.js';
 import { makeMapUpdateMonitor, makeMapUpdateChip } from './cache-update.js';
@@ -807,7 +808,7 @@ const uniforms = {
   uLast: { value: new THREE.Vector3() },           // the film's last wave: where it starts, and 1 while it runs (web/fall.js)
   uTown: { value: new THREE.Vector4() }, uTownMap: { value: null },   // the film's meadows, where no building stands yet (web/fall.js)
   // the boxes and the ground that the modelled square and churches replace (web/trg.js, web/cathedral.js, web/marko.js)
-  uGone: { value: new THREE.Vector3(-1, -1, -1) }, uPit: { value: new THREE.Vector3() },
+  uGone: { value: new THREE.Vector3(-1, -1, -1) }, uGoneToo: { value: new THREE.Vector3(-1, -1, -1) }, uPit: { value: new THREE.Vector3() },
   uBlind: { value: 0 },
   uFogColor: { value: col(THEME.sky) },
   // #24: display-space partner to the working colour. syncDisplaySky updates both sky paths.
@@ -958,7 +959,7 @@ const WAVE_GLSL = /* glsl */`
 
 const VERT = /* glsl */`
   uniform float uReal;
-  uniform vec3 uGone;
+  uniform vec3 uGone, uGoneToo;
   in float bld;
   in float wall;         // half-signed length of this vertex's wall in decimetres: -L at its left end, +L at its right
   uniform sampler2D uAttr;
@@ -1040,6 +1041,7 @@ const VERT = /* glsl */`
     #ifndef PICK
       gone = gone || abs(a.w - uGone.y) < 0.5 || abs(a.w - uGone.z) < 0.5;       // a click still finds the block a church's model stands for
     #endif
+    gone = gone || abs(a.w - uGoneToo.x) < 0.5 || abs(a.w - uGoneToo.y) < 0.5 || abs(a.w - uGoneToo.z) < 0.5;
     if (uReal > 0.5 && gone) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
     #ifdef FAINT
       // During a story (web/scene-player.js): only what the story's year hides (built later, or "Year unknown"), at
@@ -1483,6 +1485,7 @@ async function loadMonuments() {
     streets: { nearestStreet: (x, z) => roads?.nearestStreet?.(x, z) } });
   monuments.setOn(monumentsOn);
   if (trg) monuments.cede(trg.stands);
+  if (parks) monuments.cede(parks.stands);
   if (column) monuments.cede([COLUMN.id], COLUMN.tall);
   monuments.place();
   await compiled(monuments.group);
@@ -5132,7 +5135,7 @@ scene.add(sky.mesh);
 // Plaster, stone and glass under the light over Zagreb now, or the colours of the periods: uReal dissolves between the
 // two. The facades' atlas (200 KB) is fetched the first time it is asked for.
 const REAL_KEY = 'zagreb-real';
-let realWant = 0, facadesAsked = false, marko = null, dolac = null, cafes = null, trg = null, banBox = -1, cathedral = null, column = null, churchBox = -1;
+let realWant = 0, facadesAsked = false, marko = null, dolac = null, cafes = null, trg = null, parks = null, banBox = -1, cathedral = null, column = null, churchBox = -1;
 const realOn = () => realWant === 1;
 // The map opens as the city is, unless the visitor last looked at it by year or the address asks for something that
 // only the coloured map shows. ?real=1 and ?real=0 say it outright.
@@ -5206,6 +5209,18 @@ function clockTime() {
   }
   return clockHours;
 }
+// King Tomislav, the music pavilion and the bronze model of the city (web/parks.js), in place of the city model's boxes.
+async function loadParks() {
+  parks = await makeParks({ THREE, uniforms, surfaceAt, yearMax: config.yearMax, invalidate: () => arrive(300),
+    small: STREETS ? () => fetchGz(`${STREETS}model.bin.gz`) : null });
+  parks.group.traverse(m => m.layers.enable(SOLID_LAYER));
+  await compiled(parks.group, 'both');
+  scene.add(parks.group);
+  monuments?.cede(parks.stands);
+  arrive(300);
+}
+let parkBoxes = null;
+const boxesOfParks = () => (parkBoxes ??= attrs ? boxesUnder(attrs, config.stats.buildings, config.attrStride) : null) ?? [];
 // The city model's box under the ban: the low building that stands where he does, once the attributes tell.
 function boxOfBan() {
   if (banBox < 0 && attrs) {
@@ -5232,7 +5247,7 @@ function setReal(on, { remember = true, now = false } = {}) {
       dolac = makeDolac({ THREE, uniforms }); compiled(dolac.mesh, 'both').then(() => { scene.add(dolac.mesh); arrive(300); });
       if (STREETS) { cafes = makeCafes({ THREE, uniforms, surfaceAt, tables: cafeTables }); compiled(cafes.mesh, 'both').then(() => { scene.add(cafes.mesh); arrive(300); }); }
     }).catch(optional('The looks')),
-    loadTrg().catch(optional('The square')), loadCathedral().catch(optional('The cathedral')), loadMarko().catch(optional('St Mark’s')), loadColumn().catch(optional('The column'))]));
+    loadTrg().catch(optional('The square')), loadCathedral().catch(optional('The cathedral')), loadMarko().catch(optional('St Mark’s')), loadColumn().catch(optional('The column')), loadParks().catch(optional('The parks'))]));
   }
   if (now || calm.matches) uniforms.uReal.value = realWant;
   document.body.classList.toggle('real', realOn());
@@ -5283,11 +5298,15 @@ const skyMap = makeSkyMap({ THREE, renderer, scene, uniforms, size: () => (quali
   before() { tilesAsDepth(); groundDrawn = terrainMeshes.map(m => m.material); for (const m of terrainMeshes) m.material = m.userData.pick ?? m.material; },
   after() { tilesAsDrawn(); terrainMeshes.forEach((m, i) => { m.material = groundDrawn[i]; }); } });
 const shadowAt = new THREE.Vector3();
-let carpet = null;
+let carpet = null, squaresAsked = false;
 function layCarpet() {
   const dist = ride ? 0 : camera.position.distanceTo(controls.target);
   if (uniforms.uReal.value < 1 || dist > 1300 || !roads?.ways) { carpet?.off(); return; }
   carpet ??= makeCarpet({ THREE, renderer, uniforms, ways: roads.ways, pts: roads.points, size: phone.matches ? 1024 : 2048 });
+  if (STREETS && !squaresAsked) {
+    squaresAsked = true;
+    fetchGz(`${STREETS}squares.bin.gz`).then(b => { carpet.pave(parseSquares(b)); arrive(300); }).catch(optional('The squares'));
+  }
   const at = ride ? camera.position : controls.target;
   carpet.update(at.x, at.z, ride ? 130 : THREE.MathUtils.clamp(dist * 1.15, 130, 1400));
 }
@@ -5333,7 +5352,7 @@ function castShadows() {
   // Buildings that fall bring their shadows along where the machine can afford it (the sky's map follows more slowly).
   const falls = playing || uniforms.uLast.value.z > 0.5, quick = falls && uniforms.uReal.value > 0.5 && frameRate(frameMs) > 40;
   const settle = falls ? Math.floor(performance.now() / 700) : performance.now() < dirtyUntil ? Math.floor(performance.now() / 500) : 0;
-  const key = `${meshes.length},${meshes.reduce((n, m) => n + m.visible, 0)},${uniforms.uYear.value | 0},${uniforms.uForce.value},${uniforms.uGone.value.toArray()},${uniforms.uMode.value},${uRelief.value},${uniforms.uMask.value.join('')},${veg ? 1 : 0},${settle && !ride ? settle : 's'}`;
+  const key = `${meshes.length},${meshes.reduce((n, m) => n + m.visible, 0)},${uniforms.uYear.value | 0},${uniforms.uForce.value},${uniforms.uGone.value.toArray()},${uniforms.uGoneToo.value.toArray()},${uniforms.uMode.value},${uRelief.value},${uniforms.uMask.value.join('')},${veg ? 1 : 0},${settle && !ride ? settle : 's'}`;
   const lit = roads?.lampsAt(uniforms.uReal.value > 0.5, dist);
   if (uniforms.uReal.value > 0) skyMap.draw({ centre: shadowAt, radius: ride ? 240 : THREE.MathUtils.clamp(dist * 0.9, 240, 3600),
     lamps: uniforms.uNight.value > 0.5 ? lit ?? [] : null, key: `${key},${terrainMeshes.length},${uniforms.uNight.value},${roads ? 1 : 0}` });
@@ -5397,6 +5416,8 @@ performance.mark('veg-start');
 async function loadTrees() {
   try {
     const v = await makeVeg({ THREE, renderer, compiled, base: DATA, scene, uniforms, config, surfaceAt, small: phone.matches, moved: (await streetsIn)?.trees,
+      crowns: STREETS ? fetchGz(`${STREETS}trees.bin.gz`).then(b => new Uint8Array(b)).catch(e => (optional('The trees’ sizes')(e), null)) : null,
+      single: STREETS ? fetchGz(`${STREETS}canopy.bin.gz`).catch(e => (optional('The crowns of the picture')(e), null)) : null,
       on: new URLSearchParams(location.search).get('veg') !== '0' });
     performance.measure('veg', 'veg-start');
     veg = v; paveSquare();
@@ -5602,6 +5623,7 @@ function drawScene() {
   castShadows();
   dolac?.step(camera); cafes?.step(camera); stepFurniture();
   trg?.step(camera, boxOfBan());
+  parks?.step(camera, boxesOfParks());
   cathedral?.step(camera, boxOfChurch(), clockTime(), !quality.lite);
   marko?.step(camera, attrs ? MARKO.gid : -1, clockTime(), !quality.lite);
   column?.step(camera, renderer.domElement.clientHeight / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))), !quality.lite);

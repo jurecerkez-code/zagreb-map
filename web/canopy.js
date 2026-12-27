@@ -10,8 +10,9 @@ export const GARDEN = 255;                     // the class of a cell no map cal
 const hash = (i, k) => { const s = Math.sin(i * 12.9898 + k * 78.233) * 43758.5453; return s - Math.floor(s); };
 
 // The cells of the mask within `reach` of (x, z) that take a tree, nearest first, `cap` at most: [cell, class] pairs in one
-// flat array. mask: a byte a cell, 0 or 1 + the class; m: { w, h, cell, x0, z0 }; taken(cell): a mapped tree is there.
-export function woodCells({ mask, m, classes, x, z, reach, cap, taken = () => false, garden = null }) {
+// flat array. mask: a byte a cell, 0 or 1 + the class; m: { w, h, cell, x0, z0 }; taken(cell): a mapped tree is there; crown(cell): what the
+// picture shows (parseCrowns), of which `share` are planted, the wide ones first, so that the cap reaches as far as the view.
+export function woodCells({ mask, m, classes, x, z, reach, cap, taken = () => false, garden = null, crown = () => undefined, share = 1 }) {
   const per = classes.map(c => PER[c] ?? 0), ci = Math.round((x - m.x0) / m.cell), cj = Math.round((z - m.z0) / m.cell), n = Math.ceil(reach / m.cell), out = [];
   const at = (i, j) => (i < 0 || j < 0 || i >= m.w || j >= m.h ? 0 : mask[j * m.w + i]);
   // ring by ring, so that a full house leaves out the farthest
@@ -20,6 +21,12 @@ export function woodCells({ mask, m, classes, x, z, reach, cap, taken = () => fa
       const s = Math.floor(k / (2 * r || 1)), t = k % (2 * r || 1);
       const i = ci + (s === 0 ? -r + t : s === 1 ? r : s === 2 ? r - t : -r), j = cj + (s === 0 ? -r : s === 1 ? -r + t : s === 2 ? r : r - t);
       const v = at(i, j), cell = j * m.w + i;
+      if (i < 0 || j < 0 || i >= m.w || j >= m.h) continue;
+      const seen = crown(cell);
+      if (seen !== undefined) {                            // the picture knows: a tree where it shows one, none where not
+        if (seen && hash(cell, 1) < share * (0.5 + seen.r / 8)) out.push(cell, v ? v - 1 : GARDEN);
+        continue;
+      }
       if (!v && garden && i >= 0 && j >= 0 && i < m.w && j < m.h) {
         if (hash(cell, 1) < 0.62 * garden(cell) && !taken(cell)) out.push(cell, GARDEN);
         continue;
@@ -30,6 +37,24 @@ export function woodCells({ mask, m, classes, x, z, reach, cap, taken = () => fa
     }
   }
   return out;
+}
+
+// What the City's picture shows of single crowns round the centre (pipeline/s27_squares.py canopy.bin.gz). at(cell) of the
+// mask: undefined where it was not read, null where no tree stands, else { x, z, r }, the crown's middle and radius.
+export function parseCrowns(buf, m) {
+  const v = new DataView(buf);
+  if (v.getUint32(0, true) !== 0x31504e43) throw new Error('not the crowns');        // 'CNP1'
+  const [i0, j0, w, h] = [4, 8, 12, 16].map(o => v.getInt32(o, true));
+  if (buf.byteLength !== 20 + 2 * w * h) throw new Error(`the crowns are ${buf.byteLength} bytes`);
+  const wide = new Uint8Array(buf, 20, w * h), where = new Uint8Array(buf, 20 + w * h, w * h);
+  return cell => {
+    const i = cell % m.w - i0, j = Math.floor(cell / m.w) - j0;
+    if (i < 0 || j < 0 || i >= w || j >= h) return undefined;
+    const k = j * w + i, r = wide[k];
+    if (r === 255) return undefined;
+    if (!r) return null;
+    return { x: m.x0 + (cell % m.w - 0.5 + ((where[k] & 15) + 0.5) / 16) * m.cell, z: m.z0 + (Math.floor(cell / m.w) - 0.5 + ((where[k] >> 4) + 0.5) / 16) * m.cell, r: r / 10 };
+  };
 }
 
 // How much of the ground is garden where the photograph's 40 m mean is (r, g, b), roofs and streets mixed in: red where
@@ -53,7 +78,7 @@ export function streetCells(ways, pts, m) {
 }
 
 // mapped: Float32Array of [x, y, z] a mapped tree; material: the one the mapped trees are drawn with, in the real look.
-export function makeCanopy({ THREE, mask, m, classes, mapped, material, surfaceAt, cap = 16000 }) {
+export function makeCanopy({ THREE, mask, m, classes, mapped, material, surfaceAt, cap = 16000, crown = () => undefined, scaleOf = null }) {
   const plane = new THREE.PlaneGeometry(1, 1), g = new THREE.InstancedBufferGeometry();
   g.index = plane.index;
   g.setAttribute('position', plane.getAttribute('position')); g.setAttribute('uv', plane.getAttribute('uv'));
@@ -77,10 +102,10 @@ export function makeCanopy({ THREE, mask, m, classes, mapped, material, surfaceA
       const reach = Math.min(3400, Math.max(700, dist * 1.7));
       if (last && Math.hypot(x - last.x, z - last.z) < last.reach * 0.22 && reach < last.reach * 1.35 && reach > last.reach * 0.55) return;
       last = { x, z, reach };
-      const cells = woodCells({ mask, m, classes, x, z, reach, cap, taken: c => taken.has(c), garden }), n = cells.length / 2;
+      const cells = woodCells({ mask, m, classes, x, z, reach, cap, taken: c => taken.has(c), garden, crown, share: Math.max(1e-3, Math.min(2, cap / (0.55 * Math.PI * (reach / m.cell) ** 2))) }), n = cells.length / 2;
       for (let k = 0; k < n; k++) {
-        const cell = cells[2 * k], v = cells[2 * k + 1], px = m.x0 + (cell % m.w + 0.8 * (hash(cell, 2) - 0.5)) * m.cell, pz = m.z0 + (Math.floor(cell / m.w) + 0.8 * (hash(cell, 3) - 0.5)) * m.cell;
-        const s = (v === GARDEN ? 0.62 : tall[v]) * (0.8 + 0.4 * hash(cell, 4)), h = 0.86 + 0.2 * hash(cell, 5);
+        const cell = cells[2 * k], v = cells[2 * k + 1], seen = crown(cell), px = seen ? seen.x : m.x0 + (cell % m.w + 0.8 * (hash(cell, 2) - 0.5)) * m.cell, pz = seen ? seen.z : m.z0 + (Math.floor(cell / m.w) + 0.8 * (hash(cell, 3) - 0.5)) * m.cell;
+        const s = seen && scaleOf ? scaleOf(cell, seen.r * 10) : (v === GARDEN ? 0.62 : tall[v]) * (0.8 + 0.4 * hash(cell, 4)), h = 0.86 + 0.2 * hash(cell, 5);
         off.array[3 * k] = px; off.array[3 * k + 1] = surfaceAt(px, pz); off.array[3 * k + 2] = pz;
         scale.array[k] = s; phase.array[k] = hash(cell, 6);
         colour.array[3 * k] = h; colour.array[3 * k + 1] = h * 1.04; colour.array[3 * k + 2] = h * 0.92;

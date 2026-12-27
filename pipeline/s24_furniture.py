@@ -36,6 +36,9 @@ STEP = 0.05
 REACH = 25_000                             # metres from the main square: past it the real street is not drawn in detail
 
 
+SPRING = (60.51, 14.06, 9.0)               # Manduševac: x, z and how far its posts and chains reach (web/trg.js WELL)
+
+
 def tags(row: dict) -> dict:
     return dict(row["source_tags"] or [])
 
@@ -241,6 +244,8 @@ def main(argv=None):
             held[2] |= t.get("recycling:glass_bottles") == "yes"
             put(off_road(c, 1.0), f[0], RECYCLING, sum(1 << k for k, v in enumerate(held if any(held) else [1, 1, 0]) if v), 0.6)
         elif cls in ("hedge", "fence") and g.geom_type in ("LineString", "Polygon"):
+            if np.hypot(*(c - SPRING[:2])) < SPRING[2]:        # Manduševac's chains, which its own model has (blender/trg.py)
+                continue
             line = g if g.geom_type == "LineString" else g.exterior
             # Through a gate it is open: what lies on a carriageway or in a house goes.
             near, inside = road_tree.query(line, predicate="intersects"), solid_tree.query(line, predicate="intersects")

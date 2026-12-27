@@ -19,6 +19,7 @@ export const GAUGE = 1.0;         // Zagreb's trams run on metre gauge
 export const RANGE = { road: 4, walk: 12, rail: 2, paint: 1 };   // metres one channel spans
 const CELL = 200, FLOATS = 8;
 const KIND = { road: 0, walk: 1, rail: 2, dash: 3, zebra: 4 };
+const LAWN = 0.25;               // the paint channel's value on a lawn: any paint is over it
 const DRIVE = 3;                  // metres: a way in to a yard or a garage lies level with the pavement it crosses, with no kerbs of its own
 
 // The mapped ways and tracks newer than they are ([x, z, …] each), as one set of ways and points.
@@ -200,6 +201,11 @@ export const STREET_GLSL = /* glsl */`
     vec2 g = (f * abs(f) * 1.9 + (vec2(wHash(id + 11.0), wHash(id + 23.0)) - 0.5) * 0.22) * seen * (1.0 - joint) * (1.0 - smoothstep(12.0, 60.0, d));
     return Stuff(c, g.x * A + g.y * vec2(A.y, -A.x), mix(0.62, 0.92, joint * seen));
   }
+  // A town's grass: worn and dry in patches, never one green.
+  vec3 turfAt(vec2 p) {
+    float worn = 0.45 * wNoise(p / 23.0) + 0.35 * wNoise(p / 5.3 + 3.0) + 0.20 * wNoise(p / 1.1);
+    return mix(vec3(0.044, 0.064, 0.020), vec3(0.098, 0.099, 0.046), smoothstep(0.25, 0.80, worn)) * 0.95;
+  }
   // The street at p over the bare ground c, lit. eye: from the camera to p.
   vec3 realStreet(vec3 c, vec3 p, vec3 n, float vis, vec3 eye) {
     float d = length(eye);
@@ -210,7 +216,10 @@ export const STREET_GLSL = /* glsl */`
     float track = (1.0 - T.b) * ${RANGE.rail.toFixed(1)}, paint = (T.a - 0.5) * ${RANGE.paint.toFixed(1)};
     float fR = clamp(fwidth(road), 0.004, 0.5), fW = clamp(fwidth(walk), 0.004, 0.5), fT = clamp(fwidth(track), 0.003, 1.0), fP = clamp(fwidth(paint), 0.004, 0.5);
     float mid = 1.0 - smoothstep(40.0, 260.0, d), near = 1.0 - smoothstep(25.0, 90.0, d);
-    float green = max(turfHere, smoothstep(0.0, 0.05, c.g - max(c.r, c.b)));
+    // A lawn drawn to its own outline: grass whatever the 16 m mask says, up to its edge.
+    float plot = smoothstep(${(LAWN * 0.25).toFixed(3)}, ${(LAWN * 0.75).toFixed(3)}, T.a) * (1.0 - smoothstep(${(LAWN * 1.2).toFixed(3)}, ${(LAWN * 1.4).toFixed(3)}, T.a));
+    c = mix(c, turfAt(p.xz), plot * (1.0 - turfHere));
+    float green = max(max(turfHere, plot), smoothstep(0.0, 0.05, c.g - max(c.r, c.b)));
     float blot = wNoise(p.xz / 3.1), wide = wNoise(p.xz / 14.0);
     float out_ = length(p.xz);
     // Bare town ground beside a pavement is paved too, up to the walls; grass stays grass.
@@ -228,10 +237,16 @@ export const STREET_GLSL = /* glsl */`
     if (cobbled) sett = setts(onMark, dirt, d);
     // The pavement.
     float granite = 1.0 - smoothstep(${(GRANITE_R - 30).toFixed(1)}, ${(GRANITE_R + 30).toFixed(1)}, out_ + 60.0 * (wide - 0.5));
+    float sandy = step(abs(p.x - mix(78.0, 110.0, clamp((p.z - 180.0) / 280.0, 0.0, 1.0))), 43.0) * step(196.0, p.z) * step(p.z, 846.0), close_ = 1.0 - smoothstep(5.0, 26.0, d);
     if (onWalk > 0.01) {
       Stuff w = Stuff(vec3(0.205, 0.202, 0.196) * mix(0.90, 1.10, wide), vec2(0.0), 0.88);
       if (cobbled) w = sett;
-      else if (granite > 0.5) {
+      else if (sandy > 0.5) {
+        // The walks of the parks from Zrinjevac to the station: rolled gravel, pale in the City's photograph, darker where it is trodden.
+        float grain = wHash(floor(p.xz * 95.0)), clump = wNoise(p.xz * 21.0);
+        w = Stuff(vec3(0.300, 0.272, 0.232) * mix(0.86, 1.12, wide * 0.5 + blot * 0.5), (vec2(wHash(floor(p.xz * 95.0) + 5.0), wHash(floor(p.xz * 95.0) + 9.0)) - 0.5) * 0.22 * close_, 0.95);
+        w.c *= mix(1.0, (0.70 + 0.60 * grain) * (0.90 + 0.20 * clump), close_);
+      } else if (granite > 0.5) {
         vec2 sl = vec2(p.x * 0.940 + p.z * 0.342, p.z * 0.940 - p.x * 0.342) / vec2(${SLAB.map(v => v.toFixed(2)).join(', ')});
         sl.x += 0.5 * mod(floor(sl.y), 2.0) + 0.21 * wHash(vec2(floor(sl.y), 3.0));
         vec2 id = floor(sl), f = fract(sl), side = step(0.5, f), e = (0.5 - abs(f - 0.5)) * vec2(${SLAB.map(v => v.toFixed(2)).join(', ')}), w2 = max(vec2(length(vec2(dx.x, dy.x)), length(vec2(dx.y, dy.y))), 1e-4);
@@ -422,6 +437,43 @@ const FRAG = /* glsl */`
   }
 `;
 
+// The paved squares and the town's lawns (pipeline/s27_squares.py squares.bin.gz) as polygons: { lawn, rings: [Float32Array
+// of x, z in metres: the outline, then its holes], box }.
+export function parseSquares(buf) {
+  const v = new DataView(buf);
+  if (v.getUint32(0, true) !== 0x31525153) throw new Error('not the squares');       // 'SQR1'
+  const r = v.getUint32(4, true), n = v.getUint32(8, true), o = 12 + Math.ceil(r / 4) * 4, out = [];
+  if (buf.byteLength !== o + 4 * r + 8 * n) throw new Error(`the squares are ${buf.byteLength} bytes`);
+  const kind = new Uint8Array(buf, 12, r), size = new Uint32Array(buf, o, r), dx = new Int32Array(buf, o + 4 * r, n), dz = new Int32Array(buf, o + 4 * r + 4 * n, n);
+  let x = 0, z = 0;
+  for (let i = 0, k = 0; i < r; i++) {
+    const ring = new Float32Array(2 * size[i]), box = [Infinity, Infinity, -Infinity, -Infinity];
+    for (let j = 0; j < size[i]; j++, k++) {
+      x += dx[k]; z += dz[k];
+      const a = ring[2 * j] = x / 100, b = ring[2 * j + 1] = z / 100;
+      if (a < box[0]) box[0] = a; if (b < box[1]) box[1] = b; if (a > box[2]) box[2] = a; if (b > box[3]) box[3] = b;
+    }
+    if (kind[i] === 2) out.at(-1).rings.push(ring); else out.push({ lawn: kind[i] === 1, rings: [ring], box });
+  }
+  return out;
+}
+// Those that reach into the window: triangles as corners [x, z, 1 for a lawn], and the squares' outlines as street pieces.
+// triangles(rings) cuts one up, once: corner numbers through all its rings.
+export function areaPieces(areas, x, z, R, triangles) {
+  const near = areas.filter(({ box: b }) => b[2] > x - R && b[0] < x + R && b[3] > z - R && b[1] < z + R), edges = [];
+  let n = 0;
+  for (const a of near) { a.idx ??= triangles(a.rings); n += a.idx.length; }
+  const corners = new Float32Array(3 * n);
+  let o = 0;
+  for (const { rings, idx, lawn } of near) {
+    const all = rings.length === 1 ? rings[0] : Float32Array.from(rings.flatMap(q => [...q]));
+    for (const i of idx) { corners[o++] = all[2 * i]; corners[o++] = all[2 * i + 1]; corners[o++] = lawn ? 1 : 0; }
+    if (lawn) continue;
+    for (const q of rings) for (let i = 0, j = q.length - 2; i < q.length; j = i, i += 2) edges.push(q[j], q[j + 1], q[i], q[i + 1], 0, KIND.walk, 0, 0);
+  }
+  return { corners, edges };
+}
+
 // The texture's owner. update() draws the window again when the eye has left its middle or the view has changed size.
 export function makeCarpet({ THREE, renderer, uniforms, ways, pts, size = 2048 }) {
   const cells = indexWays(ways, pts);
@@ -438,10 +490,33 @@ export function makeCarpet({ THREE, renderer, uniforms, ways, pts, size = 2048 }
   const mesh = new THREE.Mesh(geometry, material);
   mesh.frustumCulled = false;
   scene.add(mesh);
+  // The squares: paved all over, as the pavements are, and soft along their outline (the pieces above, of no width). The
+  // lawns: a mark in the paint's channel, below any paint (LAWN).
+  let areas = null;
+  const triangles = rings => {
+    const flat = rings.map(q => Array.from({ length: q.length / 2 }, (_, i) => new THREE.Vector2(q[2 * i], q[2 * i + 1])));
+    return THREE.ShapeUtils.triangulateShape(flat[0], flat.slice(1)).flat();
+  };
+  const ground = new THREE.BufferGeometry(), fill = new THREE.Mesh(ground, new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, uniforms: { uAt: at },
+    vertexShader: 'precision highp float; in vec3 p; uniform vec3 uAt; flat out float vLawn; void main() { vLawn = p.z; gl_Position = vec4((p.xy - uAt.xy) / uAt.z, 0.0, 1.0); }',
+    fragmentShader: `precision highp float; flat in float vLawn; out vec4 o; void main() { o = vLawn > 0.5 ? vec4(0.0, 0.0, 0.0, ${LAWN.toFixed(2)}) : vec4(0.0, 0.62, 0.0, 0.0); }`,
+    depthTest: false, depthWrite: false, side: THREE.DoubleSide, transparent: true,
+    blending: THREE.CustomBlending, blendEquation: THREE.MaxEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor }));
+  fill.frustumCulled = false; fill.visible = false;
+  scene.add(fill);
   const last = { x: NaN, z: NaN, R: 0 }, clear = new THREE.Color();
   let buffer = null;
   function draw(x, z, R) {
-    const data = streetPieces(ways, pts, cells, x, z, R, { paint: R < 420 });
+    let data = streetPieces(ways, pts, cells, x, z, R, { paint: R < 420 });
+    if (areas) {
+      const { corners, edges } = areaPieces(areas, x, z, R, triangles), both = new Float32Array(data.length + edges.length);
+      both.set(data); both.set(edges, data.length);
+      data = both;
+      ground.dispose();
+      ground.setAttribute('p', new THREE.BufferAttribute(corners, 3));
+      ground.setDrawRange(0, corners.length / 3);
+      fill.visible = corners.length > 0;
+    }
     const n = data.length / FLOATS;
     if (!buffer || buffer.count < n) {
       geometry.dispose();
@@ -461,7 +536,7 @@ export function makeCarpet({ THREE, renderer, uniforms, ways, pts, size = 2048 }
     renderer.setRenderTarget(target);
     renderer.setClearColor(0x000000, 0);
     renderer.clear(true, false, false);
-    if (n) renderer.render(scene, camera);
+    if (n || fill.visible) renderer.render(scene, camera);
     renderer.setRenderTarget(old);
     renderer.setClearColor(clear, alpha);
     uniforms.uCar.value = target.texture;
@@ -475,7 +550,8 @@ export function makeCarpet({ THREE, renderer, uniforms, ways, pts, size = 2048 }
       uniforms.uCarOn.value = 1;
     },
     off() { uniforms.uCarOn.value = 0; },
+    pave(list) { areas = list; last.x = NaN; },
     get state() { return { ...last, pieces: geometry.instanceCount }; },
-    dispose() { target.dispose(); geometry.dispose(); material.dispose(); },
+    dispose() { target.dispose(); geometry.dispose(); material.dispose(); ground.dispose(); fill.material.dispose(); },
   };
 }

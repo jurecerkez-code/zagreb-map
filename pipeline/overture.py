@@ -22,6 +22,8 @@ WANT = {
     "segment": ("transportation", ["id", "geometry", "subtype", "class", "subclass", "road_flags", "level_rules", "access_restrictions"]),
     "building": ("buildings", ["id", "geometry", "sources", "class"]),
     "land_use": ("base", ["id", "geometry", "class"]),
+    # the trees one by one, with their kinds and sizes where somebody wrote them down
+    "land": ("base", ["id", "geometry", "subtype", "class", "names", "source_tags"]),
     # what stands in the streets: tram platforms, shelters, benches, lamps, statues
     "infrastructure": ("base", ["id", "geometry", "subtype", "class", "names", "surface", "height", "source_tags"]),
 }
