@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { ShapeUtils, Vector2 } from '../vendor/three.core.js';
+import { DataUtils, ShapeUtils, Vector2 } from '../vendor/three.core.js';
 import {
   CLS, FADE_MAX_M, FETCH_TIMEOUT_MS, LOD_TOL, WORKER_TIMEOUT_MS, askWorker, chunkIndices, chunkVertices, cutFactor,
   edgeMesh, fadeAtGrid, fadeField, fadeWidth, heightTexture, levelAt, makeGround, parsePolygons, parseTerrain, waterMesh, wallMesh,
@@ -378,6 +378,9 @@ test('the worker builds every mesh from the two files and refuses water that doe
   assert.ok(m.edge.idx.length > 0 && m.water.idx.length > 0 && m.walls.idx.length > 0);
   assert.ok(m.edge.groups.length >= 1 && m.walls.groups.length >= 1);
   assert.ok(m.chunks.every(c => c.hMin <= c.hMax) && m.edge.groups.every(g => 'hMin' in g) && m.walls.groups.every(g => 'hMin' in g));
+  // the hills of the shadow walk: the same heights in half floats, a quarter of a metre off at the most under 512 m
+  assert.equal(m.hills.length, m.tex.length / 2);
+  m.hills.forEach((h, k) => assert.ok(Math.abs(DataUtils.fromHalfFloat(h) - m.tex[2 * k]) <= 0.25, `node ${k}`));
   const buffers = transferables(m);
   assert.equal(new Set(buffers).size, buffers.length);    // each transferred once
   // every buffer in the message is transferred, and nothing else

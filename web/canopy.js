@@ -89,10 +89,8 @@ export function makeCanopy({ THREE, mask, m, classes, mapped, material, surfaceA
       for (const a of [off, scale, colour, phase]) { a.clearUpdateRanges(); a.addUpdateRange(0, n * a.itemSize); a.needsUpdate = true; }
       mesh.visible = n > 0;
     },
-    // What the gardens are read from, once it is all in: the city's heights (decimetres, on the mask's own grid), the
-    // photograph's means ({ w, h, rgba, x0, z0, cell }) and the streets.
-    gardens({ heights, photo, ways, pts, groundAt }) {
-      if (heights.length !== m.w * m.h) return;
+    // What the gardens are read from, once it is all in: the photograph's means ({ w, h, rgba, x0, z0, cell }) and the streets.
+    gardens({ photo, ways, pts }) {
       const street = streetCells(ways, pts, m), known = new Map();
       garden = cell => {
         if (known.has(cell)) return known.get(cell);
@@ -101,7 +99,6 @@ export function makeCanopy({ THREE, mask, m, classes, mapped, material, surfaceA
         let share = 0;
         if (i >= 0 && j >= 0 && i < photo.w && j < photo.h && !street[cell] && photo.rgba[o + 3] > 127) {
           share = gardenShare(photo.rgba[o], photo.rgba[o + 1], photo.rgba[o + 2]);
-          if (share > 0 && heights[cell] / 10 > groundAt(x, z) + 2.5) share = 0;      // a house stands there
         }
         known.set(cell, share);
         return share;

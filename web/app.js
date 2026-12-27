@@ -101,7 +101,7 @@ const looks = createLooks();
 // Noncritical city work waits for the reveal, with each idle job registered once.
 const afterReveal = makeStartupQueue({
   // The trams come early: the first thing the page offers is a ride on one.
-  order: ['looksOfReal', 'restPacks', 'terrain', 'attributes', 'trams', 'roads', 'trees', 'foto', 'cityHeight', 'monuments', 'facts', 'funicular', 'tour'],
+  order: ['looksOfReal', 'restPacks', 'terrain', 'attributes', 'trams', 'roads', 'trees', 'foto', 'monuments', 'facts', 'funicular', 'tour'],
   idle: () => new Promise(resolve => {
     if ('requestIdleCallback' in window) requestIdleCallback(resolve, { timeout: 1500 });
     else setTimeout(resolve, 0);
@@ -795,9 +795,9 @@ const uniforms = {
   // rebuilt per look. uVegN/uVegOrigin/uVegCell place it in world xz; alpha 0 means "no mapped green here".
   uVegTex: { value: null }, uVegN: { value: new THREE.Vector2(1, 1) }, uVegOrigin: { value: new THREE.Vector2(0, 0) },
   uVegCell: { value: 16 }, uVegOn: { value: 0 }, uLeafy: { value: 1 },   // uLeafy: how green the woods are, by the season
-  // The shadow height field (pipeline/s08_zagreb_height.py) and the night flag.
+  // The hills that cast the sun's shadows (terrain-worker.js), and the night flag.
   uHgt: { value: null }, uHgtN: { value: new THREE.Vector2(1, 1) }, uHgtO: { value: new THREE.Vector2(0, 0) },
-  uHgtCell: { value: 16 }, uHgtOn: { value: 0 }, uNight: { value: 0 },
+  uHgtCell: { value: 40 }, uHgtOn: { value: 0 }, uNight: { value: 0 },
   uHgtShow: { value: QUERY.get('hgtshow') === '1' ? 1 : 0 },   // ?hgtshow=1 paints the height field itself
   uFoto: { value: 0 },
   uFotoGround: { value: 0 },      // Foto's ground too, or the look's land (?fotoground=0)
@@ -1114,18 +1114,16 @@ const VERT = /* glsl */`
   }
 `;
 
-// #24: the city's height field casts shadows on every lit surface, not just on the ground. The roof
-// has to clear its own height before a blocker counts; walls keep a metre of numerical ground clearance.
+// #24: the hills cast shadows on every lit surface, not just on the ground; the houses' own are the shadow map's.
 const SHADOW_GLSL = /* glsl */`
   ${SHADOWMAP_GLSL}
   uniform sampler2D uHgt;
   uniform vec2 uHgtN, uHgtO;
   uniform float uHgtCell, uHgtOn;
-  float cityHeight(vec2 xz) {
+  float hillAt(vec2 xz) {
     vec2 uv = (xz - uHgtO) / (uHgtCell * uHgtN);
     if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return -500.0;
-    vec4 s = texture(uHgt, uv);
-    return (s.r * 65280.0 + s.g * 255.0) * 0.1;
+    return texture(uHgt, uv).r;
   }
   float fieldShadow(vec3 p) {
     if (uHgtOn < 0.5 || uNight > 0.5) return 1.0;
@@ -1135,7 +1133,7 @@ const SHADOW_GLSL = /* glsl */`
     float rise = uSun.y / horizontal;
     float t = 10.0;
     for (int i = 0; i < 20; i++) {
-      if (cityHeight(p.xz + dir * t) > p.y + t * rise + 1.5) return 0.0;
+      if (hillAt(p.xz + dir * t) > p.y + t * rise + 1.5) return 0.0;
       t += 14.0 + float(i) * 6.0;
     }
     return 1.0;
@@ -1475,47 +1473,13 @@ function setSunModeDirection(mode) {
 }
 setSunModeDirection(SUN_MODE);
 
-// gzip in transit, inflated in the browser: 12.8 MB of uint16 becomes 4.9 MB over the wire and 0.23 MB of mask
-// becomes 231 KB (pipeline/s08_zagreb_height.py, s07_zagreb_veg.py). DecompressionStream, no library.
-async function gunzip(buf) {
-  return new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
-}
-
-// The city's height field (pipeline/s08_zagreb_height.py), for the sun's shadows: the tallest thing in each 16 m cell,
-// the ground or a roof. Two bytes per cell, nearest sampled: exact at a cell's edge, which is all a shadow walk needs.
 // The gardens between the houses (web/canopy.js) are read from four things that come in at different times.
-const landIn = { heights: null, photo: null };
+const landIn = { photo: null };
 function plantGardens() {
-  if (!veg || !roads?.ways || !landIn.heights || !landIn.photo) return;
-  veg.gardens({ heights: landIn.heights, photo: landIn.photo, ways: roads.ways, pts: roads.points, groundAt: (x, z) => ground.surfaceAt(x, z, 1, uCutK.value) });
+  if (!veg || !roads?.ways || !landIn.photo) return;
+  veg.gardens({ photo: landIn.photo, ways: roads.ways, pts: roads.points });
   arrive(300);
 }
-async function loadCityHeight() {
-  const [meta, buf] = await Promise.all([
-    getJson(`${DATA}city_height.json`),
-    fetch(`${DATA}city_height.bin.gz`).then(r => r.arrayBuffer()).then(gunzip),
-  ]);
-  const dm = new Uint16Array(buf);                       // decimetres, little endian
-  const rgba = new Uint8Array(dm.length * 4);
-  for (let i = 0, o = 0; i < dm.length; i++, o += 4) {
-    rgba[o] = dm[i] >> 8;
-    rgba[o + 1] = dm[i] & 255;
-    rgba[o + 3] = 255;
-  }
-  const texture = new THREE.DataTexture(rgba, meta.w, meta.h, THREE.RGBAFormat, THREE.UnsignedByteType);
-  texture.minFilter = texture.magFilter = THREE.NearestFilter;
-  texture.needsUpdate = true;
-  uniforms.uHgt.value = texture;
-  uniforms.uHgtN.value.set(meta.w, meta.h);
-  uniforms.uHgtO.value.set(meta.x0, meta.z0);
-  uniforms.uHgtCell.value = meta.cell;
-  uniforms.uHgtOn.value = QUERY.get('shadows') === '0' ? 0 : 1;
-  sunState.height = meta;
-  landIn.heights = dm;
-  plantGardens();
-}
-
-
 
 // The sun's mode: golden (a fixed golden hour, 38° up, azimuth 225° — the default city most visitors see), live (the
 // moment they arrive, refreshed every minute), day (noon on the current date) or night (the sun down, the city lit
@@ -2119,7 +2083,7 @@ const TERRAIN_FRAG = /* glsl */`
         // out first: GROUND_SUN is the orthophoto's sun measured in the light model's units.
         c *= lighting(nG, lit) / ${glf(GROUND_SUN)};
         c = weatherGround(c, vWorld.xz);
-        if (uHgtShow > 0.5) c = vec3(clamp(cityHeight(vWorld.xz) / 120.0, 0.0, 1.0), clamp(cityHeight(vWorld.xz) / 40.0, 0.0, 1.0), 0.15);
+        if (uHgtShow > 0.5) c = vec3(clamp(hillAt(vWorld.xz) / 120.0, 0.0, 1.0), clamp(hillAt(vWorld.xz) / 40.0, 0.0, 1.0), 0.15);
       } else if (uKind < 1.5) {
         vec3 n = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
         #ifdef KERB
@@ -2301,6 +2265,15 @@ async function loadTerrain(base) {
   uniforms.uGridO.value.set(g.x0, g.z0);
   uniforms.uGridN.value.set(g.nx, g.nz);
   uniforms.uCell.value = g.cell;
+  // What the shadow walk reads: one height a node, blended by the sampler itself.
+  const hills = dataTexture(m.hills, g.nx, g.nz, THREE.RedFormat, THREE.HalfFloatType);
+  hills.magFilter = hills.minFilter = THREE.LinearFilter;
+  uniforms.uHgt.value?.dispose();
+  uniforms.uHgt.value = hills;
+  uniforms.uHgtN.value.set(g.nx, g.nz);
+  uniforms.uHgtO.value.set(g.x0 - g.cell / 2, g.z0 - g.cell / 2);
+  uniforms.uHgtCell.value = g.cell;
+  uniforms.uHgtOn.value = QUERY.get('shadows') === '0' ? 0 : 1;
   ground = makeGround({ ...g, tex: m.tex });   // the CPU reads the texture's own data: one copy of the grid
   const ground0 = terrainMaterial(GROUND_VERT, 'uLand', 0, false), ground1 = terrainMaterial(GROUND_VERT, 'uLand', 0, true);
   const add = (mesh, draw, pick, order) => {
@@ -3959,9 +3932,9 @@ function visibleCount() {
   if (shown.length) return layerCount(shown, Yf, Y);
   // The count's seed paints the total, then every redraw rewrites the span from visibleCount(). While the
   // attributes are still on the wire any count we'd compute reads 0 — an empty city, for minutes on a slow
-  // machine. The default view (every building, every year) is the one view the config can answer for, so hold
-  // its true total until real counting can start; year and period filters are untouched.
-  if (!attrTally) return config.stats?.buildings ?? 0;
+  // machine. The config can answer for the whole city, with the undated buildings or without them (a choice kept
+  // from an earlier visit), so hold that until real counting can start; year and period filters are untouched.
+  if (!attrTally) return (config.stats?.buildings ?? 0) - (unknownPref === 'hide' ? config.unknown ?? 0 : 0);
   return cityCount(attrTally, Yf, Y, i => uniforms.uMode.value !== MODE.period || maskTarget[i], unknownPref,
     { est: estShown() });
 }
@@ -5396,7 +5369,6 @@ function scheduleDeferredLayers() {
   afterReveal.add('trees', loadTrees);
   if (looks.current === 'foto') afterReveal.add('foto', loadPhotoColours);
   if (looks.current === 'foto') afterReveal.add('ortho', loadClipmap);
-  afterReveal.add('cityHeight', () => loadCityHeight().catch(optional('The shadows')));
   afterReveal.add('monuments', () => loadMonuments().catch(optional('The monuments')));
   afterReveal.add('facts', () => loadFacts().catch(optional('The history facts')));
   afterReveal.add('funicular', () => loadFunicular().catch(optional('The funicular')));

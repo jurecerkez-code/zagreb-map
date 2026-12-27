@@ -135,11 +135,10 @@ export async function makeRoads({ THREE, base, baseGrid = null, scene, surfaceAt
       ${DISPLAY_FOG_GLSL}
       varying float vU, vHalf, vCls, vDepth;
       varying vec3 vWorld;
-      float cityHeight(vec2 xz) {
+      float hillAt(vec2 xz) {
         vec2 uv = (xz - uHgtO) / (uHgtCell * uHgtN);
         if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return -500.0;
-        vec4 s = texture(uHgt, uv);
-        return (s.r * 65280.0 + s.g * 255.0) * 0.1;
+        return texture(uHgt, uv).r;
       }
       ${SHADOWMAP_GLSL}
       ${REAL_GLSL}
@@ -153,7 +152,7 @@ export async function makeRoads({ THREE, base, baseGrid = null, scene, surfaceAt
         float rise = uSun.y / horizontal;
         float t = 10.0;
         for (int i = 0; i < 20; i++) {
-          if (cityHeight(p.xz + dir * t) > p.y + t * rise + 1.5) return 0.0;
+          if (hillAt(p.xz + dir * t) > p.y + t * rise + 1.5) return 0.0;
           t += 14.0 + float(i) * 6.0;
         }
         return 1.0;
