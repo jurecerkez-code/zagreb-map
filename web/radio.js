@@ -6,8 +6,8 @@ export const STATIONS = [
   { id: 'hr1', name: 'HRT – HR 1', find: 'HRT HR 1', urls: ['https://playerservices.streamtheworld.com/api/livestream-redirect/PROGRAM1.mp3'] },
   { id: 'hr2', name: 'HRT – HR 2', find: 'HRT HR 2', urls: ['https://playerservices.streamtheworld.com/api/livestream-redirect/PROGRAM2.mp3'] },
   { id: 'otvoreni', name: 'Otvoreni', find: 'Otvoreni radio', urls: ['https://stream.otvoreni.hr/otvoreni'] },
-  { id: 'antena', name: 'Antena Zagreb', find: 'Antena Zagreb', urls: [] },
-  { id: 'extra', name: 'Extra FM', find: 'Extra FM', urls: ['https://streams.extrafm.hr:8110/;'] },
+  { id: 'antena', name: 'Antena Zagreb', find: 'Antena Zagreb', urls: ['https://audio.social3.hr/listen/antena_aac/radio'] },
+  { id: 'extra', name: 'Extra FM', find: 'Extra FM', urls: ['https://relay2.social3.hr/radio/8190/radio.mp3'] },
   { id: 'yammat', name: 'Yammat FM', find: 'Yammat', urls: ['https://stream.yammat.fm/radio/8000/yammat.mp3'] },
 ];
 export const DIRECTORY = 'https://de1.api.radio-browser.info/json/stations/search';
