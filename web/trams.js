@@ -55,6 +55,13 @@ export function runProfile(runSec, distM, P = RIDE_PROFILE) {
   return { v, ta, td, tc, at, speed };
 }
 
+// The fewest seconds a tram needs for L metres from stand to stand in a town.
+const BRISK = 50 / 3.6;
+export function quickest(L, P = RIDE_PROFILE) {
+  const inv = 1 / P.acc + 1 / P.dec, ramps = BRISK * BRISK / 2 * inv;       // metres to reach it and to brake from it
+  return L <= 0 ? 0 : L < ramps ? Math.sqrt(2 * L * inv) : L / BRISK + BRISK / 2 * inv;
+}
+
 // The dwell the profile gives a stay, never below 8 s and never above 20.
 export const dwellFor = ttStay => Math.max(RIDE_PROFILE.dwellMin, Math.min(RIDE_PROFILE.dwell, ttStay));
 
@@ -148,9 +155,9 @@ export function makeNet(trams, shapeBuf, tripBuf, stopBuf) {
   // the depot, or has arrived). Issue #26: between two stops the distance follows the ride's speed profile
   // (accelerate at 1.0 m/s², cruise at most 70 km/h, brake at 1.2 m/s², arrival unchanged), and the dwell is the
   // timetable's own clamped into 8–20 s. Where the timetable says the tram stands at a stop, it stands.
-  // Per-call dwell gates, with the issue's dwell rule baked in: every stop stands between 8 and 20 seconds
-  // (dwellFor), never below 8; a shorter timetable stand is taken whole, a longer one capped, and the slip lands
-  // downstream (never an arrival before its own time; a 5 s stand at 8 means this trip runs 3 s late).
+  // Every stop stands between 8 and 20 seconds (dwellFor), and the timetable gives most of them none. Those seconds come
+  // off the ride to the next stop, so a tram is there when the timetable says; only a ride that would then be faster than
+  // a tram goes through a town (BRISK) arrives late, and the rides after it win that back.
   const runsOf = t => {
     if (!runsOf._cache) runsOf._cache = new Map();
     let runs = runsOf._cache.get(t);
@@ -159,15 +166,11 @@ export function makeNet(trams, shapeBuf, tripBuf, stopBuf) {
     const n = stopStart[t + 1] - stopStart[t];
     if (!n) { runsOf._cache.set(t, runs); return runs; }
     const c0 = stopStart[t] * 5, last = c0 + (n - 1) * 5;
-    let slip = 0;   // the trip's lateness so far: each stop's effective departure carries it forward
     const calls = [];
     for (let c = c0; c <= last; c += 5) {
-      const arr = stops[c + 1] + slip;
-      const arrEff = Math.max(arr, stops[c + 1]);
-      const dwellEff = dwellFor(stops[c + 2] - stops[c + 1]);
-      const dep = arrEff + dwellEff;
-      slip = Math.max(slip, dep - stops[c + 2]);   // a clamp never makes the depart earlier than it was
-      calls.push({ arr: arrEff, dep, d: stops[c + 3] / 100 });
+      const d = stops[c + 3] / 100, was = calls[calls.length - 1];
+      const arr = was ? Math.max(stops[c + 1], was.dep + quickest(d - was.d)) : stops[c + 1];
+      calls.push({ arr, dep: arr + dwellFor(stops[c + 2] - stops[c + 1]), d });
     }
     for (let i = 0; i + 1 < calls.length; i++) {
       const dep = calls[i].dep, arr = calls[i + 1].arr;
@@ -189,7 +192,6 @@ export function makeNet(trams, shapeBuf, tripBuf, stopBuf) {
     const runs = runsOf(t);
     let d;
     if (sec <= stops[first + 1]) d = stops[first + 3] / 100;
-    else if (sec >= stops[last + 1]) d = stops[last + 3] / 100;
     else {
       const run = runs.find(r => sec < r.arr);
       if (!run) d = stops[last + 3] / 100;
@@ -308,8 +310,30 @@ export function makeNet(trams, shapeBuf, tripBuf, stopBuf) {
 // between their middles, and lets it go on when the first has left. list: { trip, d, x, z, heading } each, changed in
 // place (and `held`, the metres it waits behind its own time); place(trip, d) puts a tram on its track; state is kept
 // between calls. No tram ever rolls back or leaps: it stands until its place is free, then catches up at CATCH m/s.
-export const GAP = 35.5, CATCH = 15;
-export const spacing = () => ({ behind: new Map(), last: new Map() });
+//
+// That rule knows a queue on one straight track. Where two tracks join, cross or bend, the trams themselves are asked:
+// ELEVEN points along each, and if any two come closer than TOUCH (two tracks lie 3 m apart) the one that runs in with its
+// nose stands back until it is clear of the other.
+export const GAP = 35.5, CATCH = 15, TOUCH = 2.4;
+const ELEVEN = 11, HALF = 15.5;
+export const bodyOf = (place, trip, d) => Array.from({ length: ELEVEN }, (_, i) => place(trip, Math.max(0, d + HALF - i * 2 * HALF / (ELEVEN - 1))));
+// Where two trams come nearer than `near`: how many points behind its nose each first does, or null. Trams that pass
+// head on are on tracks of their own, however near those were drawn.
+export function touching(a, b, near = TOUCH) {
+  let i0 = ELEVEN, j0 = ELEVEN;
+  const against = (p, q, hit) => {                              // every point of p against every span of q
+    for (let i = 0; i < ELEVEN; i++) for (let j = 0; j < ELEVEN - 1; j++) {
+      if (Math.cos(p[i].heading - q[j].heading) < -0.3) continue;
+      const x = q[j].x, z = q[j].z, ex = q[j + 1].x - x, ez = q[j + 1].z - z, px = p[i].x - x, pz = p[i].z - z;
+      const t = Math.max(0, Math.min(1, (px * ex + pz * ez) / (ex * ex + ez * ez || 1)));
+      if ((px - t * ex) ** 2 + (pz - t * ez) ** 2 < near * near) hit(i, j + t);
+    }
+  };
+  against(a, b, (i, j) => { i0 = Math.min(i0, i); j0 = Math.min(j0, j); });
+  against(b, a, (j, i) => { i0 = Math.min(i0, i); j0 = Math.min(j0, j); });
+  return i0 < ELEVEN ? [i0, j0] : null;
+}
+export const spacing = () => ({ behind: new Map(), yields: new Map(), last: new Map() });
 export function spaceOut(list, place, state, dt) {
   const cells = new Map(), key = (x, z) => Math.floor(x / 80) * 8192 + Math.floor(z / 80), of = new Map(list.map(e => [e.trip, e]));
   const put = (e, d) => { e.d = Math.max(0, d); const p = place(e.trip, e.d); e.x = p.x; e.z = p.z; e.heading = p.heading; };
@@ -331,14 +355,45 @@ export function spaceOut(list, place, state, dt) {
     const e = of.get(a), o = of.get(b), q = e && o && seen(e, o);
     if (!q || !q.same || q.aside > 5 || Math.abs(q.ahead) > GAP * 2) state.behind.delete(a);
   }
-  for (let turn = 0, moved = true; moved && turn < 5; turn++) {
+  for (const [a, b] of state.yields) {
+    const e = of.get(a), o = of.get(b);
+    if (!e || !o || Math.hypot(o.x - e.x, o.z - e.z) > GAP * 1.5) state.yields.delete(a);
+  }
+  const bodies = new Map(), body = e => {
+    const had = bodies.get(e.trip);
+    if (had?.d === e.d) return had.at;
+    const at = bodyOf(place, e.trip, e.d);
+    bodies.set(e.trip, { d: e.d, at });
+    return at;
+  };
+  // e runs into o's side, or into its tail in a bend: where on its track it is clear of it, or null if it need not wait.
+  const clearOf = (e, o) => {
+    const hit = touching(body(e), body(o));
+    if (!hit) return null;
+    if (state.yields.get(e.trip) !== o.trip) {
+      if (hit[0] > hit[1] || (hit[0] === hit[1] && e.trip < o.trip)) return null;        // o runs into e: o will see it so
+      state.yields.set(e.trip, o.trip);
+    }
+    const w = before(e);
+    if (w && w.d < e.d && !touching(bodyOf(place, e.trip, w.d), body(o))) return w.d;
+    let d = e.d;
+    do d -= 1; while (d > 0 && e.d - d < 2 * GAP && touching(bodyOf(place, e.trip, d), body(o)));
+    return d;
+  };
+  for (let turn = 0, moved = true; moved && turn < 6; turn++) {
     moved = false;
     for (const e of list) {
       const cx = Math.floor(e.x / 80), cz = Math.floor(e.z / 80);
       for (let i = cx - 1; i <= cx + 1; i++) for (let j = cz - 1; j <= cz + 1; j++) for (const o of cells.get(i * 8192 + j) ?? []) {
-        if (o === e || state.behind.get(o.trip) === e.trip) continue;
+        if (o === e || state.behind.get(o.trip) === e.trip || state.yields.get(o.trip) === e.trip) continue;
         const q = seen(e, o);
-        if (!q.same || q.aside > 1.7 || q.ahead >= GAP - 0.01 || q.ahead <= -GAP) continue;
+        if (!q.same || q.aside > 1.7) {
+          if ((o.x - e.x) ** 2 + (o.z - e.z) ** 2 > 34 * 34 || e.d <= 0) continue;
+          const d = clearOf(e, o);
+          if (d !== null) { put(e, d); moved = true; }
+          continue;
+        }
+        if (q.ahead >= GAP - 0.01 || q.ahead <= -GAP) continue;
         if (state.behind.get(e.trip) !== o.trip) {
           if (q.ahead < -0.5 || (q.ahead < 0.5 && e.trip < o.trip)) continue;        // e leads: o will see it so
           state.behind.set(e.trip, o.trip);

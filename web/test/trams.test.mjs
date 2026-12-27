@@ -39,7 +39,8 @@ test('a trip stands at its first stop before it leaves, and between two stops th
   // Issue #26: the hop runs by the ride's own profile (acc 1.0, brake 1.2, arrival unchanged) — a tram just gone
   // has covered only metres. The first call stands its clamped minimum (a 0 s stand reads as 8 before the run).
   const run = net.runAt(0, 1);
-  const prof = runProfile(200, 100);
+  assert.equal(run.arr, 200, 'the seconds of the stand come off the ride: it arrives when the timetable says');
+  const prof = runProfile(run.arr - run.dep, 100);
   assert.equal(run.dep - run.d0, run.dep, 'run starts after the dwell window');
   const go = net.positionAt(0, 10);
   assert.ok(Math.abs(go.x - prof.at(10 - run.dep)) < 0.01, `just gone by the profile, got x=${go.x}`);
@@ -49,7 +50,7 @@ test('a trip stands at its first stop before it leaves, and between two stops th
   assert.ok(Math.abs(mid.heading) < 1e-6, 'east along the shape');
   // its invariants, tested without the map: never faster than the cap, exact arrival, never backwards
   assert.ok(prof.v <= RIDE_PROFILE.cruise + 1e-9, 'cruise capped at 70 km/h');
-  assert.ok(Math.abs(prof.at(200) - 100) < 1e-6, 'arrives on time, on the metre');
+  assert.ok(Math.abs(prof.at(200 - run.dep) - 100) < 1e-6, 'arrives on time, on the metre');
   let last = -1;
   for (let s = 0; s <= 200; s += 7) { const d = prof.at(s); assert.ok(d >= last - 1e-9, `monotone at ${s}`); last = d; }
 });
@@ -64,6 +65,22 @@ test('a tram stands still while it is at a stop, and the trip is over at its end
   assert.equal(net.positionAt(0, 500).x, 200, 'arrived at the last stop');
   assert.equal(net.positionAt(0, 601), null, 'after its end it is not on the street');
   assert.equal(net.positionAt(0, -1), null, 'nor before its start');
+});
+
+test('a tram never leaps: twenty stops without a stand in the timetable, and it still rides into its last one', () => {
+  const n = 20, calls = [], L = 400;
+  for (let i = 0; i <= n; i++) calls.push(0, i * 60, i * 60, i * L * 100, 0);
+  calls[5 * 7 + 1] = calls[5 * 7 + 2] = 6 * 60 + 5;                  // and one ride of 400 m in five seconds
+  const long = makeNet(parseTrams({ ...JSON_T, trip_ids: ['t'], shapes: [{ shape: 's', offset: 0, count: 2, length_m: n * L }] }),
+    f32([0, 0, n * L, 0]), i32([0, 0, n * 60 + 60, 0, 0]), i32(calls));
+  let was = 0;
+  for (let t = 0; t <= n * 60; t++) {
+    const { d } = long.positionAt(0, t);
+    assert.ok(d >= was - 1e-6 && d - was < 50 / 3.6 + 0.01, `${(d - was).toFixed(1)} m in the second to ${t}`);
+    was = d;
+  }
+  assert.ok(Math.abs(was - n * L) < 0.01, `at its last stop on time, not at ${was}`);
+  assert.ok(Math.abs(long.positionAt(0, 600).d - 10 * L) < 0.01, 'and at the tenth');
 });
 
 test('the ride itself: dwell is clamped into 8–20 s, the delay is seconds of the segment\'s slope, short trips triangulate', () => {
