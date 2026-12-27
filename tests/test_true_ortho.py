@@ -87,6 +87,21 @@ def test_a_square_loses_its_passers_by_and_keeps_its_paving():
     assert np.array_equal(true.swept(ground, roof), ground), "what is not paving is left alone"
 
 
+def test_a_building_site_is_laid_with_the_paving_beside_it():
+    rng = np.random.default_rng(4)
+    ground = (0.20 + rng.normal(0, 0.004, (200, 200, 1)) * np.ones(3)).astype(np.float32)
+    ground[60:120, 120:160] = [0.6, 0.1, 0.02]                   # a red crane
+    paved = np.ones((200, 200), bool)
+    paved[100:110, 120:130] = False                              # and a house in the middle of it
+    was = ground.copy()
+    site = [(27, 12), (43, 12), (43, 33), (27, 33)]              # metres, a quarter each pixel
+    true.repaved(ground, paved, site, (2, 2, 22, 40), (0, 0))
+    assert np.abs(ground[60:120, 120:160][paved[60:120, 120:160]] - 0.20).max() < 0.03
+    assert np.array_equal(ground[~paved], was[~paved]) and np.array_equal(ground[:, :90], was[:, :90])
+    true.repaved(was, paved, site, (-9, 2, 22, 40), (0, 0))      # a block that does not hold it whole leaves it to its neighbour
+    assert was[70, 140, 0] > 0.5
+
+
 def test_a_plate_over_a_pitched_roof_is_not_a_roof():
     xz = np.array([[0, 0], [100, 0], [100, 100], [0, 100], [50, 50]])
     roof = {"xz": np.r_[xz[:4], xz], "y": np.array([360] * 4 + [200] * 4 + [250]),

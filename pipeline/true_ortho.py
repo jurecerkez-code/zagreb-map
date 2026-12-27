@@ -37,6 +37,8 @@ HAZE = np.array([0.019, 0.026, 0.031], np.float32)    # what the air added, line
 WHITE = np.array([1.045, 0.995, 0.925], np.float32)   # a white roof in that morning's sun: the map brings its own
 LIFT = np.array([4.5, 4.0, 2.9], np.float32)          # sunlit over shaded, linear: the same paving either side of a shadow's edge
 SQUARES = [(-62, -34, 88, 36)]                           # metres: Trg bana Jelačića, where the photograph's crowd is taken off
+# The fenced building site of 2022 at the square's east end, crane and all: laid with the paving beside it (the box).
+SITE = [(93, -21), (114, -17), (113, -6), (104, 30), (97, 47), (81, 37), (88, 0)], (60, -20, 86, 32)
 GREY = np.array([0.30, 0.59, 0.11], np.float32)
 
 
@@ -256,6 +258,26 @@ def swept(ground: np.ndarray, paved: np.ndarray) -> np.ndarray:
     return out
 
 
+def repaved(ground: np.ndarray, paved: np.ndarray, site: list, beside: tuple, at: tuple[float, float]) -> None:
+    """A building site laid with the ground beside it, in place: its middle colour, and its grain carried over."""
+    spot = [((x - at[0]) / RES, (z - at[1]) / RES) for x, z in site]
+    x0, z0, x1, z1 = (round((v - at[i % 2]) / RES) for i, v in enumerate(beside))
+    n = len(ground)
+    if min(x0, z0) < 0 or max(x1, z1) > n or min(min(p) for p in spot) < 0 or max(max(p) for p in spot) > n:
+        return
+    im = Image.new("L", (n, n))
+    ImageDraw.Draw(im).polygon(spot, fill=1)
+    grain = ground[z0:z1, x0:x1]
+    colour = np.median(grain[paved[z0:z1, x0:x1]], 0)
+    grain = grain - np.stack([gaussian_filter(grain[..., c], 3) for c in range(3)], -1)
+    grain = np.clip(np.concatenate([grain, grain[:, ::-1]], 1), -0.02, 0.02)
+    grain = np.concatenate([grain, grain[::-1]], 0)
+    w = np.clip(gaussian_filter(np.asarray(im, np.float32), 2.5) * 2, 0, 1) * paved
+    zs, xs = np.nonzero(w)
+    k = w[zs, xs][:, None]
+    ground[zs, xs] = ground[zs, xs] * (1 - k) + (colour + grain[zs % grain.shape[0], xs % grain.shape[1]]) * k
+
+
 def rectify(photo: np.ndarray, high: np.ndarray, gid: np.ndarray, whose: dict[int, int], bx: int, bz: int) -> np.ndarray:
     """The block's true picture, linear light, without its margin."""
     n = high.shape[0]
@@ -326,6 +348,7 @@ def rectify(photo: np.ndarray, high: np.ndarray, gid: np.ndarray, whose: dict[in
         ix, iz = (slice(*np.clip([round((v - b * BLOCK) / RES) + MARGIN for v in ends], 0, n)) for b, ends in ((bx, (x0, x1)), (bz, (z0, z1))))
         if out[iz, ix].size:
             out[iz, ix] = swept(out[iz, ix], ~roof[iz, ix])
+    repaved(out, ~roof, *SITE, (bx * BLOCK - MARGIN * RES, bz * BLOCK - MARGIN * RES))
     pic = filled(pic, seen & roof & ~rim)
     out[roof] = pic[roof]
     del pic
