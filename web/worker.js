@@ -188,7 +188,7 @@ export function withoutLid(roof, foot, slip = -1) {
   const lid = [...flat].find(([y, area]) => area >= (Math.abs(y - slip) < 2 ? 0.5 : 0.8) * foot)?.[0];
   if (lid === undefined || sloping < 0.5 * foot) return roof;
   for (let i = 0; i < rtri.length; i += 3) if (!(ry[rtri[i]] === lid && ry[rtri[i + 1]] === lid && ry[rtri[i + 2]] === lid)) tri.push(rtri[i], rtri[i + 1], rtri[i + 2]);
-  return { rxz, ry, rtri: tri };
+  return { rxz, ry, rtri: tri, lid };
 }
 
 // How often each edge a > b of a roof is left over, in a square of its corners: a Map was half of this worker's time. One
@@ -560,7 +560,8 @@ function buildV2(t) {
   }
   for (let b = 0; b < t.nB; b++) {
     if (!t.roofs[b]) continue;
-    const r = roofs[b] = sewn(withoutLid(t.roofs[b], footprint(t, b), SLIP_DM - t.ground[b]), houseAt(t, b));
+    const bare = withoutLid(t.roofs[b], footprint(t, b), SLIP_DM - t.ground[b]), r = roofs[b] = sewn(bare, houseAt(t, b));
+    r.lid = bare.lid;
     extraVerts += r.rxz.length / 2;
     extraIdx += r.rtri.length;
     rims[b] = roofRim(r);
@@ -596,9 +597,10 @@ function buildV2(t) {
           bld.fill(b, v, v + 4);
           const key = `${ax},${az},${cx},${cz}`;
           // A part inside the outline whose wall no rim runs along stands under the roof: St Mark's nave would come
-          // through its own roof as a box. And one that repeats the outline adds nothing to the wall already there.
+          // through its own roof as a box. One that repeats the outline adds nothing to the wall already there, and the
+          // part whose plate was taken away has no walls of its own.
           const under = p > t.partStart[b] && found === null
-            && (have >= 0 || roofed(real, (ax + cx) / 2, (az + cz) / 2));
+            && (have >= 0 || roof === real?.lid || roofed(real, (ax + cx) / 2, (az + cz) / 2));
           if (!under && have < eave && !(stands.get(key) >= eave)) {
             stands.set(key, eave);
             if (rim) walls.push(ax, az, cx, cz, eave);

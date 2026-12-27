@@ -58,5 +58,9 @@ test('the same plate leaves the houses on the square: none of them is a tower of
     for (let i = v[0], j = v[1] - 1; i < v[1]; j = i++) area += t.xz[2 * j] * t.xz[2 * i + 1] - t.xz[2 * i] * t.xz[2 * j + 1];
     const left = withoutLid(roof, Math.abs(area) / 200, 603 - ground), top = Math.max(...Array.from(left.rtri, i => left.ry[i]));
     assert.ok(top < 280, `${gid} still rises to ${top / 10} m`);
+    const m = build(t);                              // nor does a wall of it stay behind, over a yard no eave runs along
+    let wall = 0;
+    for (const v of m.idx) if (m.bld[v] === b) wall = Math.max(wall, m.pos[3 * v + 1]);
+    assert.ok(wall < 280, `a wall of ${gid} rises to ${wall / 10} m`);
   }
 });
