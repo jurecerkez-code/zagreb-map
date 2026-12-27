@@ -1,12 +1,14 @@
 // What stands in the streets of the real look: tram platforms, shelters, stop signs, benches, bins, bollards, cycle stands,
-// post boxes, recycling, hedges and fences. Where they stand is mapped (OpenStreetMap, pipeline/s24_furniture.py); how
+// post boxes, recycling, kiosks, hedges and fences. Where they stand is mapped (OpenStreetMap, pipeline/s24_furniture.py); how
 // they are made is modelled here to the kind the city uses, not to each one.
 //
 // Things come as instances, the nearest of each kind; platforms, hedges and fences are cut into squares of the city, built
 // when the eye first comes near and kept while it stays about.
 import { SHADOWMAP_GLSL, REAL_GLSL, STILL_LAYER } from './real.js';
 
-export const KIND = { shelter: 0, tramSign: 1, busSign: 2, bench: 3, seat: 4, bin: 5, bollard: 6, cycles: 7, postBox: 8, recycling: 9 };
+export const KIND = { shelter: 0, tramSign: 1, busSign: 2, bench: 3, seat: 4, bin: 5, bollard: 6, cycles: 7, postBox: 8, recycling: 9, kiosk: 10 };
+// A kiosk's length and depth, metres, out of its number (pipeline/s24_furniture.py).
+export const kioskSize = number => [1.6 + 0.8 * (number >> 4), 1.4 + 0.3 * (number & 15)];
 export const RAISED = 0.17;                                  // metres: a platform over the street
 const NEAR = 190, TILE = 120, SINCE = 1995;                  // metres seen, a square's side, the year from which it is this street
 const MOST = [36, 60, 60, 220, 70, 110, 260, 160, 8, 60];    // of each kind at once
@@ -33,7 +35,7 @@ export function parseFurniture(buf) {
 
 // ---------- the models ----------
 // A thing's own frame, metres: x the way it faces, z along it, y up. what: 0 paint, 1 wood, 2 zinc, 3 a lit poster,
-// 4 glass, 5 a container in the colour of what it takes.
+// 4 glass, 5 a container in the colour of what it takes, 6 a lamp, 12 a kiosk's window full of papers.
 const STEEL = [0.050, 0.055, 0.060], ZINC = [0.42, 0.44, 0.45], WOOD = [0.27, 0.135, 0.062], BLUE = [0.010, 0.085, 0.36], WHITE = [0.80, 0.81, 0.80], GREEN = [0.030, 0.075, 0.050],
   YELLOW = [0.86, 0.52, 0.015], IRON = [0.035, 0.037, 0.040];
 function builder() {
@@ -108,6 +110,31 @@ const MODELS = {
     b.box([0.495, 0.86, 0], [0.006, 0.26, 0.36], WHITE);
   },
 };
+
+// A kiosk as long and deep as the map has it, its window to the way it faces (turn), on the lowest ground under it.
+export function kioskInto(b, [x, z], turn, number, ground) {
+  const [L, W] = kioskSize(number), c = Math.cos(turn), s = Math.sin(turn), own = builder(), H = 2.62;
+  const at = (u, v) => [x + u * c - v * s, z + u * s + v * c], g = Math.min(...[[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => ground(...at(i * W / 2, j * L / 2))));
+  const hue = Math.abs(Math.sin(x * 12.9898 + z * 78.233)), SKIN = [0.36, 0.37, 0.37], SIGN = hue < 0.4 ? BLUE : hue < 0.7 ? [0.42, 0.022, 0.026] : [0.020, 0.150, 0.075];
+  own.box([0, 0, 0], [W - 0.10, 0.30, L - 0.10], STEEL, 0, 'xXzZ');
+  own.box([0, H / 2 + 0.07, 0], [W, H - 0.14, L], SKIN, 0, 'xzZ');
+  const f = W / 2, wide = L - 0.44, y0 = 0.98, y1 = 2.10;                    // the front: a wall round one long window, a counter before it
+  own.box([f - 0.04, (0.14 + y0) / 2, 0], [0.08, y0 - 0.14, L], SKIN, 0, 'X'); own.box([f - 0.04, (y1 + H) / 2, 0], [0.08, H - y1, L], SKIN, 0, 'X');
+  for (const e of [-1, 1]) { own.box([f - 0.04, (y0 + y1) / 2, e * (L / 2 - 0.11)], [0.08, y1 - y0, 0.22], SKIN, 0, 'XzZ'); }
+  own.quad([[f - 0.07, y0, wide / 2], [f - 0.07, y0, -wide / 2], [f - 0.07, y1, -wide / 2], [f - 0.07, y1, wide / 2]], [1, 0, 0], WHITE, 12, [[0, 0], [wide, 0], [wide, y1 - y0], [0, y1 - y0]]);
+  for (let k = 0, n = Math.max(1, Math.round(wide / 1.1)); k <= n; k++) own.box([f - 0.03, (y0 + y1) / 2, -wide / 2 + wide * k / n], [0.06, y1 - y0, 0.05], STEEL);
+  own.box([f + 0.12, y0 - 0.03, 0], [0.34, 0.05, wide], ZINC, 2);
+  own.box([f + 0.24, 2.34, 0], [0.50, 0.30, L + 0.04], SIGN); own.box([f + 0.24, 2.185, 0], [0.42, 0.01, L - 0.2], WHITE, 6, 'y');
+  own.box([0.05, H + 0.05, 0], [W + 0.36, 0.12, L + 0.26], STEEL);
+  own.box([-W * 0.18, H + 0.24, L * 0.2], [0.62, 0.30, 0.9], ZINC, 2, 'xXYzZ');                    // what cools it
+  for (const e of [-1, 1]) own.quad(e > 0 ? [[-0.42, 0.62, L / 2 + 0.006], [0.42, 0.62, L / 2 + 0.006], [0.42, 1.86, L / 2 + 0.006], [-0.42, 1.86, L / 2 + 0.006]]
+    : [[0.42, 0.62, -L / 2 - 0.006], [-0.42, 0.62, -L / 2 - 0.006], [-0.42, 1.86, -L / 2 - 0.006], [0.42, 1.86, -L / 2 - 0.006]], [0, 0, e], WHITE, 3);
+  for (let i = 0; i < own.pos.length; i += 3) {
+    const [px, pz] = at(own.pos[i], own.pos[i + 2]), nx = own.nor[i], nz = own.nor[i + 2];
+    b.pos.push(px, g + own.pos[i + 1], pz); b.nor.push(nx * c - nz * s, own.nor[i + 1], nx * s + nz * c);
+  }
+  b.col.push(...own.col); b.what.push(...own.what); b.uv.push(...own.uv);
+}
 
 // Which of a kind stand near: the nearest first, no more than `most`.
 export function nearestOf(list, at, x, z, most, near = NEAR) {
@@ -290,6 +317,17 @@ const FRAG = /* glsl */`
       n = normalize(n + (vec3(h2(floor(vW.xy * 34.0)), h2(floor(vW.yz * 34.0) + 7.0), h2(floor(vW.zx * 34.0) + 3.0)) - 0.5) * 1.1 * f);
       c = mix(vec3(0.030, 0.056, 0.018), vec3(0.075, 0.115, 0.034), k * 0.7 + big * 0.3);
       ao = 0.42 + 0.5 * k; sheen = 0.0;
+    } else if (vWhat > 11.5) {                                    // papers and magazines on their shelves, behind the glass
+      vec2 q = vUv / vec2(0.21, 0.28), i = floor(q), e = fract(q), w = fwidth(q);
+      float id = h2(i + floor(vW.xz * 0.05)), far = smoothstep(0.3, 0.9, max(w.x, w.y));
+      vec3 cover = 0.5 + 0.45 * cos(6.283 * (id * 5.3 + vec3(0.0, 0.33, 0.67)));
+      cover = mix(cover * cover, vec3(0.75), 0.35 * step(0.5, h2(i + 9.0)));
+      cover = mix(cover, vec3(0.85), step(0.78, e.y) * step(0.15, e.x) * step(e.x, 0.85) * 0.8);          // its title
+      cover *= mix(1.0, 0.45, smoothstep(0.10, 0.25, length((e - vec2(0.5, 0.42)) * vec2(1.0, 0.8))) * step(0.5, h2(i + 3.0)));
+      float shelf = step(0.07, e.x) * step(e.x, 0.93) * step(0.10, e.y);
+      float back_ = 0.45 + 0.55 * n2(vec2(vUv.x * 1.7, vUv.y * 0.7 + 3.0));                                  // deeper in here, nearer there
+      c = mix(vec3(0.03) + cover * shelf * 0.34 * back_ * (0.6 + 0.8 * h2(i + 5.0)), vec3(0.095, 0.085, 0.078), far);
+      glow = 0.10 + 1.3 * uNight; sheen = 0.45; ao = 0.7;
     }
     if (n.y > 0.6 && vWhat != 6.0) c = mix(c, vec3(0.84, 0.87, 0.92), uSnow * 0.85);
     vec3 lit = c * realLight(n, mapShadow(vW, n).x, ao) + c * glow * 1.6;
@@ -318,9 +356,9 @@ export function makeFurniture({ THREE, uniforms, data, surfaceAt, small = false 
     return g;
   };
   // ---- the things
-  const lists = MOST.map(() => []);
-  for (let i = 0; i < data.n; i++) lists[data.kind[i]].push(i);
-  const kinds = Object.entries(KIND).flatMap(([name, k]) => {
+  const lists = MOST.map(() => []), stalls = [];
+  for (let i = 0; i < data.n; i++) (data.kind[i] === KIND.kiosk ? stalls : lists[data.kind[i]])?.push(i);
+  const kinds = Object.entries(KIND).filter(([name]) => name !== 'kiosk').flatMap(([name, k]) => {
     const one = (model, material, order) => {
       const b = builder();
       MODELS[model](b);
@@ -377,6 +415,7 @@ export function makeFurniture({ THREE, uniforms, data, surfaceAt, small = false 
     const solid = builder(), sheer = builder(), out = [];
     for (const i of isleAt.get(key(a, b)) ?? []) if (Math.floor(data.isles[i][0] / TILE) === a && Math.floor(data.isles[i][1] / TILE) === b) isleInto(solid, data.isles[i], flatOf(i), triangulate);
     for (const i of lineAt.get(key(a, b)) ?? []) (data.lineKind[i] ? fenceInto : hedgeInto)(data.lineKind[i] ? sheer : solid, data.lines[i], surfaceAt);
+    for (const i of stalls) if (Math.floor(data.at[2 * i] / TILE) === a && Math.floor(data.at[2 * i + 1] / TILE) === b) kioskInto(solid, [data.at[2 * i], data.at[2 * i + 1]], data.turn[i], data.number[i], place);
     for (const [g, material, order] of [[solid, ground, 0], [sheer, wires, 38]]) if (g.what.length) {
       const mesh = new THREE.Mesh(geometryOf(g), material);
       mesh.renderOrder = order; mesh.name = `street-${order ? 'fences' : 'kerbs'}`;

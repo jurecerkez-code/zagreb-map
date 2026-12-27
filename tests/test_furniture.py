@@ -41,6 +41,14 @@ def test_places_survive_the_columns():
     assert np.allclose(np.cumsum(raw, axis=1).T * s24.STEP, p, atol=s24.STEP / 2 + 1e-9)
 
 
+def test_a_kiosk_looks_at_the_way_beside_it():
+    mid, turn, number = s24.kiosk(shapely.box(0, 0, 11.2, 3.5), (5, -20))
+    assert np.allclose(mid, (5.6, 1.75)) and np.isclose(np.cos(turn), 0, atol=1e-9) and np.sin(turn) < 0, "north is -z"
+    long, deep = s24.LONG[0] + s24.LONG[1] * (number >> 4), s24.DEEP[0] + s24.DEEP[1] * (number & 15)
+    assert abs(long - 11.2) <= 0.41 and abs(deep - 3.5) <= 0.16
+    assert s24.kiosk(shapely.box(0, 0, 40, 3), (0, 9)) is None
+
+
 def test_the_published_file_is_as_long_as_its_head_says():
     folder = DATA / json.loads((DATA / "current.json").read_text())["streets_version"]
     raw = gzip.decompress((folder / "furniture.bin.gz").read_bytes())
@@ -49,4 +57,4 @@ def test_the_published_file_is_as_long_as_its_head_says():
     pad = lambda k: (k + 3) // 4 * 4  # noqa: E731
     assert len(raw) == 24 + 8 * n + 3 * pad(n) + 8 * line_points + pad(2 * lines) + pad(lines) + 8 * isle_points + pad(2 * isles)
     kinds = np.frombuffer(raw, np.uint8, n, 24 + 8 * n + pad(n))
-    assert kinds.max() == s24.RECYCLING and (kinds == s24.SHELTER).sum() > 600 and isles > 150
+    assert kinds.max() == s24.KIOSK and (kinds == s24.SHELTER).sum() > 600 and isles > 150

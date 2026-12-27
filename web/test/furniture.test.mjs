@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import zlib from 'node:zlib';
-import { parseFurniture, nearestOf, alongLine, insetRing, levelled, KIND, RAISED } from '../furniture.js';
+import { parseFurniture, nearestOf, alongLine, insetRing, levelled, kioskInto, kioskSize, KIND, RAISED } from '../furniture.js';
 import { decodeRoads2 } from '../compact-data.js';
 
 const read = f => { const u = fs.readFileSync(new URL(f, import.meta.url)), b = f.endsWith('.gz') ? zlib.gunzipSync(u) : u; return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); };
@@ -52,6 +52,21 @@ test('a tram stop’s shelter opens towards its track', () => {
     assert.ok(toWay(x + Math.cos(t), z + Math.sin(t), rail, 10) < d - 0.7, `at ${x}, ${z}`);
   }
   assert.ok(seen > 12);
+});
+
+test('two kiosks stand by the stop before the station, as long as the map has them, off its rails', () => {
+  const two = near(115, 881, 40, KIND.kiosk);
+  assert.equal(two.length, 2);
+  for (const i of two) {
+    const [L, W] = kioskSize(data.number[i]), b = { pos: [], nor: [], col: [], what: [], uv: [] };
+    assert.ok(L > 10 && L < 11.6 && W > 3 && W < 3.8, `${L} x ${W}`);
+    kioskInto(b, [data.at[2 * i], data.at[2 * i + 1]], data.turn[i], data.number[i], () => 112);
+    assert.equal(b.pos.length, b.nor.length); assert.equal(b.what.length * 3, b.pos.length);
+    for (let k = 0; k < b.pos.length; k += 3) {
+      assert.ok(Math.hypot(b.pos[k] - data.at[2 * i], b.pos[k + 2] - data.at[2 * i + 1]) < Math.hypot(L, W) / 2 + 0.6 && b.pos[k + 1] < 115.5);
+      assert.ok(toWay(b.pos[k], b.pos[k + 2], w => w.cls === 'tram', 8) > 1.4);
+    }
+  }
 });
 
 test('the nearest things come first, no more than asked for', () => {

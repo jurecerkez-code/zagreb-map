@@ -1,5 +1,5 @@
 """What stands in the streets: tram platforms, shelters, stop signs, benches, bins, bollards, cycle stands, post boxes,
-hedges and fences, each where OpenStreetMap has it (by way of Overture's release, pipeline/overture.py).
+kiosks, hedges and fences, each where OpenStreetMap has it (by way of Overture's release, pipeline/overture.py).
 
     python -m pipeline.s24_furniture
 
@@ -29,7 +29,7 @@ from shapely import STRtree
 from . import compact
 from .s21_streets import CARS, DATA, OVERTURE, houses, local
 
-SHELTER, TRAM_SIGN, BUS_SIGN, BENCH, SEAT, BIN, BOLLARD, CYCLES, POST_BOX, RECYCLING = range(10)
+SHELTER, TRAM_SIGN, BUS_SIGN, BENCH, SEAT, BIN, BOLLARD, CYCLES, POST_BOX, RECYCLING, KIOSK = range(11)
 HEDGE, FENCE = range(2)
 PLATFORM_W, TRAM_ROOM = 3.0, 1.38          # metres: a platform mapped as a line; from the track's middle to a platform's edge
 STEP = 0.05
@@ -37,6 +37,26 @@ REACH = 25_000                             # metres from the main square: past i
 
 
 SPRING = (60.51, 14.06, 9.0)               # Manduševac: x, z and how far its posts and chains reach (web/trg.js WELL)
+
+
+# A kiosk's length and depth in one byte: sixteen steps each, metres from and to the step (web/furniture.js kioskSize).
+LONG, DEEP = (1.6, 0.8), (1.4, 0.3)
+
+
+def kiosk(shape, look):
+    """(middle, turn, number) of a small shop on the pavement: its box, its long side towards look (a point); None where it
+    is no such thing."""
+    c = np.asarray(shape.minimum_rotated_rectangle.exterior.coords)[:4]
+    a, b = c[1] - c[0], c[2] - c[1]
+    if np.hypot(*a) < np.hypot(*b):
+        a, b = b, a
+    long, deep = np.hypot(*a), np.hypot(*b)
+    if long > LONG[0] + 15.5 * LONG[1] or deep > DEEP[0] + 15.5 * DEEP[1] or deep < 1.2:
+        return None
+    mid = c.mean(axis=0)
+    out = b / deep if np.dot(b, np.asarray(look) - mid) > 0 else -b / deep
+    step = [int(np.clip(round((v - s0) / s), 0, 15)) for v, (s0, s) in ((long, LONG), (deep, DEEP))]
+    return mid, float(np.arctan2(out[1], out[0])), step[0] * 16 + step[1]
 
 
 def tags(row: dict) -> dict:
@@ -99,6 +119,7 @@ def main(argv=None):
     import pyarrow.parquet as pq
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--infrastructure", type=Path, default=OVERTURE / "infrastructure.parquet")
+    ap.add_argument("--buildings", type=Path, default=OVERTURE / "building.parquet")
     args = ap.parse_args(argv)
     current = json.loads((DATA / "current.json").read_text())
     folder = DATA / current["streets_version"]
@@ -120,6 +141,23 @@ def main(argv=None):
     built = houses(DATA / current["version"])
     solid = np.array([h.shape for h in built if str(h.gid) not in doc["open"] and h.gid not in set(doc["gone"])], dtype=object)
     solid_tree = STRtree(solid)
+    # The kiosks the city's model does not have: small shops on Overture's map with no house of the city's where they stand.
+    shops = pq.read_table(args.buildings, columns=["geometry", "class"])
+    shops = shapely.make_valid(local([g for g, k in zip(shops["geometry"].to_pylist(), shops["class"].to_pylist(), strict=True) if k in ("kiosk", "retail", "commercial")]))
+    area = shapely.area(shops)
+    shops = [g for g in shops[(area > 3.5) & (area < 45)] if not len(solid_tree.query(g, predicate="dwithin", distance=0.5)) and np.hypot(g.centroid.x, g.centroid.y) < REACH]
+    kiosks = []
+    for g in shops:
+        p = np.array([g.centroid.x, g.centroid.y])
+        for these, tree, reach in ((rails, rail_tree, 25), (walks, walk_tree, 20), (cars, car_tree, 40)):
+            f = facing(p, these, tree, reach)
+            if f:
+                break
+        own = kiosk(g, p + (np.array([np.cos(f[0]), np.sin(f[0])]) if f else (0, 1)))
+        if own:
+            kiosks.append((*own[0], own[1], KIOSK, own[2]))
+    solid = np.concatenate([solid, np.array(shops, dtype=object)])
+    solid_tree = STRtree(solid)
     # Roofs on posts the city's model has: a stop that waits under one needs no second shelter.
     roof_tree = STRtree(np.array([h.shape for h in built if str(h.gid) in doc["open"]], dtype=object))
     shapely.prepare(solid)
@@ -129,7 +167,7 @@ def main(argv=None):
     shapes = local([r["geometry"] for r in rows])
     middle = shapely.get_coordinates(shapely.centroid(shapes))
     keep = np.hypot(*middle.T) < REACH
-    things, islands, runs = [], [], []          # (x, z, turn, kind, number), outlines, (points, kind)
+    things, islands, runs = [*kiosks], [], []          # (x, z, turn, kind, number), outlines, (points, kind)
     lost = collections.Counter()
 
     def free(p, r: float) -> bool:
@@ -277,7 +315,7 @@ def main(argv=None):
     buf += columns(np.concatenate(islands)) + pad(np.array([len(p) for p in islands], "<u2").tobytes())
     out = folder / "furniture.bin.gz"
     out.write_bytes(gzip.compress(buf, 9, mtime=0))
-    names = ("shelters", "tram signs", "bus signs", "benches", "seats", "bins", "bollards", "cycle stands", "post boxes", "recycling")
+    names = ("shelters", "tram signs", "bus signs", "benches", "seats", "bins", "bollards", "cycle stands", "post boxes", "recycling", "kiosks")
     print(", ".join(f"{n} {int((own[:, 3] == k).sum()):,} (-{lost[k]})" for k, n in enumerate(names)))
     print(f"platforms {len(islands)}, hedges {sum(k == HEDGE for _, k in runs):,}, fences {sum(k == FENCE for _, k in runs):,}; {out.stat().st_size:,} bytes")
 
