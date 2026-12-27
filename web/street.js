@@ -261,6 +261,7 @@ export async function makeStreet({ THREE, renderer, scene, uniforms, surfaceAt, 
     fragmentShader: 'varying vec2 q; varying vec3 h; void main() { vec2 e = abs(q) - h.xy + 0.30; float d = length(max(e, 0.0)) + min(max(e.x, e.y), 0.0); gl_FragColor = vec4(0.0, 0.0, 0.0, h.z * smoothstep(0.62, -0.25, d)); }' }));
   blobs.frustumCulled = false; blobs.renderOrder = 2; blobs.name = 'contact';
   group.add(blobs);
+  group.visible = false;      // until its first step
   scene.add(group);
 
   let graph = { edges: new Map(), nodes: new Map(), rails: [] }, centre = null, parked = [], stops = [], carEdges = [], walkEdges = [], solidAt = null;

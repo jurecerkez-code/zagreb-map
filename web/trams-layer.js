@@ -22,7 +22,7 @@ const NEAR_CAP = 9;         // and how many can be
 const EASE = 0.55;          // seconds a tram may win or lose on its timetable each second: it hurries or waits, never reverses
 const LIFT = 0.02;          // metres of the rail's head over the ground
 
-export async function makeTrams({ THREE, base, scene, camera, surfaceAt, uniforms, on = true, models = 'models/' }) {
+export async function makeTrams({ THREE, base, scene, camera, surfaceAt, uniforms, on = true, models = 'models/', compiled = async () => {} }) {
   const meta = await (await fetch(`${base}trams.json`)).json();
   const trams = parseTrams(meta);
   const [shapeBuf, tripBuf, stopBuf, railBuf] = await Promise.all(['trams_shapes.bin.gz', 'trams_trips.bin.gz',
@@ -65,8 +65,10 @@ export async function makeTrams({ THREE, base, scene, camera, surfaceAt, uniform
   group.add(far.group);
   let near = null, asked = null;
   // The full model, once: when a tram first comes near the eye, or at once for a ride.
-  const loadNear = () => (asked ??= loadTram(THREE, models).then(model => {
-    near = makeTramSet({ THREE, uniforms, model, cap: NEAR_CAP, name: 'tram-near', detailed: true });
+  const loadNear = () => (asked ??= loadTram(THREE, models).then(async model => {
+    const set = makeTramSet({ THREE, uniforms, model, cap: NEAR_CAP, name: 'tram-near', detailed: true });
+    await compiled(set.group);
+    near = set;
     group.add(near.group);
     return near;
   }));
@@ -247,6 +249,7 @@ export async function makeTrams({ THREE, base, scene, camera, surfaceAt, uniform
     return best === Infinity ? null : `${Math.floor(best / 3600) % 24}:${String(Math.floor(best / 60) % 60).padStart(2, '0')}`;
   }
 
+  await compiled(group);
   scene.add(group);
   poll();
   setInterval(poll, LIVE_MS);

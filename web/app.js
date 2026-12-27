@@ -1347,12 +1347,32 @@ function makeMaterial(tex, pick, born, faint = null) {
 }
 // The houses' shader is the largest on the page. The driver starts on it now, off the main thread where it can, while the
 // first houses are still on the line; the picture that needs it then finds it ready instead of stopping the page.
-let housesReady = !renderer.getContext().getExtension('KHR_parallel_shader_compile');   // without it nothing is gained by starting early
-if (!housesReady) {
-  const corner = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3));
-  const stage = new THREE.Scene().add(new THREE.Mesh(corner, makeMaterial(new THREE.DataTexture(new Uint8Array(4), 1, 1), false, { value: null })));
-  renderer.compileAsync(stage, camera, scene).catch(e => console.warn('[houses] compiled with the first frame instead', e)).then(() => { housesReady = true; });
+const PARALLEL = !!renderer.getContext().getExtension('KHR_parallel_shader_compile');   // without it nothing is gained by starting early
+// Everything under root compiled off the main thread, all of it at once; whoever adds root to the scene awaits this, or
+// the first picture with it stops the page once for each program. passes: 'screen', 'map' (drawn into the sky's and the
+// shadows' maps or the pick pass, where three.js wants the same source as a second program) or 'both'. Never longer than
+// `most`: a slow driver gets its pause.
+const aside = new THREE.WebGLRenderTarget(1, 1);
+function compiled(root, passes = 'screen', most = 6000) {
+  if (!PARALLEL) return Promise.resolve();
+  const old = renderer.getRenderTarget(), work = [];
+  for (const target of passes === 'both' ? [null, aside] : [passes === 'map' ? aside : null]) {
+    renderer.setRenderTarget(target);
+    work.push(renderer.compileAsync(root, camera, scene).catch(e => console.warn('[shaders] compiled with their first picture instead', e)));
+  }
+  renderer.setRenderTarget(old);
+  return Promise.race([Promise.all(work), new Promise(go => setTimeout(go, most))]);
 }
+// Materials nothing wears yet: they stay, so that whatever comes with the same source finds its program made.
+const stages = [];
+function stageOf(materials) {
+  const corner = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3)), stage = new THREE.Scene();
+  for (const m of materials) stage.add(new THREE.Mesh(corner, m));
+  stages.push(stage);
+  return stage;
+}
+let housesReady = !PARALLEL;
+if (PARALLEL) compiled(stageOf([makeMaterial(new THREE.DataTexture(new Uint8Array(4), 1, 1), false, { value: null })]), 'screen', 60000).then(() => { housesReady = true; });
 // Today's city, faint, under a story (scene-player.js opts.faint): uniforms.uFaint (13%) of the look's ink. Each tile carries
 // the two passes as children, hidden outside a story and in the pick pass, so they are never hovered or clicked.
 const faints = [];
@@ -1416,7 +1436,9 @@ async function loadMonuments() {
   if (trg) monuments.cede(trg.stands);
   if (column) monuments.cede([COLUMN.id], COLUMN.tall);
   monuments.place();
+  await compiled(monuments.group);
   scene.add(monuments.group);
+  arrive(300);
   switcher.markLayers();
 }
 // Registration is grouped near the reveal gate, after every loader has been declared.
@@ -2134,6 +2156,11 @@ function terrainMaterial(vert, colour, kind, pick, side = THREE.FrontSide, more 
   });
 }
 
+// The ground's programs are the next largest: they start while its heights are on the line (loadTerrain awaits them).
+const groundReady = PARALLEL ? Promise.all([compiled(stageOf([terrainMaterial(GROUND_VERT, 'uLand', 0, false), terrainMaterial(WALL_VERT, 'uQuay', 1, false, THREE.DoubleSide),
+  terrainMaterial(KERB_VERT, 'uQuay', 1, false, THREE.DoubleSide, { KERB: 1 }), terrainMaterial(WATER_VERT, 'uWater', 2, false)])),
+  compiled(stageOf([terrainMaterial(GROUND_VERT, 'uLand', 0, true), terrainMaterial(WALL_VERT, 'uQuay', 1, true, THREE.DoubleSide)]), 'map')]) : null;
+
 // The Foto look's real colours. Each file starts with two little-endian uint32 (width, height), then RGBA8 rows.
 // Loaded once, on first use; a missing file leaves the look on the period colours (uFoto stays 0).
 // Foto paints the ground from the photograph; ?fotoground=0 keeps the look's own light land when a viewer
@@ -2261,6 +2288,7 @@ async function loadTerrain(base) {
   // a worker that errs, refuses the file or hangs (WORKER_TIMEOUT_MS) rejects: the caller then loads the flat land
   const m = await askWorker(new Worker(new URL('terrain-worker.js', import.meta.url), { type: 'module' }), { terrain: buf, water: waterBuf.slice(0),
     chunkCells: Math.round(TERRAIN.chunk / TERRAIN.cell), fadeM: FADE_M }, [buf]);
+  await groundReady;
   const g = m.grid, RMAX = reliefMax;
   uniforms.uTerrain.value.dispose();
   uniforms.uTerrain.value = dataTexture(m.tex, g.nx, g.nz, THREE.RGFormat, THREE.FloatType);
@@ -5049,6 +5077,7 @@ function opensReal() {
 async function loadTrg() {
   trg = await makeTrg({ THREE, uniforms, surfaceAt });
   trg.group.children[0].layers.enable(SOLID_LAYER);        // nobody walks through the ban
+  await compiled(trg.group, 'both');
   scene.add(trg.group);
   monuments?.cede(trg.stands);
   paveSquare();
@@ -5058,12 +5087,15 @@ async function loadTrg() {
 const paveSquare = () => { if (trg) veg?.pave((x, z) => onSquare(x, z, 12), { x: 10, z: 0, r: 100 }); };
 function openGround() {
   const piece = trg && chunkMeshes.find(m => { const { centre: c, radius: r } = m.userData, h = r / Math.SQRT2; return Math.abs(WELL.x - c.x) <= h && Math.abs(WELL.z - c.z) <= h; });
-  if (piece) piece.material = piece.userData.draw = terrainMaterial(GROUND_VERT, 'uLand', 0, false, THREE.FrontSide, { PIT: 1 });
+  if (!piece) return;
+  const open_ = terrainMaterial(GROUND_VERT, 'uLand', 0, false, THREE.FrontSide, { PIT: 1 });
+  compiled(stageOf([open_])).then(() => { piece.material = piece.userData.draw = open_; arrive(300); });
 }
 // The cathedral (web/cathedral.js), in place of the city model's blank block, whose number and year the attributes tell.
 async function loadCathedral() {
   cathedral = await makeCathedral({ THREE, uniforms, year: () => building(churchBox).year, invalidate: () => arrive(300) });
   cathedral.group.children[0].layers.enable(SOLID_LAYER);
+  await compiled(cathedral.group, 'both');
   scene.add(cathedral.group);
   arrive(300);
 }
@@ -5071,6 +5103,7 @@ async function loadCathedral() {
 async function loadColumn() {
   column = await makeColumn({ THREE, uniforms, surfaceAt, invalidate: () => arrive(300) });
   column.group.children[0].layers.enable(SOLID_LAYER);
+  await compiled(column.group, 'both');
   scene.add(column.group);
   monuments?.cede([COLUMN.id], COLUMN.tall);
   arrive(300);
@@ -5118,8 +5151,8 @@ function setReal(on, { remember = true, now = false } = {}) {
     getJson('models/wall-kinds.json').then(k => {
       seenLooks = readLooks(k);
       dressTiles();
-      armsRoof = makeArmsRoof({ THREE, uniforms, glazed: k.glazed }); scene.add(armsRoof.mesh);
-      dolac = makeDolac({ THREE, uniforms }); scene.add(dolac.mesh);
+      armsRoof = makeArmsRoof({ THREE, uniforms, glazed: k.glazed }); compiled(armsRoof.mesh, 'both').then(() => { scene.add(armsRoof.mesh); arrive(300); });
+      dolac = makeDolac({ THREE, uniforms }); compiled(dolac.mesh, 'both').then(() => { scene.add(dolac.mesh); arrive(300); });
     }).catch(optional('The looks')),
     loadTrg().catch(optional('The square')), loadCathedral().catch(optional('The cathedral')), loadColumn().catch(optional('The column'))]));
   }
@@ -5192,7 +5225,7 @@ function stepLife(now) {
     makeStreet({ THREE, renderer, scene, uniforms, surfaceAt, ways: roads.ways, pts: roads.points, trams: () => trams,
       before: tilesAsDepth, after: tilesAsDrawn, small: phone.matches,
       hour: () => shownHour(sunMode, sunMode === 'live' ? sunState.when : new Date()) })
-      .then(l => { life = l; arrive(300); }).catch(optional('The life in the streets'));
+      .then(async l => { await compiled(l.group); life = l; arrive(300); }).catch(optional('The life in the streets'));
   }
   life?.step(now, camera, ride ? camera.position : controls.target, { shown: want, riding: ride ? { trip: ride.trip, seat: ride.seat ?? -1 } : null });
 }
@@ -5268,7 +5301,7 @@ if (vegDebug) document.body.appendChild(vegDebug);
 performance.mark('veg-start');
 async function loadTrees() {
   try {
-    const v = await makeVeg({ THREE, renderer, base: DATA, scene, uniforms, config, surfaceAt, small: phone.matches,
+    const v = await makeVeg({ THREE, renderer, compiled, base: DATA, scene, uniforms, config, surfaceAt, small: phone.matches,
       on: new URLSearchParams(location.search).get('veg') !== '0' });
     performance.measure('veg', 'veg-start');
     veg = v; paveSquare();
@@ -5299,7 +5332,7 @@ const offerRide = () => boarding.show(!ride && (trams ? tramsShown() : !tramsFai
 offerRide();
 async function loadTrams() {
   try {
-    trams = await makeTrams({ THREE, base: TRAMS_DATA, scene, camera, surfaceAt, uniforms, on: tramsOn });
+    trams = await makeTrams({ THREE, base: TRAMS_DATA, scene, camera, surfaceAt, uniforms, on: tramsOn, compiled });
     window.__trams = () => trams;      // a dev hook: what the layer drew and what is under a point, for probes
     trams.setNight(!!uniforms.uNight.value);   // unlit materials glow in the Night mode without this
     trams.step(tramsShown());
@@ -5319,7 +5352,7 @@ async function startRoads(baseGrid) {
   if (roadsStarted) return;
   roadsStarted = true;
   try {
-    roads = await makeRoads({ THREE, base: DATA, baseGrid, scene, surfaceAt, uniforms, config });
+    roads = await makeRoads({ THREE, compiled, base: DATA, baseGrid, scene, surfaceAt, uniforms, config });
     window.__roads = () => roads;
     roads.setNight(!!uniforms.uNight.value);
     console.log('streets', roads.drawn);

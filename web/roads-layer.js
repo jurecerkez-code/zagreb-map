@@ -75,7 +75,7 @@ function radialTexture(THREE, stops) {
 
 // The fetch lands as early as it can (the page hands the layer in at boot); the grid lands when the terrain
 // answers. The worker starts on the later of the two.
-export async function makeRoads({ THREE, base, baseGrid = null, scene, surfaceAt, uniforms, on = true, config = null }) {
+export async function makeRoads({ THREE, base, baseGrid = null, scene, surfaceAt, uniforms, on = true, config = null, compiled = async () => {} }) {
   const { meta, pts, lampPts } = await loadStreetData(base, config);
   // A card may be opened after the mesher transfers pts.buffer. Keep a small CPU copy for that later nearest-street view.
   const nearestPts = pts.slice();
@@ -205,6 +205,8 @@ export async function makeRoads({ THREE, base, baseGrid = null, scene, surfaceAt
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -4,
   });
+  // A corner to wear it: three.js makes another program for a geometry without positions.
+  const ready = compiled(new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3)), mat));
 
   // ---- street lamps: dark by day, and at night a warm head with a pool under it (relift() now does only these
   // two draws — the streets themselves ride uRelief like the buildings, so there is nothing to rebuild)
@@ -339,6 +341,7 @@ export async function makeRoads({ THREE, base, baseGrid = null, scene, surfaceAt
   worker.terminate();
   performance.measure('roads-worker', 'roads-worker-start');   // fetch + bake on the other thread, wall time
 
+  await ready;
   let mainMs = 0;
   for (const t of Object.values(answer.tiles)) {
     // Per-tile attribution: the stream is still flying (buildings' GL uploads own most of this thread right now),

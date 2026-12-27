@@ -102,7 +102,7 @@ export function srgbLut(THREE, classes, palette, shade = 1) {
   return lut;
 }
 
-export async function makeVeg({ THREE, renderer = null, base, scene, uniforms, on = true, config = null, surfaceAt = null, small = false }) {
+export async function makeVeg({ THREE, renderer = null, base, scene, uniforms, on = true, config = null, surfaceAt = null, small = false, compiled = async () => {} }) {
   const loaded = await loadVegetationData(base, config, surfaceAt);
   const { meta, trees, scales: packedScales, mask } = loaded;
   const nTrees = trees.length / 3;
@@ -405,6 +405,7 @@ export async function makeVeg({ THREE, renderer = null, base, scene, uniforms, o
     paintMask(look);
   };
 
+  await compiled(group);
   scene.add(group);
   return {
     group, trees: nTrees, triangles: nTrees * 2, maskCells: m.w * m.h, classes,
