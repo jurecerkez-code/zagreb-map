@@ -573,13 +573,15 @@ def rays(n):
     return out
 
 
-def assemble(parts, angle, reach=5.0, samples=72, ground=True):
-    """parts: [(object or Mesh, kind)]. Corners split where faces meet hard, each with its normal and its open sky."""
+def assemble(parts, angle, reach=5.0, samples=72, ground=True, turned=(), out=0.0):
+    """parts: [(object or Mesh, kind)]. Corners split where faces meet hard, each with its normal and its open sky. turned: the
+    kinds whose faces look the right way already. out: metres in from its corners where a face looks for the sky; a corner sunk
+    into its neighbour looks from further in, or both ends of a pier under a beam would leave all of it black."""
     pos, nor, kind, tri, faces = [], [], [], [], []
     for part, k in parts:
         o = from_mesh(part, "part") if isinstance(part, Mesh) else part
         me = o.data
-        if k >= YELLOW:                                       # slabs and boxes are set down either way round: turn them all outward
+        if k >= YELLOW and k not in turned:                                       # slabs and boxes are set down either way round: turn them all outward
             b = bmesh.new()
             b.from_mesh(me)
             bmesh.ops.recalc_face_normals(b, faces=b.faces)
@@ -623,8 +625,8 @@ def assemble(parts, angle, reach=5.0, samples=72, ground=True):
     tree = BVHTree.FromPolygons(verts, faces + extra)
     dirs, sky = rays(samples), np.zeros(len(p))
     # In the pit walls and floor meet at every corner: there the sky is looked for a hand's breadth out on the faces themselves.
-    at = p.copy()
-    if ground == "pit":
+    at, way = p.copy(), None
+    if ground == "pit" or out:
         t = np.array(tri)
         middle, many = np.zeros_like(p), np.zeros(len(p))
         for c in range(3):
@@ -632,12 +634,18 @@ def assemble(parts, angle, reach=5.0, samples=72, ground=True):
             np.add.at(many, t[:, c], 1)
         way = middle / np.maximum(many, 1)[:, None] - p
         long = np.linalg.norm(way, axis=1, keepdims=True)
-        at += way * np.minimum(0.25, 0.09 / np.maximum(long, 1e-6))
+        at += way * np.minimum(0.25, (out or 0.09) / np.maximum(long, 1e-6))
     for i in range(len(p)):
         v = Vector(n[i]).normalized()
         a = v.orthogonal().normalized()
         b = v.cross(a)
         o, free = Vector(at[i]) + v * 0.012, 0.0
+        if out:
+            for share in (0.0, 0.12, 0.25, 0.5, 0.8):
+                o = Vector(at[i] + way[i] * share) + v * 0.012
+                sunk = [tree.ray_cast(o, a * x + b * y + v * z, reach) for x, y, z in dirs[::5]]
+                if sum(h[0] is not None and h[1].dot(h[0] - o) > 0 for h in sunk) * 3 < len(sunk):
+                    break
         for x, y, z in dirs:
             hit = tree.ray_cast(o, a * x + b * y + v * z, reach)
             free += 1 if hit[0] is None else min(1, hit[3] / reach) ** 0.6 * 0.6
@@ -645,15 +653,15 @@ def assemble(parts, angle, reach=5.0, samples=72, ground=True):
     return p, n, sky, np.array(kind), np.array(tri)
 
 
-def write(path, meshes):
+def write(path, meshes, unit=1000):
     blob = MAGIC + struct.pack("<I", len(meshes))
     body = b""
     for p, n, sky, kind, tri in meshes:
-        assert len(p) < 65536 and np.abs(p).max() < 32
+        assert len(p) < 65536 and np.abs(p).max() * unit < 32767
         order = np.c_[p[:, 0], p[:, 2], -p[:, 1]]              # three.js: y up
         normal = np.c_[n[:, 0], n[:, 2], -n[:, 1]]
         blob += struct.pack("<II", len(p), tri.size)
-        body += np.c_[np.round(order * 1000), kind].astype("<i2").tobytes()
+        body += np.c_[np.round(order * unit), kind].astype("<i2").tobytes()
         body += np.c_[np.round(normal * 127), np.round(np.clip(sky, 0, 1) * 127)].astype("<i1").tobytes()
         idx = tri.astype("<u2").tobytes()
         body += idx + b"\0" * (-len(idx) % 4)
@@ -681,7 +689,8 @@ def preview(folder, meshes, views=None):
             b.inputs["Roughness"].default_value = rough
             b.inputs["Metallic"].default_value = metal
             me.materials.append(mat)
-        me.polygons.foreach_set("material_index", [int(kind[t[0]]) for t in tri])
+        nth = {k: j for j, k in enumerate(LOOK)}
+        me.polygons.foreach_set("material_index", [nth[int(kind[t[0]])] for t in tri])
         me.polygons.foreach_set("use_smooth", [True] * len(tri))
         me.normals_split_custom_set_from_vertices([tuple(q) for q in n])
         o = bpy.data.objects.new("shown", me)

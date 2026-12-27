@@ -88,7 +88,7 @@ const VERT = /* glsl */`
 const FRAG = /* glsl */`
   precision highp float;
   uniform vec3 uSun;
-  uniform float uSnow, uWet, uNow;
+  uniform float uSnow, uWet, uNow, uNight;
   ${SHADOWMAP_GLSL}
   ${REAL_GLSL}
   in vec3 vN, vW, vL;
@@ -103,7 +103,32 @@ const FRAG = /* glsl */`
     vec3 eye = vW - cameraPosition, n = dot(vN, vN) > 0.01 ? normalize(vN) : normalize(cross(dFdx(eye), dFdy(eye))), dir = normalize(eye), c;
     float d = length(eye), near = 1.0 - smoothstep(12.0, 60.0, d), gloss = 0.0, tight = 40.0, metal = 0.0;
     float open = vSky * vSky * 0.75 + vSky * 0.25;
-    if (vKind > 5.5) {
+    vec3 glow = vec3(0.0);
+    if (vKind > 99.5) {
+      // The windows of blender/landmarks.py: each by its own number curtained, dark or lit.
+      float id = floor(vKind / 100.0), drawn = h2(vec2(id, 3.0));
+      c = mix(vec3(0.014, 0.016, 0.018), vec3(0.230, 0.205, 0.165) * (0.75 + 0.35 * sin(dot(vL.xz, vec2(52.0, 47.0)))), step(0.58, drawn) * 0.8);
+      gloss = 0.62; tight = 300.0;
+      glow = vec3(1.0, 0.66, 0.34) * uNight * step(0.52, h2(vec2(id, 7.0))) * (0.35 + 0.65 * h2(vec2(id, 11.0))) * 0.85;
+    } else if (vKind > 15.5) {
+      // Their plaster, stone, tiles and slates.
+      float along = vL.x * 0.9 + vL.z * 1.1, stain = n2(vec2(along * 1.3, vL.y * 0.22)) * 0.55 + n2(vec2(along * 4.7, vL.y * 0.8)) * 0.30 + n2(vL.xz * 0.35 + vL.y * 0.2) * 0.15;
+      if (vKind < 18.5) {
+        c = vKind < 16.5 ? vec3(0.640, 0.590, 0.495) : vKind < 17.5 ? vec3(0.600, 0.365, 0.292) : vec3(0.500, 0.425, 0.350);
+        c *= (0.80 + 0.30 * stain) * mix(1.0, 0.95 + 0.10 * h2(floor((vL.xy + vL.zz * 1.7) * 60.0)), near) * mix(0.80, 1.0, smoothstep(-0.2, 1.6, vL.y));
+        c *= 1.0 - 0.22 * uWet * (1.0 - smoothstep(0.5, 5.0, vL.y));
+        gloss = 0.015;
+      } else {
+        // Laid in rows a hand high, each its own shade; from afar their mean.
+        bool red = vKind < 19.5;
+        float rows = vL.y / (red ? 0.155 : 0.17), nth = floor(rows), side = (abs(n.x) > abs(n.z) ? vL.z : vL.x) / (red ? 0.19 : 0.30) + 0.5 * mod(nth, 2.0);
+        float fine = 1.0 - smoothstep(0.25, 0.8, max(fwidth(rows), fwidth(side)));
+        c = red ? vec3(0.335, 0.098, 0.048) : vec3(0.118, 0.116, 0.108);
+        c *= mix(1.0, 0.72 + 0.56 * h2(vec2(floor(side), nth)), fine) * (0.78 + 0.40 * stain);
+        c *= 1.0 - 0.45 * fine * max(1.0 - smoothstep(0.0, 0.22, fract(rows)), (1.0 - smoothstep(0.0, 0.08, 0.5 - abs(fract(side) - 0.5))) * 0.6);
+        gloss = red ? 0.03 : 0.07; tight = 24.0;
+      }
+    } else if (vKind > 5.5) {
       // The houses: plaster in the colours of web/models/wall-kinds.json, copper, zinc, gilding and panes.
       float stain = n2(vec2((vW.x + vW.z) * 1.7, vW.y * 0.35)) * 0.6 + n2(vec2((vW.x - vW.z) * 6.0, vW.y * 1.1)) * 0.4;
       if (vKind < 6.5) c = vec3(0.700, 0.505, 0.215) * (0.84 + 0.22 * stain);
@@ -191,7 +216,7 @@ const FRAG = /* glsl */`
     float share = vKind > 2.5 && vKind < 3.5 ? 0.04 + 0.80 * graze : gloss * mix(0.25 + 0.75 * graze, 0.55 + 0.45 * graze, metal);
     lit = mix(lit, sky * open, share);
     lit += uSunE * pow(max(dot(m, uSun), 0.0), tight) * vis * (vKind > 2.5 && vKind < 3.5 ? 1.6 : gloss * 0.9);
-    o = vec4(aerial(lit, eye), 1.0);
+    o = vec4(aerial(lit + glow, eye), 1.0);
     #define gl_FragColor o
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
