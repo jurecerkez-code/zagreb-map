@@ -1,7 +1,7 @@
 """Ban Jelacic Square for the real look: Fernkorn's Ban Jelacic on his pedestal, the Mandusevac fountain in its pit, and
 what the city's 3D model leaves off the two houses behind them: the gable and the oriel of No. 6, the turrets of No. 7.
 
-    $S/bin/python blender/trg.py --out web/models [--preview DIR]
+    python blender/trg.py --out web/models [--preview DIR]
 
 What is measured: the pedestal's height (5.04 m), its length and its turn come from the city's own 3D model, the
 fountain's place and its octagon from OpenStreetMap. The rest is modelled by eye to the photographs the map already

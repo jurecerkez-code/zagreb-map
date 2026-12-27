@@ -1,7 +1,7 @@
 """What makes Zagreb's green horseshoe: King Tomislav on his horse (Robert Frangeš-Mihanović, set up in 1947), and on
 Zrinjevac the music pavilion (1891), the Mushroom (Hermann Bollé's fountain) and the Twins, for the real look.
 
-    $S/bin/python blender/parks.py --out web/models [--preview DIR]
+    python blender/parks.py --out web/models [--preview DIR]
 
 Measured: the steps and the shaft under the king (5.8 x 8.8 m and 2.0 x 5.0 m) and the pavilion's octagon and height come
 from the city's own 3D model. The rest is modelled by eye: the king to the photograph on his card (Diego Delso, CC BY-SA

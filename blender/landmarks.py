@@ -1,7 +1,7 @@
 """Two houses everybody who comes to Zagreb sees first: the main station (Ferenc Pfaff, 1892) and the Hotel Esplanade
 (Dionis Sunko, 1925), for the real look, in place of the city model's boxes.
 
-    $S/bin/python blender/landmarks.py --out web/models [--preview DIR]
+    python blender/landmarks.py --out web/models [--preview DIR]
 
 Measured: every outline, the station's three heights and its lower ends, the hotel's height, its four lower corners and
 the hall in its yard come from the city's own 3D model. The rest is read off the photographs on their cards (Palauenc05,
