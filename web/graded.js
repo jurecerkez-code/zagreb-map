@@ -122,17 +122,21 @@ export function runsIn({ runs, boxes }, view, at, low, out = []) {
 }
 
 // Has three.js draw only those runs of a tile's mesh. viewOf(renderer, camera): the view above. The first run is the
-// geometry's own range; the rest follow with everything still bound, which costs a call each and no state. After it the
-// geometry is whole again, for the others that draw it. bytes: of one number of the list.
+// geometry's own range; the rest follow with everything still bound, in one call where the browser can (WEBGL_multi_draw).
+// After it the geometry is whole again, for the others that draw it. bytes: of one number of the list.
 export function drawGraded(mesh, geometry, grade, at, bytes, viewOf) {
-  const { boundingBox: box } = geometry, runs = [];
+  const { boundingBox: box } = geometry, runs = [], many = new Int32Array(CELLS * CELLS), from = new Int32Array(CELLS * CELLS);
   mesh.onBeforeRender = (renderer, _, camera) => {
     runsIn(grade, viewOf(renderer, camera), at, box.min.y / 10, runs);
-    geometry.setDrawRange(runs[0] ?? 0, runs[1] ?? 0);
+    geometry.setDrawRange(runs[0] ?? 0, runs[1] ?? -1);        // -1: not even a call, where 0 would be one
   };
   mesh.onAfterRender = renderer => {
-    const gl = renderer.getContext(), type = bytes === 2 ? gl.UNSIGNED_SHORT : gl.UNSIGNED_INT;
-    for (let k = 2; k < runs.length; k += 2) { gl.drawElements(gl.TRIANGLES, runs[k + 1], type, runs[k] * bytes); renderer.info.update(runs[k + 1], gl.TRIANGLES, 1); }
+    const gl = renderer.getContext(), type = bytes === 2 ? gl.UNSIGNED_SHORT : gl.UNSIGNED_INT, multi = renderer.extensions.get('WEBGL_multi_draw');
+    let n = 0, sum = 0;
+    for (let k = 2; k < runs.length; k += 2) { from[n] = runs[k] * bytes; sum += many[n++] = runs[k + 1]; }
+    if (n > 1 && multi) multi.multiDrawElementsWEBGL(gl.TRIANGLES, many, 0, type, from, 0, n);
+    else for (let k = 0; k < n; k++) gl.drawElements(gl.TRIANGLES, many[k], type, from[k]);
+    if (n) { renderer.info.update(sum, gl.TRIANGLES, 1); if (!multi) renderer.info.render.calls += n - 1; }
     geometry.setDrawRange(0, Infinity);
   };
 }

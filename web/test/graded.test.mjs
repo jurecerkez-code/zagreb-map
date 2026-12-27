@@ -17,7 +17,7 @@ function town(houses) {
   return { pos: Int16Array.from(pos), bld: Uint16Array.from(bld), idx: Uint16Array.from(idx), ground: Int16Array.from(ground) };
 }
 const keys = idx => Array.from({ length: idx.length / 3 }, (_, i) => [...idx.slice(3 * i, 3 * i + 3)].join()).sort();
-const spread = (n, step = 60) => Array.from({ length: n * n }, (_, i) => ({ x: (i % n) * step + 5, z: Math.floor(i / n) * step + 5, w: 12, h: 9, chimney: i % 3 === 0 }));
+const spread = (n, step = 60) => Array.from({ length: n * n }, (_, i) => ({ x: (i % n) * step + 5, z: Math.floor(i / n) * step + 5, w: 8, h: 5, chimney: i % 3 === 0 }));
 // A camera at `eye` that looks at `at`, its picture 800 pixels high.
 function look(eye, at, limit = 0) {
   const cam = new PerspectiveCamera(50, 1.5, 0.2, 30000);
@@ -101,13 +101,23 @@ test('houses round the eye hide what is lower than their roofs, never what looks
 test('the runs are drawn as one mesh, and its geometry is whole again after it', () => {
   const t = town(spread(19)), g = graded(t.pos, t.bld, t.idx, t.ground), calls = [], ranges = [];
   const mesh = {}, geometry = { boundingBox: { min: { y: 0 } }, setDrawRange: (a, n) => ranges.push([a, n]) };
-  const view = look([600, 2, 600], [600, 2, 0]), runs = runsIn(g, view, [0, 0], 0);
-  assert.ok(runs.length > 2);
+  const view = look([600, 1200, 601], [600, 0, 600], 2), runs = runsIn(g, view, [0, 0], 0);       // every cell without its chimneys
+  assert.equal(runs.length, 2 * CELLS * CELLS);
   drawGraded(mesh, geometry, g, [0, 0], 2, () => view);
-  const gl = { TRIANGLES: 4, UNSIGNED_SHORT: 5123, UNSIGNED_INT: 5125, drawElements: (...a) => calls.push(a) };
-  const renderer = { getContext: () => gl, info: { update() {} } };
+  const gl = { TRIANGLES: 4, UNSIGNED_SHORT: 5123, UNSIGNED_INT: 5125, drawElements: (...a) => calls.push(a) }, render = { calls: 0 };
+  const renderer = { getContext: () => gl, extensions: { get: () => null }, info: { render, update: () => render.calls++ } }, rest = runs.length / 2 - 1;
   mesh.onBeforeRender(renderer, null, {}); mesh.onAfterRender(renderer);
   assert.deepEqual(ranges, [[runs[0], runs[1]], [0, Infinity]]);
-  assert.deepEqual(calls, Array.from({ length: runs.length / 2 - 1 }, (_, k) => [4, runs[2 * k + 3], 5123, runs[2 * k + 2] * 2]));
-  assert.ok(runs.length / 2 <= CELLS * CELLS);
+  assert.deepEqual(calls, Array.from({ length: rest }, (_, k) => [4, runs[2 * k + 3], 5123, runs[2 * k + 2] * 2]));
+  assert.equal(render.calls, rest);
+  // Where the browser can draw many runs in one call, they are the same runs.
+  const at = [];
+  renderer.extensions.get = () => ({ multiDrawElementsWEBGL: (mode, many, i, type, from, j, n) => { for (let k = 0; k < n; k++) at.push([mode, many[i + k], type, from[j + k]]); } });
+  mesh.onBeforeRender(renderer, null, {}); mesh.onAfterRender(renderer);
+  assert.deepEqual(at, calls);
+  assert.equal(render.calls, rest + 1);
+  view.planes.fill(-1);                                                   // nothing in view: no call at all
+  mesh.onBeforeRender(renderer, null, {}); mesh.onAfterRender(renderer);
+  assert.deepEqual(ranges.at(-2), [0, -1]);
+  assert.equal(render.calls, rest + 1);
 });
