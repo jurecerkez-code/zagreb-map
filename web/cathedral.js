@@ -11,7 +11,7 @@ import { gunzip } from './gz.js';
 // faces (x, z); the middle of its own plan as the attributes have it, by which app.js finds its number.
 export const CATHEDRAL = { x: 169.671, z: -160.041, up: 32.1, front: [-0.96330, -0.26841], centre: [204.4, -152.6], tall: 60 };
 export const NEAR = 430;            // metres from the eye: closer than this every crocket is there
-const UNIT = 0.004, TOWER = 11.05, DEEP = 6.15, DIAL = 64.78, REACH = 1.42;     // as blender/cathedral.py has them
+const UNIT = 0.004, TOWER = 11.05, DEEP = 6.15, DIAL = 64.78, REACH = 1.50;     // as blender/cathedral.py has them
 
 // The hands' angles from twelve, clockwise, for an hour of the day (13.5: half past one).
 export const hands = hours => [(hours % 12) / 12 * 2 * Math.PI, (hours % 1) * 2 * Math.PI];
@@ -115,7 +115,7 @@ const FRAG = /* glsl */`
       float side = abs(m.x) > abs(m.z) ? (vL.z - sign(vL.z) * ${TOWER.toFixed(2)}) * -sign(m.x) : (vL.x + ${DEEP.toFixed(2)}) * sign(m.z);
       vec2 p = vec2(side, vL.y - ${DIAL.toFixed(2)}) / ${REACH.toFixed(2)};
       float r = length(p), a = atan(p.x, p.y) / 6.2831853 * 12.0, f = fwidth(r) + 0.004;
-      float gold = smoothstep(0.62 - f, 0.62, r) * (1.0 - smoothstep(0.88, 0.88 + f, r)) * (1.0 - smoothstep(0.17, 0.17 + 12.0 * f, abs(fract(a + 0.5) - 0.5)));
+      float gold = smoothstep(0.62 - f, 0.62, r) * (1.0 - smoothstep(0.88, 0.88 + f, r)) * (1.0 - smoothstep(0.17 - f, 0.17 + 2.0 * f, abs(fract(a + 0.5) - 0.5)));
       gold = max(gold, 1.0 - smoothstep(0.02, 0.02 + f, abs(r - 0.94)));
       gold = max(gold, (1.0 - smoothstep(0.015, 0.015 + f, abs(r - 0.52))) * 0.8);
       gold = max(gold, (1.0 - smoothstep(0.025, 0.025 + f, abs(r - 0.20 - 0.13 * cos(6.0 * a * 0.5235988)))) * 0.7);

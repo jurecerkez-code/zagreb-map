@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { medianFps, nextStep, shouldBoost, makeQuality, crawlStep, makeStopwatch, CRAWL_MS, STEPS, BOOST_MS, LOW, HIGH, WINDOW_MS, COOLDOWN_MS } from '../quality.js';
+import { holdsPicture, medianFps, nextStep, shouldBoost, makeQuality, crawlStep, makeStopwatch, CRAWL_MS, STEPS, BOOST_MS, LOW, HIGH, WINDOW_MS, COOLDOWN_MS } from '../quality.js';
 
 // Frames of constant gaps at `fps`, ending at `now`.
 function gapsAt(fps, n = 60, now = 100000) {
@@ -130,4 +130,14 @@ test('the stopwatch asks the GPU without waiting, one frame at a time', () => {
   assert.equal(w.back(320), null);
   assert.equal(open, 0);
   makeStopwatch({}).sent(1);                                           // an old context: no fences, no verdict, no error
+});
+
+test('while the page opens, the picture waits where it would cost the visitor time', () => {
+  const at = over => holdsPicture({ opened: -1, houses: 3, ready: true, cost: 16, ...over });
+  assert.equal(at({}), false, 'a quick machine shows the city arriving');
+  assert.equal(at({ cost: 200 }), true, 'a slow one loads instead');
+  assert.equal(at({ cost: 200, houses: 0 }), false, 'the empty sky costs nothing');
+  assert.equal(at({ ready: false }), true, 'nobody waits on the driver');
+  assert.equal(at({ opened: 0, cost: 200 }), true, 'the page first');
+  assert.equal(at({ opened: 3, cost: 200, ready: false }), false, 'then the city, whatever it costs');
 });

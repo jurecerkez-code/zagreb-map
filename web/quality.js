@@ -56,6 +56,12 @@ export function crawlStep(i, costs) {
   return { step: Math.min(last, i + (cost > 440 ? last : cost > 220 ? 2 : 1)), lite: i === last || cost > 440 };
 }
 
+// Whether the picture waits while the page opens. Behind the loading screen a slow machine's time goes to the city, not to
+// pictures nobody sees, and no machine stops the page for a shader the driver is still learning. Then the page opens
+// first, its buttons with it: the first picture of the city can hold a slow machine for seconds.
+// opened: frames since the page opened, -1 before; houses: tiles in; ready: their shader is; cost: ms per drawn frame.
+export const holdsPicture = ({ opened, houses, ready, cost }) => (opened < 0 ? houses > 0 && (!ready || cost >= 25) : opened < 3);
+
 // Asks the GPU when it is done with a frame, without ever waiting for the answer: `sent` right after the frame's
 // draws, `back` at the start of every later one, which gives the frame's cost once and null otherwise.
 export function makeStopwatch(gl) {

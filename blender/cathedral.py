@@ -546,8 +546,9 @@ def cross(p, tall, kind, t):
 # ---------- a tower and its spire ----------
 R0 = 5.25
 # half the spire's width, flat to flat, by height
-SPIRE = [(67.7, 2.62), (69.4, 2.50), (73.0, 2.02), (79.0, 1.45), (85.0, 1.04), (91.0, 0.72), (96.2, 0.47), (97.2, 0.45)]
-TIERS = [67.9, 71.4, 75.0, 78.3, 81.3, 84.0, 86.5, 88.8, 90.9, 92.8, 94.6, 96.2]
+SPIRE = [(67.7, 3.25), (69.4, 3.08), (72.6, 2.78), (75.6, 2.50), (78.3, 2.25), (81.0, 1.98), (83.6, 1.72), (86.2, 1.46), (88.8, 1.22), (92.3, 0.94), (92.9, 0.84), (95.2, 0.72), (98.2, 0.42)]
+# the floors of the spire, and how wide the arch in each side of each: half its width, of half the side
+TIERS = [(67.9, 72.6, 0), (72.6, 75.6, 0.52), (75.6, 78.3, 0.52), (78.3, 81.0, 0.50), (81.0, 83.6, 0.48), (83.6, 86.2, 0.46), (86.2, 88.8, 0.42), (88.8, 92.3, 0.24), (92.9, 95.2, 0.42), (95.4, 98.2, 0.22)]
 
 
 def reach(h):
@@ -580,9 +581,9 @@ def tower(s0):
         f = Face(s0 + ds * flat, e0 + de * flat, ds, de)
         wall(f, -half, half, 57.9, 67.7, [hole(0, 0.95, 59.4, 62.2, deep=0.6, back=LOUVRE)])
         n = 28 if FINE else 10
-        dial = [(1.42 * math.cos(a), 64.78 + 1.42 * math.sin(a)) for a in np.linspace(0, math.tau, n, endpoint=False)]
+        dial = [(1.50 * math.cos(a), 64.78 + 1.50 * math.sin(a)) for a in np.linspace(0, math.tau, n, endpoint=False)]
         put(CLOCK, [f.p(u, 0.14, h) for u, h in dial], [tuple(range(n))])
-        ribbon(f, CARVED, dial, 0.30, 0, 0.26, closed=True)
+        ribbon(f, CARVED, dial, 0.16, 0, 0.24, closed=True)
         frieze(f, -half, half, 63.1, 0.55, 0.6)
         course(f, -half, half, 66.9, 0.34, 0.2)
         ribbon(f, CARVED, [(x, y) for x, y in head(1.2, 61, 62.5, "pointed", 4)[2:]], 0.15, 0, 0.12)
@@ -617,10 +618,12 @@ def turret(c, out):
             for t in (0.25, 0.5, 0.75):
                 for s in (-1, 1):
                     leaf(f.p(s * w * (1 - t), 0.05, 62.9 + 2.7 * t), f.u * s + Vector((0, 0, 0.7)), 0.26)
-    pinnacle(c, 63.0, 1.7, 0.4, 7.6, buds=9, gables=False)
-    for a, b in ((1, 1), (1, -1), (-1, 1)):                    # slim ones at its outer corners, taller at the outermost
-        k = 1.0 if a == b == 1 else 0.86
-        pinnacle((c[0] + out[0] * a * (w - 0.05), c[1] + out[1] * b * (w - 0.05)), 57.9, 0.52, 5.6 * k, 3.3, buds=5)
+    # a low roof, and pinnacles that climb from the outermost corner to the innermost, so the tower runs into its spire
+    pinnacle(c, 63.0, 1.7, 0.1, 2.4, buds=4, gables=False)
+    pinnacle(c, 64.4, 0.66, 2.5, 4.4, buds=6)
+    for a, b, top, w1 in ((1, 1, 66.6, 0.50), (1, -1, 69.0, 0.52), (-1, 1, 69.0, 0.52), (-1, -1, 72.6, 0.56)):
+        tall = 3.0 if top < 67 else 3.6
+        pinnacle((c[0] + out[0] * a * (w - 0.05), c[1] + out[1] * b * (w - 0.05)), 57.9, w1, top - 57.9 - tall, tall, buds=5)
 
 
 def spire(s0, e0):
@@ -635,12 +638,13 @@ def spire(s0, e0):
         a, b = turn[k % 8], turn[(k + 1) % 8]
         p, q = Vector((math.cos(a), math.sin(a), 0)) * r, Vector((math.cos(b), math.sin(b), 0)) * r
         return c + p + (q - p) * (x + 1) / 2 + Vector((0, 0, h))
-    for j, (h0, h1) in enumerate(zip(TIERS, TIERS[1:], strict=False)):
+    for j, (h0, h1, open_) in enumerate(TIERS):
         tall = h1 - h0
-        pair = j < 4 and FINE
+        if not FINE and j > 7:
+            open_ = 0.3
         for k in range(8):
             f0, f1 = h0 + tall * (0.30 if j else 0.22), h0 + tall * 0.90
-            arcs = [(-0.40, 0.31), (0.40, 0.31)] if pair else [(0.0, 0.50)]
+            arcs = [(0.0, open_)] if open_ else [(-0.40, 0.27), (0.40, 0.27)]
             v = lambda x, h, o=0.0, k=k: spot(k, x, h, o)  # noqa: E731
             xs = [-1, *(q for m, r in arcs for q in (m - r, m + r)), 1]
             quad(CARVED, v(-1, h0), v(1, h0), v(1, f0), v(-1, f0))
@@ -669,28 +673,33 @@ def spire(s0, e0):
         d = Vector((math.cos(a), math.sin(a), 0))
         t = Vector((-d.y, d.x, 0))
         rows = []
-        for h in ([h for h, _ in SPIRE] if FINE else [SPIRE[0][0], SPIRE[2][0], SPIRE[4][0], SPIRE[-1][0]]):
+        for h in ([h for h, _ in SPIRE] if FINE else [SPIRE[0][0], SPIRE[4][0], SPIRE[9][0], SPIRE[-1][0]]):
             r, w = reach(h) * sec, 0.09 + 0.030 * reach(h)
             rows.append([c + d * (r - 0.05) - t * w + Vector((0, 0, h)), c + d * (r + w * 1.7) - t * w * 0.7 + Vector((0, 0, h)), c + d * (r + w * 1.7) + t * w * 0.7 + Vector((0, 0, h)), c + d * (r - 0.05) + t * w + Vector((0, 0, h))])
         M[CARVED].grid(rows, closed=False, cap=False)
         if FINE:
-            for h in np.arange(68.6, 96.6, step):
+            for h in np.arange(68.6, 98.0, step):
                 r = reach(h)
-                leaf(c + d * (r * sec + 0.14) + Vector((0, 0, float(h))), d, 0.17 + 0.085 * r)
-        p = c + d * 3.05
-        pinnacle((p.y, -p.x), 67.7, 0.50, 2.5, 3.6, a, buds=5)
-        q = c + d * 2.35
-        pinnacle((q.y, -q.x), 71.0, 0.36, 1.5, 2.6, a, buds=4, gables=False)
-    # the crown: a gallery, a slim needle in leaf, and the gilded cross
+                leaf(c + d * (r * sec + 0.14) + Vector((0, 0, float(h))), d, 0.21 + 0.070 * r)
+        p = c + d * 3.85
+        pinnacle((p.y, -p.x), 67.7, 0.64, 3.7, 4.5, a, buds=7)
+        q = c + d * 3.02
+        pinnacle((q.y, -q.x), 72.0, 0.44, 1.7, 3.0, a, buds=5, gables=False)
+        if FINE:
+            q = c + d * 1.14
+            pinnacle((q.y, -q.x), 92.8, 0.20, 0.5, 1.0, a, buds=2, gables=False)
+    # two galleries on the way up, the crown, a slim needle in leaf, and the gilded cross
     n = 8
     ring = lambda r, h: [c + Vector((r * math.cos(a), r * math.sin(a), h)) for a in turn]  # noqa: E731
-    M[CARVED].grid([ring(r, h) for r, h in ((0.50, 96.0), (0.74, 96.5), (0.74, 96.8), (0.40, 96.9), (0.36, 98.6), (0.30, 98.9), (0.24, 99.0), (0.13, 101.0), (0.10, 101.2))], cap=False)
+    for rows in (((1.00, 91.9), (1.30, 92.4), (1.30, 92.8), (0.84, 92.95)), ((0.76, 94.9), (0.98, 95.2), (0.98, 95.45), (0.74, 95.55)),
+                 ((0.44, 97.9), (0.72, 98.4), (0.72, 98.7), (0.38, 98.8), (0.33, 100.0), (0.24, 100.5), (0.13, 101.0), (0.10, 101.2))):
+        M[CARVED].grid([ring(r, h) for r, h in rows], cap=False)
     for k in range(n):
         d = Vector((math.cos(turn[k]), math.sin(turn[k]), 0))
         if k % 2 == 0:
-            p = c + d * 0.62
-            pinnacle((p.y, -p.x), 96.8, 0.24, 0.9, 1.3, turn[k], buds=2, gables=False)
-        for h, r, z in ((99.0, 0.24, 0.42), (99.9, 0.18, 0.34), (100.8, 0.13, 0.26)):
+            p = c + d * 0.60
+            pinnacle((p.y, -p.x), 98.7, 0.22, 0.6, 1.0, turn[k], buds=2, gables=False)
+        for h, r, z in ((99.4, 0.36, 0.40), (100.2, 0.29, 0.36), (100.8, 0.16, 0.28)):
             leaf(c + d * r + Vector((0, 0, h)), d, z)
     M.setdefault(GILT, Mesh()).grid([ring(r, h) for r, h in ((0.05, 101.1), (0.17, 101.25), (0.20, 101.42), (0.13, 101.6), (0.05, 101.7))], cap=False)
     cross(c + Vector((0, 0, 101.6)), 1.9, GILT, 0.085)

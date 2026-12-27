@@ -55,7 +55,7 @@ import { makeGround, cutFactor, levelAt, LOD_TOL, parsePolygons, fadeWidth, fade
 import { RELIEF_KEY, RELIEF_MAX, RELIEF_STEP, initialRelief, reliefNote, reliefValue, ease } from './relief.js';
 import { howto } from './howto.js';
 import { makeNorth } from './north.js';
-import { makeQuality, STEPS, makeStopwatch } from './quality.js';
+import { holdsPicture, makeQuality, STEPS, makeStopwatch } from './quality.js';
 import { funicularMesh } from './funicular.js';
 import { mountSearch } from './searchbox.js';
 import { makeHighlight } from './highlight.js';
@@ -1338,6 +1338,14 @@ function makeMaterial(tex, pick, born, faint = null) {
     ...(faint && { transparent: true, depthWrite: faint === 'depth', colorWrite: faint === 'colour' }),
   });
 }
+// The houses' shader is the largest on the page. The driver starts on it now, off the main thread where it can, while the
+// first houses are still on the line; the picture that needs it then finds it ready instead of stopping the page.
+let housesReady = !renderer.getContext().getExtension('KHR_parallel_shader_compile');   // without it nothing is gained by starting early
+if (!housesReady) {
+  const corner = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3));
+  const stage = new THREE.Scene().add(new THREE.Mesh(corner, makeMaterial(new THREE.DataTexture(new Uint8Array(4), 1, 1), false, { value: null })));
+  renderer.compileAsync(stage, camera, scene).catch(e => console.warn('[houses] compiled with the first frame instead', e)).then(() => { housesReady = true; });
+}
 // Today's city, faint, under a story (scene-player.js opts.faint): uniforms.uFaint (13%) of the look's ink. Each tile carries
 // the two passes as children, hidden outside a story and in the pick pass, so they are never hovered or clicked.
 const faints = [];
@@ -1791,7 +1799,7 @@ const revealAt = (() => {
   const first = new Set(config.packs.slice(0, k).map(packName));
   return config.tiles.filter(t => first.has(packOf(t))).length;
 })();
-let mapRevealed = false;
+let mapRevealed = false, openedAt = 0;
 // What the wait costs, and what it does not: until the map opens, a lane takes only the reveal packs' tiles, so the
 // periphery's packs are not on the wire before the first frame. The rest of the city starts at the reveal (below).
 const queue = config.tiles.filter(t => revealNames.has(packOf(t)));
@@ -1829,6 +1837,8 @@ for (const w of pool) {
     loaded++;
     if (!mapRevealed && loaded >= revealAt && !failedId) {   // a failure stays
       mapRevealed = true;
+      openedAt = frame;
+      invalidate(900);
       document.getElementById('loading').hidden = true;
       const rest = afterReveal.release();
       rest.then(() => { settled = true; });
@@ -5113,7 +5123,8 @@ function stepLife(now) {
 }
 function castShadows() {
   const dist = ride ? 0 : camera.position.distanceTo(controls.target);
-  if (!SHADOWS || dist > 9000 || !meshes.length) { sunShadows.off(); skyMap.off(); return; }
+  // The shadows come with the first picture anyone sees.
+  if (!SHADOWS || dist > 9000 || !meshes.length || !mapRevealed) { sunShadows.off(); skyMap.off(); return; }
   if (ride) shadowAt.copy(camera.position); else shadowAt.copy(controls.target);
   // While the film plays or tiles drop in, the city changes with every frame: once in a while is enough.
   // Buildings that fall bring their shadows along where the machine can afford it (the sky's map follows more slowly).
@@ -5439,6 +5450,8 @@ renderer.setAnimationLoop(now => {
       });
     }
   }
+
+  if (holdsPicture({ opened: mapRevealed ? frame - openedAt : -1, houses: meshes.length, ready: housesReady, cost: drawnMs })) return;
 
   // The rate decision (#23): how often what is drawn actually changes.
   const fast = now < dirtyUntil || playing || (typeof flight !== 'undefined' && !!flight) ||
