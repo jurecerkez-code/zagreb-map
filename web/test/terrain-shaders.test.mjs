@@ -13,15 +13,19 @@ for (const [, name, body] of src.matchAll(/const (\w+) = \/\* glsl \*\/`([\s\S]*
 // Shared shader helpers are imported modules too. Expand them before checking the final GPU source.
 glsl.DISPLAY_FOG_GLSL = readFileSync(new URL('../display-fog.js', import.meta.url), 'utf8')
   .match(/export const DISPLAY_FOG_GLSL = \/\* glsl \*\/`([\s\S]*?)`;/)[1];
-// issue #36: the orthophoto clipmap's three levels, shared by FRAG (roofs) and TERRAIN_FRAG (ground).
-glsl.CLIPMAP_GLSL = readFileSync(new URL('../ortho-clipmap.js', import.meta.url), 'utf8')
-  .match(/export const CLIPMAP_GLSL = \/\* glsl \*\/`([\s\S]*?)`;/)[1];
+// issue #36: the orthophoto's layers, shared by FRAG (roofs) and TERRAIN_FRAG (ground).
+const clipmap = await import('../ortho-clipmap.js');
+glsl.CLIPMAP_GLSL = clipmap.CLIPMAP_GLSL;
+glsl.FAR_GROUND_GLSL = clipmap.FAR_GROUND_GLSL;
 // #33: the facades live in their own module (web/facade.js) and are generated from a table, so the runtime strings —
 // not their source — are what the builder compiles.
 const facade = await import('../facade.js');
 glsl.ERA_GLSL = facade.ERA_GLSL;
 glsl.FACADE_GLSL = facade.FACADE_GLSL;
 glsl.SKIN_GLSL = facade.SKIN_GLSL;
+// The real look's modules are strings already built too: the light and the shadow map, the walls, the street underfoot.
+const real = await import('../real.js'), walls = await import('../walls.js'), carpet = await import('../carpet.js'), trg = await import('../trg.js'), fall = await import('../fall.js'), openings = await import('../openings.js');
+for (const m of [real, walls, carpet, trg, fall, openings]) for (const [k, v] of Object.entries(m)) if (k.endsWith('_GLSL')) glsl[k] = v;
 
 test('buildings stand on their ground: the lift, skirts down the slope, a base-relative foot and hatch, lifted boxes', () => {
   // the lift comes last, after the unknown-year sinking, a layer's rise and the fly-in, so a building sinks into its own ground
@@ -29,6 +33,12 @@ test('buildings stand on their ground: the lift, skirts down the slope, a base-r
   assert.match(glsl.VERT, lines(
     'float lift = groundDm * uRelief;',
     'vRel = p.y * 0.1;',
+    'vWallS = wall * 0.1;',
+    'vWall = vec4(abs(wall) * 0.1, position.y * 0.1, styleOf(yflag == 7 ? 0.0 : year, position.y * 0.1,',
+    'length((modelMatrix * vec4(position, 1.0)).xz), fract(seed * 3.77)), texelFetch(uAttr, tc + ivec2(2, 0), 0).z);',
+    'vPaint = texelFetch(uAttr, tc + ivec2(2, 0), 0).w;',
+    // the real wall is told how far below its base the ground lies, before the skirt: its plinth starts at the pavement
+    'vFoot = uReal > 0.0 && wall != 0.0 && uRelief > 0.0 ? hEff((modelMatrix * vec4(position, 1.0)).xz) - lift * 0.1 : 0.0;',
     'if (position.y == 0.0 && uRelief > 0.0) {',
     'vec2 xz = (modelMatrix * vec4(position, 1.0)).xz;',
     'float skirt = min(hEff(xz) * 10.0 - lift, 0.0) - 20.0 - 5.0 * hRange(xz);',
@@ -112,13 +122,15 @@ test('the ground and the walls use the one shared light, not the legacy normal m
   assert.doesNotMatch(glsl.TERRAIN_FRAG, /\bshaded\s*\(/);
   assert.match(glsl.TERRAIN_FRAG, lines(
     'c = mix(uLand, c, smoothstep(1.0, 3.0, vWallH));',
-    'c *= lighting(n, sunShadow(vWorld));',
+    'float lit = sunShadow(vWorld, n);',
+    'if (uReal > 0.0) real = c * 0.8 * realLight(n, lit, 1.0);',
+    'c *= lighting(n, lit);',
   ));
   assert.doesNotMatch(glsl.TERRAIN_FRAG, /\b0\.(6|3|66|34)\b/);
   assert.match(src, /uSun: \{ value: new THREE\.Vector3\(\.\.\.SHADING\.sun\)\.normalize\(\) \}/);
   // #24: the walls stand in the one shared light with the roofs: LIGHT_GLSL in every scene fragment shader
   assert.match(src, /const LIGHT_GLSL = \/\* glsl \*\/`[\s\S]*vec3 lighting\(vec3 n, float visibility\) \{[\s\S]*SUN_LIGHT\.direct[\s\S]*SUN_LIGHT\.skyFill/);
-  assert.match(glsl.FRAG + glsl.TERRAIN_FRAG, /\$\{LIGHT_GLSL\}[\s\S]*lighting\(nG?, sunShadow\(vWorld\)\)/);
+  assert.match(glsl.FRAG + glsl.TERRAIN_FRAG, /\$\{LIGHT_GLSL\}[\s\S]*sunShadow\(vWorld, nG?\);[\s\S]*lighting\(nG?, (?:sun)?lit\)/);
   assert.doesNotMatch(glsl.FRAG + glsl.TERRAIN_FRAG, /SHADING\.wallMin|SHADING\.wallLit/);
   // and the looks' own values, with no fallback: every look has them (themes.test.mjs)
   assert.match(src, /uQuay: \{ value: col\(THEME\.quay\) \}/);
@@ -128,13 +140,15 @@ test('the ground and the walls use the one shared light, not the legacy normal m
 
 test('city shadows block direct sun on every surface without multiplying the sky fill', () => {
   assert.ok(glsl.SHADOW_GLSL, 'the city height lookup and shadow walk must be shared, not terrain-only');
-  assert.match(glsl.SHADOW_GLSL, /float sunShadow\(vec3 p\)/);
+  assert.match(glsl.SHADOW_GLSL, /float sunShadow\(vec3 p, vec3 n\)/);
   assert.match(glsl.LIGHT_GLSL, /vec3 lighting\(vec3 n, float visibility\)/);
   assert.match(glsl.LIGHT_GLSL, /vec3 direct = uSunCol \* \(max\(dot\(n, uSun\), 0\.0\) \* \$\{glf\(SUN_LIGHT\.direct\)\} \* visibility\);/);
   assert.match(glsl.LIGHT_GLSL, /vec3 ambient = uSkyCol \* \(mix\(0\.6, 1\.0, n\.y \* 0\.5 \+ 0\.5\) \* \$\{glf\(SUN_LIGHT\.skyFill\)\}\);/);
-  assert.match(glsl.FRAG, /base \* lighting\(n, sunShadow\(vWorld\)\) \* foot/);
+  assert.match(glsl.FRAG, /float sunlit = sunShadow\(vWorld, n\);/);
+  assert.match(glsl.FRAG, /if \(uReal < 1\.0 \|\| vFresh > 0\.0\) \{[\s\S]*c = base \* lighting\(n, sunlit\) \* foot;[\s\S]*if \(uReal > 0\.0\) \{/,
+    'the look by year is worked out only where it shows, never under a finished real look');
   assert.match(glsl.FRAG, /\$\{SHADOW_GLSL\}/);
-  assert.match(glsl.TERRAIN_FRAG, /c \*= lighting\(nG, sunShadow\(vWorld\)\) \/ \$\{glf\(GROUND_SUN\)\};/);
+  assert.match(glsl.TERRAIN_FRAG, /c \*= lighting\(nG, lit\) \/ \$\{glf\(GROUND_SUN\)\};/);
   assert.doesNotMatch(glsl.FRAG + glsl.TERRAIN_FRAG, /c \*= mix\(0\.58, 1\.0, sunShadow/);
   assert.doesNotMatch(glsl.TERRAIN_FRAG, /c = shaded\(c, nG\);/,
     '#24: one directional light, not the legacy normal term multiplied by the new one');
@@ -189,7 +203,7 @@ test('the camera rides the ground at any frame rate, at once with reduced motion
   assert.match(src, lines('const dist = camera.position.distanceTo(controls.target);', 'followGround(dist, dt);'));
   assert.match(src, lines('if (camera.position.y < floor) { camera.position.y = floor; camera.lookAt(controls.target); }'));
   // the far plane follows the distance only once the terrain (and its fog) is in
-  assert.match(src, lines("const far = terrainState === 'ready' ? Math.max(4000, dist * 4.5) : 60000;"));
+  assert.match(src, lines("const far = ride ? 6500 : terrainState === 'ready' ? Math.max(4000, dist * 4.5) : 60000;"));
 });
 
 test('?fade= and the terrain worker go through web/terrain.js\'s checked helpers; the flat land only when needed', () => {
@@ -197,7 +211,8 @@ test('?fade= and the terrain worker go through web/terrain.js\'s checked helpers
   // a download that stalls (FETCH_TIMEOUT_MS without a chunk: fetchGz reports each one to withTimeout) or a worker
   // that hangs (WORKER_TIMEOUT_MS) times out, and the catch at startup then loads the flat land
   assert.match(src, lines(
-    'const file = withTimeout((signal, alive) => fetchGz(`${DATA}${TERRAIN.file}`, 2, signal, alive), FETCH_TIMEOUT_MS,',
+    'const own = (await streetsIn)?.ground, from = own ? `${STREETS}${own}` : `${DATA}${TERRAIN.file}`;',
+    'const file = withTimeout((signal, alive) => fetchGz(from, 2, signal, alive), FETCH_TIMEOUT_MS,',
     'TERRAIN.file);',
     'const [buf, waterBuf] = await Promise.all([file, base]);',
   ));
@@ -206,7 +221,7 @@ test('?fade= and the terrain worker go through web/terrain.js\'s checked helpers
   // and the flat water is drawn only with it, so the land never shows the sky's colour while the terrain loads (the
   // final review's VIEWER-4): with the terrain in, its own water at the levels replaces it
   assert.match(src, lines('if (!TERRAIN) await showFlat();', 'return waterBuf;'));
-  assert.match(src, lines('async function showFlat() {', 'await loadLand();', 'flat.add(water);', '}'));
+  assert.match(src, lines('async function showFlat() {', 'await loadLand();', 'sheet.visible = false;', 'flat.add(water);', '}'));
   assert.equal([...src.matchAll(/flat\.add\(water\)/g)].length, 1);
   assert.match(src, lines(
     'try { await loadTerrain(base); }',

@@ -165,7 +165,7 @@ export function makeMonuments(THREE, { list, uniforms, surfaceAt, camera, render
   group.name = 'monuments';
   const geos = shapes(THREE);
   const mat = new THREE.ShaderMaterial({
-    uniforms: { uYear: uniforms.uYear, uSun: uniforms.uSun, uSunCol: uniforms.uSunCol, uSkyCol: uniforms.uSkyCol,
+    uniforms: { uYear: uniforms.uYear, uReal: uniforms.uReal, uSun: uniforms.uSun, uSunCol: uniforms.uSunCol, uSkyCol: uniforms.uSkyCol,
       uNight: uniforms.uNight, uFog: uniforms.uFog, uFogColor: uniforms.uFogColor,
       uFogDisplay: uniforms.uFogDisplay,
       uYearMax: { value: yearMax }, uStone: { value: new THREE.Color() }, uFig: { value: [new THREE.Color(), new THREE.Color(), new THREE.Color()] },
@@ -173,14 +173,14 @@ export function makeMonuments(THREE, { list, uniforms, surfaceAt, camera, render
     side: THREE.DoubleSide,
     vertexShader: `
       attribute float aPart;
-      attribute vec4 aSpan;   // from year, hidden from, hidden to, material index
-      uniform float uYear, uYearMax;
+      attribute vec4 aSpan;   // from year, hidden from, hidden to, material index (+ 10: the real look has its own model)
+      uniform float uYear, uYearMax, uReal;
       varying vec3 vN; varying float vPart, vMat, vDEye, vY;
       void main() {
-        bool hidden = (aSpan.x > 0.0 && uYear < aSpan.x) || (uYear >= aSpan.y && uYear <= aSpan.z) || (uYear >= uYearMax && aSpan.z >= uYearMax);
+        bool hidden = (aSpan.x > 0.0 && uYear < aSpan.x) || (uYear >= aSpan.y && uYear <= aSpan.z) || (uYear >= uYearMax && aSpan.z >= uYearMax) || (aSpan.w > 9.5 && uReal > 0.5);
         vec4 w = modelMatrix * instanceMatrix * vec4(position, 1.0);
         vN = normalize(mat3(modelMatrix * instanceMatrix) * normal);
-        vPart = aPart; vMat = aSpan.w; vY = position.y;
+        vPart = aPart; vMat = mod(aSpan.w, 10.0); vY = position.y;
         vec4 mv = viewMatrix * w;
         vDEye = length(mv.xyz);
         gl_Position = hidden ? vec4(2.0, 2.0, 2.0, 1.0) : projectionMatrix * mv;
@@ -249,11 +249,29 @@ export function makeMonuments(THREE, { list, uniforms, surfaceAt, camera, render
     });
     if (moved) for (const mesh of meshes) mesh.instanceMatrix.needsUpdate = true;
   }
+  // A kind whose nearest figure stands under four pixels tall from here is no draw at all.
+  function thin() {
+    const px = renderer.domElement.clientHeight / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
+    for (const mesh of meshes) mesh.visible = mesh.userData.idx.some(i => {
+      const m = list[i];
+      return camera.position.distanceTo(v.set(m.x, Number.isNaN(ys[i]) ? 0 : ys[i], m.z)) < (m.h || NOMINAL[m.kind] || 3) * px / 4;
+    });
+  }
   function retheme() {
     const C = MATERIALS[look()] || MATERIALS.arg;
     mat.uniforms.uStone.value.set(C.stone);
     mat.uniforms.uFig.value[0].set(C.bronze); mat.uniforms.uFig.value[1].set(C.stone); mat.uniforms.uFig.value[2].set(C.metal);
     mat.uniforms.uWater.value.set(C.water); mat.uniforms.uGold.value.set(C.gold);
+  }
+  // Those the real look draws itself (web/trg.js) leave it there; their cards and the map by year keep the small ones.
+  // tall: how high that model stands, in metres, where it was judged from photographs.
+  function cede(ids, tall = null) {
+    list.forEach((m, i) => {
+      if (!ids.includes(m.id)) return;
+      m.modelled = true; m.tall = tall;
+      const [k, j] = slot[i], span = meshes[k].geometry.getAttribute('aSpan');
+      span.setW(j, 10 + span.getW(j) % 10); span.needsUpdate = true;
+    });
   }
   let on = true;
   function setOn(v) { on = !!v; group.visible = on; }
@@ -300,8 +318,9 @@ export function makeMonuments(THREE, { list, uniforms, surfaceAt, camera, render
     const [meshIndex, j] = pair, original = meshes[meshIndex];
     if (original.userData.idx[j] !== i || !(original instanceof THREE.InstancedMesh)) throw new Error(`no map mesh for ${m.id}`);
     const geometry = original.geometry.clone();
-    const span = original.geometry.getAttribute('aSpan');
-    geometry.setAttribute('aSpan', new THREE.InstancedBufferAttribute(span.array.slice(j * 4, j * 4 + 4), 4));
+    const span = original.geometry.getAttribute('aSpan').array.slice(j * 4, j * 4 + 4);
+    span[3] %= 10;
+    geometry.setAttribute('aSpan', new THREE.InstancedBufferAttribute(span, 4));
     const mesh = new THREE.InstancedMesh(geometry, original.material.clone(), 1), matrix = new THREE.Matrix4();
     original.getMatrixAt(j, matrix); mesh.setMatrixAt(0, matrix); mesh.instanceMatrix.needsUpdate = true;
     mesh.frustumCulled = false;
@@ -311,7 +330,7 @@ export function makeMonuments(THREE, { list, uniforms, surfaceAt, camera, render
   }
   const renderCard = m => cardPreview.render(m, () => previewMesh(m));
   retheme();
-  return { group, list, meshes, place, retheme, setOn, under, screenAt, shownCount, previewMesh, renderCard,
+  return { group, list, meshes, place, thin, retheme, setOn, cede, under, screenAt, shownCount, previewMesh, renderCard,
     get on() { return on; }, draws: () => meshes.length };
 }
 
@@ -327,7 +346,8 @@ export function monumentCard(m, { T, esc, link, lang, photoHtml }) {
   const facts = [
     m.by?.length && [esc(T(m.by.length > 1 ? 'monument.sculptors' : 'monument.sculptor')), m.by.map(esc).join(', ')],
     [esc(T('monument.material')), esc(T(`monument.mat.${m.mat}`))],
-    [esc(T('monument.height')), esc(m.hsrc && !/estimate/.test(m.hsrc) ? T('monument.height.m', { m: m.h }) : T('monument.height.est', { m: m.h }))],
+    [esc(T('monument.height')), esc(m.hsrc && !/estimate/.test(m.hsrc) ? T('monument.height.m', { m: m.h })
+      : m.tall ? T('monument.height.photo', { m: Math.round(m.tall) }) : T('monument.height.est', { m: m.h }))],
     m.ins && [esc(T('monument.inscription')), `<q>${esc(m.ins)}</q>`],
   ].filter(Boolean);
   const exLang = m.ex?.[lang] ? lang : m.ex?.hr ? 'hr' : m.ex?.en ? 'en' : null;
@@ -338,7 +358,8 @@ export function monumentCard(m, { T, esc, link, lang, photoHtml }) {
   const renderLabel = esc(T('monument.render'));
   const mediaId = `monument-media-${hashAngle(m.id || m.name || 'map')}`;
   const renderFigure = `<figure class="monument-render"><div class="monument-render-mount"></div><figcaption>${renderLabel}</figcaption></figure>`;
-  const media = photoHtml ? `<div class="monument-media">
+  // One the real look models itself stands in the city as its photograph shows it: no drawing of the small one beside it.
+  const media = photoHtml && m.modelled ? photoHtml : photoHtml ? `<div class="monument-media">
     <div class="monument-media-tabs" role="tablist" aria-label="${esc(T('monument.media'))}">
       ${['photo', 'render'].map((tab, i) => `<button type="button" role="tab" id="${mediaId}-${tab}-tab" data-monument-tab="${tab}"
         aria-controls="${mediaId}-${tab}-panel" aria-selected="${i === 0}" tabindex="${i === 0 ? 0 : -1}">${esc(T(`monument.${tab}`))}</button>`).join('')}
@@ -357,11 +378,11 @@ export function monumentCard(m, { T, esc, link, lang, photoHtml }) {
   return `
     <button class="card-close" aria-label="${esc(T('card.close'))}">×</button>
     ${media}
-    <header class="card-head" style="--band:var(--panel);--band-ink:var(--ink)">
+    <div class="card-head" style="--band:var(--panel);--band-ink:var(--ink)">
       <h3 id="card-title">${esc(m.name || kind)}</h3>
       ${m.en && lang === 'en' ? `<p class="en">${esc(m.en)}</p>` : ''}
       <div class="when"><span class="y">${esc(m.year || '')}</span><span class="period">${esc(T('monument.kind'))} · ${esc(kind)}</span></div>
-    </header>
+    </div>
     <p class="dating">${esc(year)}${evidence}${removed ? ` · ${esc(removed)}` : ''}</p>
     <section><dl>${facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl></section>
     ${excerpt}

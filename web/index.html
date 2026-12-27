@@ -9,9 +9,11 @@
 <meta name="theme-color" content="#d9dfe3">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Zagreb, building by building">
-<meta property="og:description" content="Every building in Zagreb, with known and unknown years clearly distinguished.">
+<meta property="og:description" content="Zagreb in 3D, in your browser: take a seat in a tram, see the city from the air and watch it grow. Known and unknown years clearly distinguished.">
 <meta property="og:url" content="https://jurecerkez-code.github.io/zagreb-map/">
-<meta property="og:image" content="https://jurecerkez-code.github.io/zagreb-map/og.png">
+<meta property="og:image" content="https://jurecerkez-code.github.io/zagreb-map/og.jpg">
+<meta property="og:image:type" content="image/jpeg">
+<meta property="og:image:alt" content="Zagreb from the air: the cathedral and Kaptol in front, the Lower Town and Novi Zagreb behind">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:locale" content="hr_HR">
@@ -24,7 +26,7 @@
   "alternateName": "Zagreb, zgradu po zgradu",
   "description": "Every building in Zagreb, with known and unknown years clearly distinguished.",
   "url": "https://jurecerkez-code.github.io/zagreb-map/",
-  "image": "https://jurecerkez-code.github.io/zagreb-map/og.png",
+  "image": "https://jurecerkez-code.github.io/zagreb-map/og.jpg",
   "inLanguage": ["en", "hr"],
   "applicationCategory": "ReferenceApplication",
   "operatingSystem": "Any (web browser with WebGL)",
@@ -44,32 +46,30 @@
 <link rel="stylesheet" href="styles.css">
 <link rel="stylesheet" href="scene-player.css">
 <link rel="stylesheet" href="zagreb-lab.css">
+<link rel="stylesheet" href="home.css">
+<link rel="stylesheet" href="ride.css">
 </head>
 <body>
 <noscript><p class="noscript">Zagreb, building by building is a 3D map of Zagreb, with known and unknown years. It needs JavaScript and WebGL. The fork is based on Hus för hus and Amsterdam, building by building (MIT). Its code and data sources: <a href="https://github.com/jurecerkez-code/zagreb-map">github.com/jurecerkez-code/zagreb-map</a>.</p></noscript>
-<canvas id="scene" tabindex="0" aria-label="3D map of Zagreb's buildings, coloured by when they were built. Arrow keys move, + and − zoom, Enter opens the building in the middle." data-i18n-aria="ui.canvas"></canvas>
+<main><canvas id="scene" tabindex="0" aria-label="3D map of Zagreb's buildings, coloured by when they were built. Arrow keys move, + and − zoom, Enter opens the building in the middle." data-i18n-aria="ui.canvas"></canvas>
 <!-- The middle of the screen while the map has the keyboard: Enter opens the building under it (app.js). -->
 <div class="crosshair" aria-hidden="true"></div>
+</main>
 <div class="veil veil-top" aria-hidden="true"></div>
 <div class="veil veil-bottom" aria-hidden="true"></div>
 
 <header class="masthead">
   <div>
-    <p id="lab-code" data-i18n="ui.lab.city">GRAD ZAGREB · ZG3D 2022 · LOD2.2</p>
     <h1>Zagreb</h1>
     <p class="dek">Zagreb, building by building · zgradu po zgradu</p>
-    <div id="lab-spec" class="lab-spec" aria-label="Zagreb Lab worksheet specification">
-      <span id="lab-spec-summary"></span><span>ZAGREB LAB · 048</span>
-      <span><b data-i18n="ui.lab.ground">Ground</b> <code>#0B0D33</code></span>
-      <span><b data-i18n="ui.lab.ink">Ink</b> <code>#ECEBF7</code></span>
-      <span><b data-i18n="ui.lab.font">Font</b> <code>Inter</code></span>
-    </div>
   </div>
 </header>
 
-<!-- v1.1 controls (Context layers, Quests, EN/SV) start hidden; app.js shows them when config.features says so. -->
+<!-- The two looks of the map (app.js setReal): the city as it is, or in the colours of its years or floors.
+     v1.1 controls (Context layers, Quests, EN/SV) start hidden; app.js shows them when config.features says so. -->
 <nav class="modes" aria-label="Colour the city by" data-i18n-aria="ui.modes">
-  <button data-mode="0" aria-pressed="true" data-i18n="ui.mode.period">Period</button>
+  <button data-real="1" aria-pressed="false" data-i18n="ui.mode.real">As it is</button>
+  <button data-mode="0" aria-pressed="true" data-i18n="ui.mode.period">By year</button>
   <button data-mode="3" aria-pressed="false" hidden data-i18n="ui.mode.layers">Context layers</button>
   <button data-mode="1" aria-pressed="false" data-i18n="ui.mode.floors">Floors</button>
   <button class="quests-open" aria-haspopup="dialog" hidden><svg viewBox="0 0 24 8" aria-hidden="true"><path d="M1 1l6 6M7 1L1 7M9 1l6 6M15 1L9 7M17 1l6 6M23 1l-6 6"/></svg><span>Quests</span></button>
@@ -97,7 +97,7 @@
 <div class="corner">
   <div class="tally" aria-live="polite">
     <span id="year" class="tally-year" data-registration="048 · GODINA / YEAR">&nbsp;</span>
-    <span class="tally-count" data-registration="048 · BROJ / COUNT"><span id="count">0</span> zgrada<span id="tally-note"></span></span>
+    <span class="tally-count" data-registration="048 · BROJ / COUNT"><span id="count">0</span> <span id="count-word">zgrada</span><span id="tally-note"></span></span>
   </div>
   <div class="buttons">
     <button class="search-open" aria-label="Search" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.6"/><path d="M10.4 10.4L14 14"/></svg><span class="lab-control-label" data-i18n="search.open">Search</span></button>
@@ -113,13 +113,20 @@
     <dialog id="lab-more" class="lab-more" aria-labelledby="lab-more-title">
       <div class="lab-more-head"><h2 id="lab-more-title" data-i18n="ui.lab.more">More</h2><button class="lab-more-close" aria-label="Close" data-i18n-aria="ui.close">×</button></div>
       <div id="lab-more-items" class="lab-more-items"></div>
+      <div id="lab-spec" class="lab-spec" aria-label="Zagreb Lab worksheet specification">
+        <p id="lab-code" data-i18n="ui.lab.city">GRAD ZAGREB · ZG3D 2022 · LOD2.2</p>
+        <span id="lab-spec-summary"></span><span>ZAGREB LAB · 048</span>
+        <span><b data-i18n="ui.lab.ground">Ground</b> <code>#0B0D33</code></span>
+        <span><b data-i18n="ui.lab.ink">Ink</b> <code>#ECEBF7</code></span>
+        <span><b data-i18n="ui.lab.font">Font</b> <code>Inter</code></span>
+      </div>
     </dialog>
     <!-- History scenes (web/scene-player.js): its list drops below the buttons. -->
     <button class="stories-open" aria-haspopup="true" data-i18n="ui.stories">Stories</button>
     <div class="lang" role="group" aria-label="Language" data-i18n-aria="ui.lang">
       <!-- The dot: a What's new entry this device has not seen yet (web/news.js showDot). -->
       <button class="about-open" aria-haspopup="dialog"><span data-i18n="ui.about">About</span><i class="news-dot" hidden></i></button>
-      <button data-lang="en" lang="en" aria-label="English" aria-pressed="true" hidden>EN</button><button data-lang="hr" lang="hr" aria-label="Hrvatski" aria-pressed="false" hidden>HR</button>
+      <button data-lang="en" lang="en" aria-label="EN, English" aria-pressed="true" hidden>EN</button><button data-lang="hr" lang="hr" aria-label="HR, hrvatski" aria-pressed="false" hidden>HR</button>
     </div>
   </div>
 </div>
@@ -141,9 +148,8 @@
 <div id="card" class="card" data-registration="048 · ZGRADA / BUILDING" hidden></div>
 <div id="boat-tip" class="card boat-tip" aria-hidden="true" hidden></div>
 <div id="tram-tip" class="card tram-tip" aria-hidden="true" hidden></div>
-<!-- Riding a tram (app.js startRide): Vozim se in a tram's sheet drops the camera behind it, and this is the way out
-     for a screen without a keyboard; Escape and a click on the map are the others. -->
-<button id="ride-exit" class="ride-exit" type="button" hidden>Izađi</button>
+<!-- Riding a tram (app.js startRide): the way out for a screen without a keyboard; Escape is the other. -->
+<button id="ride-exit" class="ride-exit" type="button" hidden data-i18n="ui.ride.exit">Izađi</button>
 <section id="quest" class="quest" hidden aria-live="polite"></section>
 <dialog id="quests" class="about quests" aria-labelledby="quests-title">
   <button class="about-close" aria-label="Close">×</button>
@@ -154,6 +160,11 @@
   <button class="about-close" aria-label="Close" data-i18n-aria="ui.close">×</button>
   <article id="walks-body"></article>
 </dialog>
+<!-- What to do first: the tram (web/boarding.js puts its button here once the trams are in) and the growth film. -->
+<div class="home-acts">
+  <button type="button" class="grow-open"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5v11l9-5.5z"/></svg><span data-i18n="ui.grow">Watch the city grow</span></button>
+</div>
+<footer>
 <p class="howto">Drag to move. Right-drag or Ctrl-drag to turn. Scroll or press + / − to zoom.</p>
 <!-- The corner credit (Plan 4b, web/credits.js): always shown on a desktop; on a phone it folds to (i) after 5 s. -->
 <div class="credits">
@@ -161,6 +172,7 @@
   <button class="credit-open" aria-controls="credit" aria-expanded="true" data-i18n-aria="credit.open"
     aria-label="Show the map's sources" hidden>i</button>
 </div>
+</footer>
 <!-- Postcard mode's bar (web/postcard.js): the filters, Download and Close, at the bottom while the rest of the page
      steps aside. "Share image" shows only when a phone's share sheet refused the first try. -->
 <section class="postcard-bar" aria-label="Postcard" data-i18n-aria="postcard.open" hidden>

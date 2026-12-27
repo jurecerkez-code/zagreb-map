@@ -6,13 +6,15 @@
 // adds the two things a photograph has and a cut-out does not: the sky brightens towards the zenith instead of sitting
 // flat, and it carries the sun's halo.
 //
-// The dome is a unit sphere drawn at the camera, depth-tested off, order -1000: it is the background, and every wall in
-// front of it (even a wall 2 m away) covers it. Its horizon is uFogColor *exactly*, the same uniform the fog uses, so
+// The dome is a unit sphere drawn at the camera on the far plane, after everything opaque: it is the background, and
+// every wall in front of it (even a wall 2 m away) covers it. Its horizon is uFogColor *exactly*, the same uniform the fog uses, so
 // the join cannot drift as the weather eases, the look changes or the Night dims the sky; and it sits on layer 0, so
 // the pick pass (layer 1) never sees it.
 //
 // Values are display sRGB, the space the clear colour is authored in: the dome is the one surface drawn without the
 // tone curve (a lit surface's values are reflectance, the sky's are what the eye sees).
+
+import { REAL_GLSL, SKY_REAL_GLSL } from './real.js';
 
 // The zenith's tint over the horizon's colour. Every channel above 1, so the gradient can only ever lighten the frame:
 // the picture gate holds mean luminance to the baseline, and a deeper blue zenith (the physically right one) would
@@ -47,8 +49,24 @@ export const SKY_FRAG = /* glsl */`
   uniform vec3 uFogColor;   // the horizon, and the fog with it: the same uniform, so the join cannot drift
   uniform vec3 uSun;        // towards the sun (map frame)
   uniform vec3 uSkyTint;    // SKY_TINT by day, SKY_FLAT at night
-  uniform float uNight;
+  uniform float uNight, uExpo;
   varying vec3 vSkyDir;
+  ${REAL_GLSL}
+  ${SKY_REAL_GLSL}
+  // The renderer's own curve (Khronos neutral) and sRGB, for the real look's linear sky: the city that fades into it
+  // went through the same two, so the horizon has no seam.
+  vec3 film(vec3 c) {
+    c *= uExpo;
+    float x = min(c.r, min(c.g, c.b)), offset = x < 0.08 ? x - 6.25 * x * x : 0.04;
+    c -= offset;
+    float peak = max(c.r, max(c.g, c.b));
+    if (peak > 0.76) {
+      float p = 1.0 - 0.0576 / (peak + 0.24 - 0.76);
+      c *= p / peak;
+      c = mix(c, vec3(p), 1.0 - 1.0 / (0.15 * (peak - p) + 1.0));
+    }
+    return mix(pow(c, vec3(0.41666)) * 1.055 - 0.055, c * 12.92, vec3(lessThanEqual(c, vec3(0.0031308))));
+  }
   void main() {
     vec3 d = normalize(vSkyDir);
     float up = clamp(d.y, 0.0, 1.0);
@@ -60,6 +78,7 @@ export const SKY_FRAG = /* glsl */`
     vec3 warm = uFogColor * vec3(${SKY_WARM.map(v => v.toFixed(6)).join(', ')});
     c += warm * (${SKY_GLOW.wide.toFixed(6)} * pow(s, ${SKY_GLOW.widePow.toFixed(1)}) +
       ${SKY_GLOW.core.toFixed(6)} * pow(s, ${SKY_GLOW.corePow.toFixed(1)})) * (1.0 - uNight);
+    if (uReal > 0.0) c = mix(c, film(skyFull(d)), uReal);
     gl_FragColor = vec4(c, 1.0);   // GLSL1: this material is the one pass drawn outside the renderer's tail
   }
 `;
@@ -90,27 +109,32 @@ const norm = v => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / 
 // the sun's mode and the Night reach it without a line of wiring; only the zenith's tint is the dome's own, and step()
 // flips it when the Night comes or goes.
 export function makeSkyDome(THREE, { uniforms }) {
+  const exposure = { value: 1 };
   const tint = { value: new THREE.Color(SKY_TINT[0], SKY_TINT[1], SKY_TINT[2]) };
   const material = new THREE.ShaderMaterial({
-    uniforms: { uFogColor: uniforms.uFogColor, uSun: uniforms.uSun, uNight: uniforms.uNight, uSkyTint: tint },
+    uniforms: { ...uniforms, uSkyTint: tint, uExpo: exposure },
     vertexShader: SKY_VERT,
     fragmentShader: SKY_FRAG,
     side: THREE.BackSide,
-    depthTest: false,
+    // Behind everything by its depth, not by its turn: the streets' group is drawn before the scene's own objects, and a
+    // dome that ignored the depth buffer painted every one of them over with sky.
+    depthTest: true,
+    depthFunc: THREE.LessEqualDepth,
     depthWrite: false,
     toneMapped: false,
   });
   const mesh = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 12), material);
   mesh.name = 'sky';
   mesh.frustumCulled = false;
-  mesh.renderOrder = -1000;   // the background, drawn before any wall
+  mesh.renderOrder = 900;     // after the city: only the pixels it left are shaded
   mesh.matrixAutoUpdate = false;
   let night = null;
   return {
     mesh,
     material,
     // Follow the camera (the dome is the background at every distance) and keep the zenith tint with the Night.
-    step(camera, isNight = false) {
+    step(camera, isNight = false, expo = 1) {
+      exposure.value = expo;
       mesh.position.copy(camera.position);
       mesh.updateMatrix();
       if (isNight !== night) {

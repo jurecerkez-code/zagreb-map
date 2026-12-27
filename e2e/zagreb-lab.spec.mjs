@@ -22,7 +22,8 @@ test.beforeEach(async ({ page }) => {
     const reason = request.failure()?.errorText || '';
     if (reason !== 'net::ERR_ABORTED') errors.push(`requestfailed: ${request.url()} ${reason}`);
   });
-  await page.addInitScript(() => { localStorage.clear(); sessionStorage.clear(); });
+  // Nothing remembered but the look these specs are about: a first visit opens in the real one (e2e/home.spec.mjs).
+  await page.addInitScript(() => { localStorage.clear(); sessionStorage.clear(); localStorage.setItem('zagreb-real', '0'); });
 });
 test.afterEach(async ({ page }) => {
   // Two optional local routes, both known to 404 on a static server and both named by scripts/boot_smoke.mjs:
@@ -231,7 +232,7 @@ test('@zagreb-lab Croatian is real translated chrome, not an English mockup', as
   await expect(page.locator('.look-open')).toContainText('Izgled');
   await page.locator('#lab-more-button').click();
   await expect(page.locator('#lab-more-title')).toHaveText('Više');
-  await expect(page.locator('#lab-more-items .north-open')).toContainText('Sjever');
+  await expect(page.locator('#lab-more-items .north-open')).toContainText('Kompas');
   await expect(page.locator('#lab-spec')).toContainText('Podloga');
 });
 

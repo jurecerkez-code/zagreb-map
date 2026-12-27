@@ -1,53 +1,64 @@
+// The two models Blender wrote (blender/tmk2200.py), read as the page reads them (web/glb.js): what is in them, how
+// large they stand and how much they weigh.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import * as THREE from '../vendor/three.module.js';
-import { BODY_PARTS, SECTION_CENTRES, BELLOWS_CENTRES, makeVehicleParts, sideOffset, setVehicleNight } from '../tram-model.js';
+import { readFileSync, statSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
+import { parseGlb } from '../glb.js';
+import { SECTIONS, WIDTH, HEIGHT } from '../tram-model.js';
 
-const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-8, `${a} != ${b}`);
+const path = f => new URL(`../models/${f}`, import.meta.url);
+const load = f => { const b = gunzipSync(readFileSync(path(f))); return parseGlb(b.buffer.slice(b.byteOffset, b.byteOffset + b.length)); };
+const full = load('tmk2200.glb.gz'), far = load('tmk2200-far.glb.gz');
+const triangles = m => [...m.meshes.values()].reduce((n, x) => n + x.parts.reduce((k, p) => k + p.index.length / 3, 0), 0);
+const box = mesh => {
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (const p of mesh.parts) { const { array, size } = p.attributes.POSITION; for (let i = 0; i < array.length; i += size) for (let k = 0; k < 3; k++) { const v = array[i + k] * mesh.scale; lo[k] = Math.min(lo[k], v); hi[k] = Math.max(hi[k], v); } }
+  return { lo, hi };
+};
 
-function parts() {
-  const colours = ['#0e63b8', '#171a1e', '#c9cdd2', '#22262b', '#e8b33f'];
-  const geoOf = colour => ({ geometry: new THREE.BoxGeometry(1, 1, 1), colour });
-  const mats = Object.fromEntries(['bodyMat', 'winMat', 'roofMat', 'doorMat', 'wheelMat', 'faceMat', 'pantMat', 'signMat'].map(
-    k => [k, new THREE.MeshBasicMaterial({ color: k === 'doorMat' ? '#c9cdd2' : k === 'wheelMat' ? '#22262b' : 0xffffff })]
-  ));
-  const make = (cap, geo, mat, name) => {
-    const mesh = new THREE.InstancedMesh(geo.geometry, mat, cap);
-    mesh.count = 0;
-    mesh.name = name;
-    return mesh;
-  };
-  return { p: makeVehicleParts({ make, geoOf, tag: 'tram', cap: 1, doorGeo: new THREE.BoxGeometry(1, 1, 1), wheelGeo: new THREE.CylinderGeometry(0.33, 0.33, 1.78, 8), ...mats }), mats };
-}
-
-test('the rendered vehicle parts allocate five sections and four real bellows meshes', () => {
-  const { p } = parts();
-  assert.equal(BODY_PARTS, 5);
-  assert.deepEqual(BELLOWS_CENTRES, [-9.75, -3.25, 3.25, 9.75]);
-  for (let i = 0; i < BELLOWS_CENTRES.length; i++) near(BELLOWS_CENTRES[i], (SECTION_CENTRES[i] + SECTION_CENTRES[i + 1]) / 2);
-  assert.equal(p.body.count, 0);
-  assert.equal(p.body.instanceMatrix.count, 5);
-  assert.equal(p.bellows.instanceMatrix.count, 4);
-  assert.ok(p.bellows.geometry.getAttribute('position').count > 0, 'a real connector mesh, not an empty label');
-});
-
-test('a side offset follows the same -heading Y rotation as the door mesh', () => {
-  for (const heading of [0, Math.PI / 4, -Math.PI / 3]) {
-    const actual = sideOffset(heading, 1.185);
-    const expected = new THREE.Vector3(0, 0, 1.185).applyAxisAngle(new THREE.Vector3(0, 1, 0), -heading);
-    near(actual.x, expected.x);
-    near(actual.z, expected.z);
+test('the full tram has every piece the page hangs on the track, and glass to look through', () => {
+  for (const name of ['front', 'second', 'middle', 'rear', 'bellows', 'bogie', 'pantograph', 'cab']) assert.ok(full.meshes.has(name), name);
+  for (const name of ['front', 'second', 'middle', 'rear']) {
+    const kinds = full.meshes.get(name).parts.map(p => p.material);
+    assert.ok(kinds.includes('glass') || kinds.includes('wind'), `${name} has windows`);
+    assert.ok(kinds.includes('gloss') && kinds.includes('matte'), `${name} has paint outside and cloth inside`);
   }
 });
 
-test('switching night off preserves standalone material colours; both vehicles use the same tint', () => {
-  const { p, mats } = parts();
-  setVehicleNight(p, true);
-  assert.ok(mats.doorMat.color.r > 0 && mats.doorMat.color.r < 0.7, 'night dims the configured door colour');
-  assert.ok(mats.wheelMat.color.r > 0 && mats.wheelMat.color.r < 0.03, 'night does not erase wheel colour');
-  setVehicleNight(p, false);
-  near(mats.doorMat.color.r, new THREE.Color('#c9cdd2').r);
-  near(mats.doorMat.color.b, new THREE.Color('#c9cdd2').b);
-  near(mats.wheelMat.color.r, new THREE.Color('#22262b').r);
-  assert.equal(mats.bodyMat.color.getHex(), 0xffffff);
+test('each section stands as long, as wide and as high as the car it is', () => {
+  for (const s of SECTIONS) {
+    const { lo, hi } = box(full.meshes.get(s.mesh));
+    assert.ok(Math.abs(hi[0] - lo[0] - s.length) < 0.75, `${s.mesh}: ${(hi[0] - lo[0]).toFixed(2)} m long, not ${s.length}`);
+    assert.ok(hi[2] - lo[2] >= WIDTH - 0.02 && hi[2] - lo[2] < WIDTH + 0.75, `${s.mesh}: ${(hi[2] - lo[2]).toFixed(2)} m wide with its mirrors`);
+    assert.ok(hi[1] > 3.0 && hi[1] < HEIGHT + 0.5 && lo[1] >= 0, `${s.mesh}: from ${lo[1].toFixed(2)} to ${hi[1].toFixed(2)} m`);
+  }
+});
+
+test('a triangle never points past its own vertices', () => {
+  for (const m of [full, far]) for (const [name, mesh] of m.meshes) for (const p of mesh.parts) {
+    const n = p.attributes.POSITION.array.length / p.attributes.POSITION.size;
+    assert.ok(p.index.every(i => i < n), `${name}/${p.material}`);
+  }
+});
+
+test('they stay light: the near one half a megabyte, the far one a few kilobytes and a few hundred triangles', () => {
+  assert.ok(statSync(path('tmk2200.glb.gz')).size < 620e3);
+  assert.ok(statSync(path('tmk2200-far.glb.gz')).size < 8e3);
+  assert.ok(triangles(far) < 900, `${triangles(far)} triangles`);
+  assert.ok(triangles(full) < 60e3, `${triangles(full)} triangles`);
+});
+
+test('the small things inside go last, so a tram too far off to look into stops short of them', () => {
+  let left = 0;
+  for (const s of SECTIONS) for (const p of full.meshes.get(s.mesh).parts) {
+    left += (p.index.length - p.fittings) / 3;
+    if (!p.fittings) continue;
+    const { array, size } = p.attributes.POSITION, scale = full.meshes.get(s.mesh).scale, shell = new Set(p.index.slice(0, -p.fittings));
+    for (const i of p.index.slice(-p.fittings)) {
+      assert.ok(!shell.has(i), 'a fitting shares no corner with the body');
+      assert.ok(Math.abs(array[i * size + 2] * scale) < WIDTH / 2 && array[i * size + 1] * scale > 0.33 && array[i * size + 1] * scale < 2.96, `${s.mesh}: inside the car`);
+    }
+  }
+  assert.ok(left < 18e3, `${left} triangles without them`);
 });

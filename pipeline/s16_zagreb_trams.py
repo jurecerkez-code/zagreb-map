@@ -1,11 +1,18 @@
 """Zagreb: the real tram network and its timetable, from ZET's own GTFS.
 
-    uv run python -m pipeline.s16_zagreb_trams --version vYYYYMMDD-x
+    uv run python -m pipeline.s16_zagreb_trams --version /tmp/zet --gtfs DIR --rails-from web/data/<old>/trams.json
+    uv run python -m pipeline.s18_tram_rails --src /tmp/zet --dst vYYYYMMDD-x
 
-Written into web/data/<version>/:
-  trams.json        lines, the shape index, licence line, counts
+The feed is a zip at https://zet.hr/gtfs-scheduled/latest; while ZET's server is down, MobilityData keeps a copy of it at
+https://storage.googleapis.com/mobilitydata-datasets-prod/tld-1071/latest.zip (feed tld-1071). DIR is where it is unpacked.
+
+ZET plans every date by itself (a holiday, the days between two of them), so every date of the feed is written: `calendar`
+in trams.json gives each its kind of day, and `trip_days` the kinds of day each trip runs on, a bit for each.
+
+Written into web/data/<version>/ (this step's own output; s18 then lays it on the rails and packs it for the page):
+  trams.json        lines, the shape index, the calendar, licence line, counts
   trams_shapes.bin  float32 x, z per shape point, engine local metres (city.py ORIGIN), gzipped
-  trams_trips.bin   int32 per trip: shape index, start second, end second, line index, gzipped
+  trams_trips.bin   int32 per trip: shape index, start second, end second, line index, headsign index, gzipped
   trams_rails.bin   float32 x, z per rail vertex + an index, the mapped railway=tram ways, gzipped
 
 Sources:
@@ -22,7 +29,7 @@ import argparse
 import csv
 import gzip
 import json
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -65,6 +72,19 @@ def active_services(day: date, source=None):
         elif r["exception_type"] == "2":
             active.discard(r["service_id"])
     return active
+
+
+def service_days(first: date, source=None):
+    """{date: its services} for every date from `first` on that ZET has planned one by one; without any such date (a feed
+    of plain weeks) a week's worth, which holds every kind of day."""
+    planned = [datetime.strptime(r["date"], "%Y%m%d").date() for r in rows("calendar_dates.txt", source)]
+    last = max([d for d in planned if d >= first], default=first + timedelta(days=6))
+    days = {}
+    for i in range((last - first).days + 1):
+        services = active_services(first + timedelta(days=i), source)
+        if services:
+            days[first + timedelta(days=i)] = frozenset(services)
+    return days
 
 
 def local(lon, lat):
@@ -118,25 +138,36 @@ def chain(p):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--version", required=True)
-    ap.add_argument("--date", default=None, help="service day, YYYY-MM-DD (default today)")
+    ap.add_argument("--date", default=None, help="first service day, YYYY-MM-DD (default: the feed's first)")
     ap.add_argument("--gtfs", type=Path, default=GTFS, help="directory of extracted ZET GTFS text files")
     ap.add_argument("--rails-from", type=Path, help="existing trams.json; copy its unchanged mapped rail geometry")
     args = ap.parse_args(argv)
     gtfs = args.gtfs
     out = WEB / "data" / args.version
     out.mkdir(parents=True, exist_ok=True)
-    day = datetime.strptime(args.date, "%Y-%m-%d").date() if args.date else date.today()
+    if args.date:
+        first = datetime.strptime(args.date, "%Y-%m-%d").date()
+    else:
+        first = min(datetime.strptime(r["start_date"], "%Y%m%d").date() for r in rows("calendar.txt", gtfs))
 
     routes = {r["route_id"]: r for r in rows("routes.txt", gtfs) if r["route_type"] == TRAM}
     lines = sorted(routes, key=lambda k: (len(k), k))
     line_at = {rid: i for i, rid in enumerate(lines)}
     print(f"{len(lines)} tram lines: {', '.join(routes[r]['route_short_name'] for r in lines)}", flush=True)
 
-    services = active_services(day, gtfs)
-    trips = [t for t in rows("trips.txt", gtfs) if t["route_id"] in routes and t["service_id"] in services]
-    print(f"service day {day}: {len(services)} calendars active, {len(trips):,} tram trips", flush=True)
+    days = service_days(first, gtfs)
+    feed_trips = [t for t in rows("trips.txt", gtfs) if t["route_id"] in routes]
+    with_trams = {t["service_id"] for t in feed_trips}
+    kinds = list(dict.fromkeys(s & with_trams for s in days.values() if s & with_trams))
+    if not kinds or len(kinds) > 31:
+        raise ValueError(f"{len(kinds)} kinds of day from {first} on: a trip's days are the bits of one int32")
+    calendar = {d.isoformat(): kinds.index(s & with_trams) for d, s in days.items() if s & with_trams}
+    bits = {s: sum(1 << i for i, k in enumerate(kinds) if s in k) for s in with_trams}
+    trips = [t for t in feed_trips if bits[t["service_id"]]]
+    print(f"{len(calendar)} days from {min(calendar)} to {max(calendar)}, {len(kinds)} kinds, {len(trips):,} tram trips",
+          flush=True)
 
-    # ---- shapes: only the ones a trip of the day drives, in the feed's own point order
+    # ---- shapes: only the ones a trip of these days drives, in the feed's own point order
     want = {t["shape_id"] for t in trips}
     pts = {}
     for r in rows("shapes.txt", gtfs):
@@ -188,10 +219,16 @@ def main(argv=None):
             stop_names.append(n)
     by_trip = {}
     with open(gtfs / "stop_times.txt", encoding="utf-8-sig", newline="") as fh:
+        wanted = {t["trip_id"] for t in trips}
         for r in csv.DictReader(fh):
+            if r["trip_id"] not in wanted:
+                continue
             by_trip.setdefault(r["trip_id"], []).append((int(r["stop_sequence"]), r["arrival_time"],
                                                          r["departure_time"], r["stop_id"]))
-    rec, stop_rec, trip_ids = [], [], []
+    rec, stop_rec, trip_ids, trip_days = [], [], [], []
+    # A trip's id is its service's and then its own ("0_4_1501_15_10007"). Services share most of their trips: one row
+    # each, under the trip's own part, as long as it says the same thing.
+    row_of = {}
     dist_cache = {}
     stop_name_of = {r["stop_id"]: (r.get("stop_name") or "").strip() for r in rows("stops.txt", gtfs)}
     for t in trips:
@@ -201,10 +238,16 @@ def main(argv=None):
         start, end = seconds(st[0][2]), seconds(st[-1][1])
         if end <= start:
             continue
-        trip_index = len(rec)
+        own = t["trip_id"].removeprefix(t["service_id"] + "_")
+        key = (own, t["route_id"], t["shape_id"], t.get("trip_headsign"), tuple(st))
+        if key in row_of:
+            trip_days[row_of[key]] |= bits[t["service_id"]]
+            continue
+        trip_index = row_of[key] = len(rec)
         rec.append((shape_at[t["shape_id"]], start, end, line_at[t["route_id"]],
                     headsign_at.get((t.get("trip_headsign") or "").strip(), -1)))
-        trip_ids.append(t["trip_id"])
+        trip_ids.append(own)
+        trip_days.append(bits[t["service_id"]])
         ln = shapely_line[t["shape_id"]]
         for seq, arr, dep, stop_id in st:
             key = (t["shape_id"], stop_id)
@@ -260,12 +303,13 @@ def main(argv=None):
             print("rails: skipped", e, flush=True)
 
     meta = {
-        "day": day.isoformat(),
+        "calendar": calendar,
         "lines": [{"id": r, "short": routes[r]["route_short_name"], "long": routes[r]["route_long_name"],
                    "colour": "#ffffff", "text": "#1c3f94"} for r in lines],
         "shapes": index,
         "rails": rails,
         "trip_ids": trip_ids,
+        "trip_days": trip_days,
         "headsigns": headsigns,
         "stop_names": stop_names,
         "columns": {"trips": ["shape", "start_s", "end_s", "line", "headsign"], "stops": ["trip", "arrive_s", "depart_s", "dist_cm", "name"]},
@@ -273,7 +317,8 @@ def main(argv=None):
                     "note": "ZET runs 140 of these five-part units; 2.3 m wide, 3.4 m high without the pantograph"},
         "counts": {"trips": len(rec), "shapes": len(shape_ids), "stop_calls": len(stop_rec)},
         "licence": LICENCE,
-        "source": "ZET GTFS static (/gtfs-scheduled/latest) and OpenStreetMap railway=tram",
+        "source": "ZET GTFS static (zet.hr/gtfs-scheduled/latest, or MobilityData's copy, feed tld-1071) and "
+                  "OpenStreetMap railway=tram",
     }
     (out / "trams.json").write_text(json.dumps(meta, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
     print(f"written into web/data/{args.version}", flush=True)

@@ -9,6 +9,9 @@ export const roofYearsOnFrom = stored => stored !== 'off';   // on by default
 
 export const NEAR_M = 600, FAR_M = 900;   // full strength within NEAR_M of the camera, gone at FAR_M
 export const MAX = 220;
+// Over the city as it is (the real look) the years keep quiet: a few of them, well apart, small, white on their own
+// shadow, only real years, and none from the street, where a roof's year would hang in the sky.
+export const QUIET = { max: 22, gapX: 64, gapY: 40, px: 13, street: 45, ink: '#ffffff', halo: '#141826', haloA: 0.5 };
 const CELL_M = 100;            // the spatial index's cells
 const LIFT_M = 1.5;            // above the top of the tallest part
 const PULL_M = 10;             // drawn this much towards the camera, so its own roof never cuts the label
@@ -21,7 +24,7 @@ const FADE_S = 0.35;
 export const sizeAt = d => 17 - 5 * Math.min(1, Math.max(0, (d - 120) / (FAR_M - 120)));
 
 export function makeRoofYears(THREE, { attrs, stride, count, camera, renderer, uniforms, textOf, hidden, blocked,
-  priority, theme, font, fontReady }) {
+  priority, theme, font, fontReady, quiet = () => false, floor = () => 0 }) {
   const group = new THREE.Group();
   group.name = 'roof-years';
   let on = true;
@@ -119,7 +122,7 @@ export function makeRoofYears(THREE, { attrs, stride, count, camera, renderer, u
   geo.setAttribute('aPos', aPos); geo.setAttribute('aUv', aUv); geo.setAttribute('aOff', aOff);
   geo.instanceCount = 0;
   const shared = { uAtlas: { value: tex }, uViewport: { value: new THREE.Vector2(1, 1) }, uRelief: uniforms.uRelief,
-    uFog: uniforms.uFog, uInk: { value: new THREE.Color() }, uHalo: { value: new THREE.Color() } };
+    uFog: uniforms.uFog, uInk: { value: new THREE.Color() }, uHalo: { value: new THREE.Color() }, uHaloA: { value: 0.92 } };
   const vertexShader = /* glsl */`
     attribute vec4 aPos, aUv, aOff;
     uniform vec2 uViewport;
@@ -144,11 +147,12 @@ export function makeRoofYears(THREE, { attrs, stride, count, camera, renderer, u
     fragmentShader: /* glsl */`
       uniform sampler2D uAtlas;
       uniform vec3 uInk, uHalo;
+      uniform float uHaloA;
       varying vec2 vUv;
       varying float vA;
       void main() {
         vec4 t = texture2D(uAtlas, vUv);
-        float a = ${halo ? 't.g * 0.92' : 't.r'} * vA;
+        float a = ${halo ? 't.g * uHaloA' : 't.r'} * vA;
         if (a < 0.01) discard;
         gl_FragColor = vec4(${halo ? 'uHalo' : 'uInk'}, a);
         // #24: the display transform is the renderer's own tail. The atlas stays untagged: red and green are
@@ -184,11 +188,14 @@ export function makeRoofYears(THREE, { attrs, stride, count, camera, renderer, u
     const j0 = Math.max(0, Math.floor((cz - FAR_M - z0) / CELL_M)), j1 = Math.min(nz - 1, Math.floor((cz + FAR_M - z0) / CELL_M));
     const cand = [];
     const first = new Set(priority().filter(g => g >= 0));
+    const calm = quiet(), low = calm && cy - floor(cx, cz) < QUIET.street;
+    if (calm !== inked) retheme(false);
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
       const c = i + nx * j;
       for (let k = start[c]; k < start[c + 1]; k++) {
         const g = gids[k];
         if (top[g] < 0) continue;   // its tile is not in yet
+        if (low && !first.has(g)) continue;
         const x = xOf(g), z = zOf(g), y = ground[g] * relief + top[g] + LIFT_M;
         const d = Math.hypot(x - cx, y - cy, z - cz);
         if (d > FAR_M) continue;
@@ -202,11 +209,11 @@ export function makeRoofYears(THREE, { attrs, stride, count, camera, renderer, u
     // Greedy: a label goes only where no accepted one's box (with a margin) overlaps it, in a screen grid of 80 px.
     const taken = new Map(), G = 80, picked = [];
     for (const c of cand) {
-      if (picked.length >= MAX) break;
+      if (picked.length >= (calm ? QUIET.max : MAX)) break;
       let l = live.get(c.g);
       const text = l?.text ?? textOf(c.g);
-      if (!text) continue;
-      const px = sizeAt(c.d), w = layout(text) * px / FONT_EM + 6, h = px * 1.25 + 4;
+      if (!text || (calm && !first.has(c.g) && !/^\d+$/.test(text))) continue;
+      const px = calm ? QUIET.px : sizeAt(c.d), w = layout(text) * px / FONT_EM + (calm ? QUIET.gapX : 6), h = px * 1.25 + (calm ? QUIET.gapY : 4);
       const bx0 = c.sx - w / 2, bx1 = c.sx + w / 2, by0 = c.sy - h / 2, by1 = c.sy + h / 2;
       let free = true;
       for (let gy = Math.floor(by0 / G); free && gy <= Math.floor(by1 / G); gy++) {
@@ -271,11 +278,14 @@ export function makeRoofYears(THREE, { attrs, stride, count, camera, renderer, u
     group.visible = on && geo.instanceCount > 0;
   }
 
-  function retheme() {
+  let inked = false;
+  function retheme(redraw = true) {
     const th = theme();
-    shared.uInk.value.set(th.ui['--ink']);
-    shared.uHalo.value.set(th.ui['--panel']);
-    atlasFor = null;   // drawn again in the new font once it is in (step)
+    inked = quiet();
+    shared.uInk.value.set(inked ? QUIET.ink : th.ui['--ink']);
+    shared.uHalo.value.set(inked ? QUIET.halo : th.ui['--panel']);
+    shared.uHaloA.value = inked ? QUIET.haloA : 0.92;
+    if (redraw) atlasFor = null;   // drawn again in the new font once it is in (step)
   }
   function relang() { for (const l of live.values()) l.text = textOf(l.gid) || l.text; dirty = true; }
   function setOn(value) { on = !!value; if (!on) { live.clear(); shown = 0; lastPicked = []; dirty = true; } }

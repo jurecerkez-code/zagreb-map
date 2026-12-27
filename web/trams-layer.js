@@ -1,47 +1,42 @@
-// The trams drawn on the map (web/trams.js says where each one is): the mapped rails, the vessels running to the
-// timetable now, and ZET's live vehicles from /rt where the feed puts them. Every tram is a TMK 2200 at true size
-// (data/<version>/trams.json vehicle: 32 m long, 2.3 m wide, 3.4 m high) in ZET's own livery — blue body, black
-// window band, grey roof, a sloped windshield on both cabs (it runs double-ended), a single-arm pantograph — built
-// in five sections that follow the shape independently, with wheelsets and open door frames.
-// One InstancedMesh per part keeps the whole day at a handful of draw calls.
+// The trams drawn on the map (web/trams.js says where each one is): the mapped rails, and every TMK 2200 that is out now.
+// While ZET's live feed is fresh the trams are the feed's own, each at its place and carried on from stop to stop
+// between two answers; when the feed is down or old they are the timetable's, and every reader of the list is told
+// which (`live`). A visitor is never shown a timetable as if it were the street.
 //
-// app.js calls step() every frame while the trams show (at Today only, like the boats): the timetable is read from
-// the page's clock in Zagreb's time, so the trams on the screen are the trams on the street, and the live feed is
-// polled every LIVE_MS. A live vehicle replaces the timetable's guess for its own trip, so a tram is drawn once.
+// The vehicle is the Blender model (web/tram-model.js): a 3 KB shell for the whole fleet, and the full one with its
+// cabin (360 KB, fetched when the first one comes near) for the few round the eye. Both are instanced, so a day's
+// fleet is some thirty draw calls near one and four from the air. Between the two, a tram too far off to look into is the
+// full model without its seats, straps, bogies and cab, on the same buffers: a third of the triangles.
 //
-// Under the pointer, hitAt raycasts the two instanced meshes on the screen (the pick pass leaves the trams out, as it
-// leaves the boats out: it reads a building id from a pixel) and reports how far along the ray the tram lies, so
-// app.js can ask the pick pass whether a building stands in front of it. The tooltip itself is web/boat-tip.js,
-// mounted a second time with web/trams.js tramHtml.
-import { parseTrams, makeNet, tramClock, tramInfo, tramHtml } from './trams.js';
-import { gunzip } from './veg.js';   // the same gzip in transit, inflated here: no library either way
-import { BODY_PARTS, BELLOWS_WIDTH, BELLOWS_CENTRES, SECTION_LENGTH, SECTION_CENTRES, vehicleDimensions, makeDoorFrame, makeVehicleParts, sideOffset, setVehicleNight } from './tram-model.js';
+// Under the pointer, hitAt walks the drawn trams' own boxes (the pick pass leaves the trams out, as it leaves the boats
+// out: it reads a building id from a pixel) and reports how far along the ray the tram lies, so app.js can ask the pick
+// pass whether a building stands in front of it. The tooltip itself is web/boat-tip.js, mounted a second time.
+import { parseTrams, makeNet, tramNow, tramInfo, tramHtml, matchLive, LIVE, spaceOut, spacing } from './trams.js';
+import { gunzip } from './gz.js';
+import { poseTram, hitTram, makeTramSet, loadTram, WIDTH } from './tram-model.js';
+import { MOVER_LAYER } from './real.js';
 import { localRtAllowed } from './startup-load.js';
 
 const LIVE_MS = 15000;      // ZET refreshes its feed about once a minute; a quarter of that keeps the map current
-const NIGHT = 0.36;         // the same hand darkening the trees get: an unlit material does not dim at night
-const LIFT = 0.2;           // metres from the street to the body's floor, the skirt's bottom edge
+const NEAR_M = 260;         // metres from the eye inside which a tram is the full model
+const NEAR_CAP = 9;         // and how many can be
+const LOOK_M = 110;         // and inside which its seats can be told: past it the model goes without them
+const EASE = 0.55;          // seconds a tram may win or lose on its timetable each second: it hurries or waits, never reverses
+const LIFT = 0.02;          // metres of the rail's head over the ground
 
-// A box whose vertices carry their own light, as the trees' crowns do: the map's materials are unlit, so a flat
-// colour would read as a silhouette. Top faces take the sun, the sides less, the ends least.
-function shadedBox(THREE, w, h, d, colour) {
-  const geo = new THREE.BoxGeometry(w, h, d);
-  const n = geo.getAttribute('normal'), pos = geo.getAttribute('position');
-  const col = new Float32Array(pos.count * 3), c = new THREE.Color(colour);
-  for (let i = 0; i < pos.count; i++) {
-    const k = n.getY(i) > 0.5 ? 1.06 : n.getY(i) < -0.5 ? 0.55 : Math.abs(n.getX(i)) > 0.5 ? 0.84 : 0.93;
-    col[i * 3] = c.r * k; col[i * 3 + 1] = c.g * k; col[i * 3 + 2] = c.b * k;
-  }
-  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  return geo;
-}
-
-export async function makeTrams({ THREE, base, scene, camera, surfaceAt, on = true }) {
+export async function makeTrams({ THREE, base, scene, camera, surfaceAt, uniforms, on = true, models = 'models/', compiled = async () => {} }) {
   const meta = await (await fetch(`${base}trams.json`)).json();
   const trams = parseTrams(meta);
   const [shapeBuf, tripBuf, stopBuf, railBuf] = await Promise.all(['trams_shapes.bin.gz', 'trams_trips.bin.gz',
     'trams_stops.bin.gz', 'trams_rails.bin.gz'].map(f => fetch(`${base}${f}`).then(r => r.arrayBuffer()).then(gunzip)));
   const net = makeNet(trams, shapeBuf, tripBuf, stopBuf);
+  // The second of the day in Zagreb; with it the timetable turns to the date's own, past midnight too.
+  let today = '';
+  const tramClock = () => {
+    const now = tramNow();
+    if (now.day !== today) net.setDay(today = now.day);
+    return now.sec;
+  };
 
   const group = new THREE.Group();
   group.name = 'trams';
@@ -72,122 +67,39 @@ export async function makeTrams({ THREE, base, scene, camera, surfaceAt, on = tr
   }
   liftRails();
 
-  // ---- the vehicles: a TMK 2200 as the fleet actually runs them. ZET blue (#0e63b8) over black windows and a
-  // grey roof; the cab's big windshield tilts back. Five sections per tram, each placed on the shape itself:
-  // four bellows, wheelsets and door outlines read at street level, not another blue cuboid.
-  const dimensions = vehicleDimensions(trams.vehicle);
-  const L = dimensions.length, W = dimensions.width, H = dimensions.height;
-  const ROOF = '#c9cdd2', DARK = '#22262b';
-  const geoOf = c => shadedBox(THREE, 1, 1, 1, c);   // unit cube, scaled per instance; the shading rides along
-  const bodyMat = new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true });
-  const winMat = new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true });
-  const roofMat = new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true });
-  const faceMat = new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true });
-  // Every material stays white: the geometry's vertices carry both the colour and the face's light
-  // (a coloured base colour would multiply the vertices' own, and the pantograph would go twice as dark).
-  const pantMat = new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true });
-  const signMat = new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true });
-  // These geometries carry no vertex-colour attribute, so their actual material colour must stand alone.
-  const doorMat = new THREE.MeshBasicMaterial({ color: ROOF, side: THREE.DoubleSide });
-  const wheelMat = new THREE.MeshBasicMaterial({ color: DARK });
-  const doorGeo = makeDoorFrame(THREE).geometry;
-  const wheelGeo = new THREE.CylinderGeometry(0.33, 0.33, 1.78, 8); // octagonal tyres are enough at map scale
-  wheelGeo.rotateX(Math.PI / 2);   // axle across the tram, not along its track
+  // ---- the vehicles
+  const cap = Math.max(net.peakRunning(), 320);
+  const far = makeTramSet({ THREE, uniforms, model: await loadTram(THREE, models, true), cap, name: 'tram', detailed: false });
+  far.group.traverse(o => o.layers.enable(MOVER_LAYER));     // the shells cast the shadows of the whole fleet
+  group.add(far.group);
+  let near = null, mid = null, asked = null;
+  // The full model, once: when a tram first comes near the eye, or at once for a ride.
+  const loadNear = () => (asked ??= loadTram(THREE, models).then(async model => {
+    const set = makeTramSet({ THREE, uniforms, model, cap: NEAR_CAP, name: 'tram-near', detailed: true });
+    await compiled(set.group);
+    near = set;
+    mid = makeTramSet({ THREE, uniforms, cap: NEAR_CAP, name: 'tram-mid', detailed: false, like: set });
+    group.add(near.group, mid.group);
+    return near;
+  }));
 
-  const TILT = 0.42;                                              // the windshield's lean-back, in radians
-
-  const schedCap = net.peakRunning();          // no second of the day puts more trams on the street than this
-  const liveCap = 320;                          // ZET's feed carries about 150 trams; room for a busy moment
-  const make = (cap, geo, mat, name) => {
-    const m = new THREE.InstancedMesh(geo, mat, cap);
-    m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    m.frustumCulled = false;                    // they move every frame, all over the city
-    m.count = 0;
-    m.name = name;
-    return m;
+  const ground = (x, z) => surfaceAt(x, z) + LIFT;
+  // A point of trip t's track, straight on past both of its ends: a tram at the terminus is as long as any other.
+  const trackOf = t => {
+    const s = net.shapeOf(t), total = net.lengthOf(t);
+    return d => {
+      const p = net.pointAt(s, d);
+      const past = d < 0 ? d : d > total ? d - total : 0;
+      return past ? { x: p.x + Math.cos(p.heading) * past, z: p.z + Math.sin(p.heading) * past, heading: p.heading } : p;
+    };
   };
-  // Cab parts exist twice per tram. Body parts are five, and door frames and axles are five on each visible side.
-  const parts = (tag, cap) => makeVehicleParts({ make, geoOf, tag, cap,
-    bodyMat, winMat, roofMat, doorGeo, doorMat, wheelGeo, wheelMat, faceMat, pantMat, signMat });
-  const sched = parts('tram', schedCap);
-  const live = parts('tram-live', liveCap);
-  for (const p of [sched, live]) group.add(p.body, p.win, p.roof, p.bellows, p.doors, p.wheels, p.face, p.pant, p.sign);
-
-  const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), QT = new THREE.Quaternion(), Y = new THREE.Vector3(0, 1, 0),
-    ZAX = new THREE.Vector3(0, 0, 1), P = new THREE.Vector3(), S = new THREE.Vector3(1, 1, 1);
-  // What each drawn tram is, for the tooltip, the ride (app.js stepRide, which stands behind the tram) and for
-  // __dbg: index -> {trip, live, x, z, heading, d}; each body mesh holds three consecutive instances for one tram.
-  let drawnSched = [], drawnLive = [];
-
-  // One instance: yaw about the world's Y (from +x towards -z), then an optional lean in the tram's own frame
-  // (the windshields tilt; everything else does not).
-  function instance(mesh, i, x, y, z, heading, sx, sy, sz, lean = 0) {
-    Q.setFromAxisAngle(Y, -heading);
-    if (lean) Q.multiply(QT.setFromAxisAngle(ZAX, lean));
-    M.compose(P.set(x, y, z), Q, S.set(sx, sy, sz));
-    mesh.setMatrixAt(i, M);
-  }
-
-  // Five body sections follow the shape. Two wheelsets and two outlined door frames per section
-  // are actual geometry, so the TMK reads as a tram from street level instead of a cuboid.
-  function putVehicle(p, k, trip, d, x, y, z, heading) {
-    const shape = trip != null ? net.trips[trip * 5] : null;
-    const sLen = trip != null ? net.trips[trip * 5 + 2] : 0;
-    const iBody = k * BODY_PARTS, iDetail = k * BODY_PARTS * 2, i2 = k * 2;
-    for (let s = 0; s < BODY_PARTS; s++) {
-      if (shape != null && d != null) {
-        const dd = Math.max(0, Math.min(sLen, d + SECTION_CENTRES[s]));
-        const pt = net.pointAt(shape, dd, dd), yy = surfaceAt(pt.x, pt.z);
-        instance(p.body, iBody + s, pt.x, yy + LIFT + H / 2, pt.z, pt.heading, SECTION_LENGTH, H, W);
-        instance(p.win, iBody + s, pt.x, yy + LIFT + 1.98, pt.z, pt.heading, SECTION_LENGTH * 0.94, 1.25, W + 0.04);
-        instance(p.roof, iBody + s, pt.x, yy + LIFT + H + 0.05, pt.z, pt.heading, SECTION_LENGTH * 0.98, 0.1, W * 0.94);
-        for (const side of [-1, 1]) {
-          const index = iDetail + s * 2 + (side === 1 ? 1 : 0), offset = side * (W / 2 + 0.035);
-          const lateral = sideOffset(pt.heading, offset), dx = lateral.x, dz = lateral.z;
-          instance(p.doors, index, pt.x + dx, yy + LIFT + 1.25, pt.z + dz, pt.heading, 1, 1, 1);
-          const axleD = Math.max(0, Math.min(sLen, dd + side * 0.65));
-          const axle = net.pointAt(shape, axleD, axleD), axleY = surfaceAt(axle.x, axle.z);
-          instance(p.wheels, index, axle.x, axleY + 0.33, axle.z, axle.heading, 1, 1, 1);
-        }
-        if (s === Math.floor(BODY_PARTS / 2)) {   // the pantograph lives on the middle section
-          const bx = Math.cos(pt.heading) * 0.4, bz = -Math.sin(pt.heading) * 0.4;
-          instance(p.pant, i2, pt.x - bx, yy + LIFT + H + 1.05, pt.z - bz, pt.heading, 0.11, 1.9, 0.11, -0.9);
-          instance(p.pant, i2 + 1, pt.x + bx, yy + LIFT + H + 1.05, pt.z + bz, pt.heading, 0.11, 1.9, 0.11, 0.9);
-        }
-      } else {
-        instance(p.body, iBody + s, x, y + LIFT + H / 2, z, heading, SECTION_LENGTH, H, W);
-        instance(p.win, iBody + s, x, y + LIFT + 1.98, z, heading, SECTION_LENGTH * 0.94, 1.25, W + 0.04);
-        instance(p.roof, iBody + s, x, y + LIFT + H + 0.05, z, heading, SECTION_LENGTH * 0.98, 0.1, W * 0.94);
-      }
-    }
-    if (shape != null && d != null) {
-      // Real geometry at each of the four joints, not just an empty gap between five boxes.
-      for (let s = 0; s < BELLOWS_CENTRES.length; s++) {
-        const jd = Math.max(0, Math.min(sLen, d + BELLOWS_CENTRES[s]));
-        const joint = net.pointAt(shape, jd, jd), jy = surfaceAt(joint.x, joint.z);
-        instance(p.bellows, k * BELLOWS_CENTRES.length + s, joint.x, jy + LIFT + H / 2, joint.z,
-          joint.heading, BELLOWS_WIDTH, H * 0.94, W * 0.9);
-      }
-      // Both cabs: the TMK 2200 runs double-ended, so both ends get a windshield.
-      const dF = Math.min(sLen, d + L / 2 - 0.35), dR = Math.max(0, d - L / 2 + 0.35);
-      const pF = net.pointAt(shape, dF, dF), yF = surfaceAt(pF.x, pF.z);
-      const pR = net.pointAt(shape, dR, dR), yR = surfaceAt(pR.x, pR.z);
-      instance(p.face, i2, pF.x, yF + LIFT + 2.15, pF.z, pF.heading, 0.14, 1.5, W - 0.06, -TILT);
-      instance(p.face, i2 + 1, pR.x, yR + LIFT + 2.15, pR.z, pR.heading, 0.14, 1.5, W - 0.06, TILT);
-      // the destination sign stands proud of the windshield, or its amber never reaches the eye
-      const dFS = Math.min(sLen, dF + 0.13), dRS = Math.max(0, dR - 0.13);
-      const pFS = net.pointAt(shape, dFS, dFS), pRS = net.pointAt(shape, dRS, dRS);
-      instance(p.sign, i2, pFS.x, yF + LIFT + H - 0.42, pFS.z, pF.heading, 0.09, 0.42, 1.5);
-      instance(p.sign, i2 + 1, pRS.x, yR + LIFT + H - 0.42, pRS.z, pR.heading, 0.09, 0.42, 1.5);
-    }
-  }
 
   // ---- the live feed: ZET's own positions, already in engine metres (scripts/serve.py projects them)
   // ZET's feed sends no CORS header, so a browser cannot read it directly and the dev server parses it at /rt. A
   // static host has no such endpoint, so a scheduled workflow publishes the same JSON to the `live` branch, and
   // raw.githubusercontent serves that with CORS. Local first, snapshot second.
   const RT_SNAPSHOT = 'https://raw.githubusercontent.com/jurecerkez-code/zagreb-map/refs/heads/live/rt.json';
-  let liveVehicles = [];
+  let matched = new Map();      // vehicle id -> what matchLive made of it
   let liveAt = 0;
   async function fetchRt() {
     const bust = Math.floor(Date.now() / 60000);
@@ -202,156 +114,154 @@ export async function makeTrams({ THREE, base, scene, camera, surfaceAt, on = tr
     }
     return null;
   }
-  // Issue #26: live trams do not jump between feeds. Every followed trip carries a delay in METRES along the shape
-  // — the gap between the feed's projected distance and the timetable's expectation at the same clock — eased to
-  // its new target over 20 s and never by teleporting the vehicle. Metres, not seconds, because the pace changes at
-  // every stop's edge: an offset held in seconds would hop by exactly its own share there.
-  // lastD: when the trip's service window ends (a tram that outruns its own day), the timetable's expectation
-  // stops existing — falling back to the feed's raw point from there is exactly the teleport the ease exists to
-  // prevent, so the last drawn distance stands as the drawn distance until the feed moves it again.
-  const delayOf = new Map();   // trip -> { now, target, lastD }
-  let delayTickAt = 0;         // wall-time the ease last moved (the layer has no external per-frame clock)
-
+  // A live tram between two answers: the trip it was matched to, run `late` seconds after its timetable. The lateness is
+  // what a new answer moves, and it moves at most EASE seconds a second, so the tram catches up or holds back on its
+  // own track and stands where trams stand; it never jumps and never backs up.
+  const lateOf = new Map();    // trip -> { now, target }
+  let easedAt = 0;
   async function poll() {
-    try {
-      const feed = (await fetchRt()) || {};
-      // Same clock on both sides, always: the drawn position samples the timetable at the PAGE's Zagreb clock in
-      // step(), so the delay must be measured against the same clock here. The feed's own stamp (liveAt) is only
-      // the staleness reading for the HUD: mixing a minutes-stale feed clock into exp once pulled every drawn tram
-      // through double-counted seconds (the live-swap snap, #26).
-
-      // Only trams: a vehicle whose trip id is not in the schedule is a bus on another ZET line. Each is put on its
-      // own shape once here, not every frame: a live position holds until the next answer.
-      const seen = new Set(), out = [];
-      for (const x of feed.vehicles || []) {
-        const trip = net.tripByExternalId.get(x.trip);
-        if (x.kind !== 'tram' || trip === undefined || seen.has(trip)) continue;
-        seen.add(trip);
-        const p = net.projectAt(trip, x.x, x.z);
-        const t = delayOf.get(trip) || { now: 0, target: 0 };
-        const exp = net.positionAt(trip, tramClock());
-        if (exp) {
-          // The delay lives in metres along the shape (feed point minus the timetable's expectation), never in
-          // seconds: a seconds reading multiplied by the current pace hops by the delay's own share at every stop
-          // boundary the pace changes, which is exactly the snap the live marker must never take (#26).
-          t.target = Math.max(-900, Math.min(900, p.d - exp.d));
-          if (!delayOf.has(trip)) {
-            t.now = t.target;                       // a first sighting appears where it actually is
-            delayOf.set(trip, t);
-          } else if (Math.abs(t.target - t.now) > 600) t.now = t.target;   // a teleport still snaps, a stutter never does
-        }
-        out.push({ ...x, trip, d: p.d, heading: p.heading });
-      }
-      // A trip the feed has dropped: let its delay ease home over the same 20 s, then it stops mattering.
-      for (const [trip, t] of delayOf) if (!seen.has(trip)) t.target = 0;
-      liveVehicles = out;
-      liveAt = Number(feed.ts) || 0;
-    } catch { /* the timetable still runs the map; a feed that is down must not empty it */ }
+    const feed = await fetchRt().catch(() => null);
+    if (!feed) return;                                 // the timetable, or the last good answer until it is old
+    liveAt = Number(feed.ts) || 0;
+    if (Date.now() / 1000 - liveAt > LIVE.staleS) { matched = new Map(); lateOf.clear(); return; }
+    const now = Date.now() / 1000, sec = tramClock();
+    const seen = new Set(), trams_ = (feed.vehicles || []).filter(v => v.kind === 'tram' && !seen.has(v.id) && seen.add(v.id)
+      && now - (v.ts || liveAt) < LIVE.staleS);
+    matched = matchLive(net, trams_, v => sec - (now - (v.ts || liveAt)), matched);
+    const kept = new Set();
+    for (const m of matched.values()) {
+      kept.add(m.trip);
+      const l = lateOf.get(m.trip);
+      if (!l || Math.abs(l.now - m.late) > 420) lateOf.set(m.trip, { now: m.late, target: m.late });
+      else l.target = m.late;
+    }
+    for (const t of lateOf.keys()) if (!kept.has(t)) lateOf.delete(t);
   }
+  const fresh = () => matched.size > 0 && Date.now() / 1000 - liveAt <= LIVE.staleS;
 
   let show = on;
   group.visible = show;
-  let ticks = 0;
+  let ticks = 0, drawn = [], riding = null;
+  const apart = spacing(), pace = new Map();      // who waits behind whom; how fast each near tram really goes
+  const rows = new Map();      // trip -> its row of the display's texture
+
+  // Where trip t is now: { d, x, z, heading, live, late }, or null when it is not out.
+  function placeOf(t, sec) {
+    const l = fresh() ? lateOf.get(t) : null;
+    const p = net.positionAt(t, sec - (l ? l.now : 0));
+    return p && { ...p, live: !!l, late: l ? l.now : 0 };
+  }
 
   // show: whether the trams belong on the map this frame.
   function step(visible) {
     show = visible;
     group.visible = show;
     if (!show) return;
+    const t0 = performance.now(), dt = easedAt ? Math.min(1, (t0 - easedAt) / 1000) : 0;
+    easedAt = t0;
+    for (const l of lateOf.values()) l.now += Math.max(-EASE * dt, Math.min(EASE * dt, l.target - l.now));
     const sec = tramClock();
-    // The live delay's 20 s ease, ticked once per step with wall time (the app may skip frames when idle). The
-    // per-frame wish is capped at a tram's own ceiling — 2.5 m a frame and 10 m/s a second — because the ease is
-    // exactly what must never outrun its vehicle: a teleported feed catches up at tram speed, not faster.
-    if (delayTickAt) {
-      const dtEase = Math.min(0.5, Math.max(0, (performance.now() - delayTickAt) / 1000));
-      if (dtEase > 0) for (const track of delayOf.values()) {
-        const wish = (track.target - track.now) * (1 - Math.exp(-dtEase / 20));
-        const cap = Math.min(2.5, 10 * dtEase);
-        track.now += Math.max(-cap, Math.min(cap, wish));
-      }
-    }
-    delayTickAt = performance.now();
-    // A live vehicle replaces the timetable's guess for its trip: one tram per trip, never two.
-    const liveSeen = new Set();
-    drawnLive = [];
-    for (const o of liveVehicles) {
-      if (liveSeen.has(o.trip) || drawnLive.length >= live.cap) continue;
-      liveSeen.add(o.trip);
-      const track = delayOf.get(o.trip);
-      const exp = net.positionAt(o.trip, sec);
-      let x = o.x, z = o.z, d = o.d, heading = o.heading;
-      if (track && (exp || track.lastD != null)) {
-        // The timetable's own distance, plus the ease: both terms already in metres, so a stop boundary (where the
-        // pace changes) never moves the tram by the delay's own share between two frames. Past the end of the
-        // service window the last served distance stands (the window's end has no expectation to jump back to).
-        d = exp ? exp.d + track.now : track.lastD;
-        track.lastD = d;
-        const pt = net.pointAt(net.trips[o.trip * 5], d, d);
-        x = pt.x; z = pt.z;
-        // The feed sends no bearing: the shape's own direction is the direction of travel. A bearing in degrees from
-        // north, if it ever comes, becomes the engine's angle from +x towards +z.
-        heading = Number.isFinite(o.bearing) ? Math.atan2(-Math.cos(o.bearing * Math.PI / 180), Math.sin(o.bearing * Math.PI / 180))
-          : pt.heading;
-      } else if (Number.isFinite(o.bearing)) {
-        heading = Math.atan2(-Math.cos(o.bearing * Math.PI / 180), Math.sin(o.bearing * Math.PI / 180));
-      }
-      const y = surfaceAt(x, z);
-      putVehicle(live, drawnLive.length, o.trip, d, x, y, z, heading);
-      drawnLive.push({ k: `tram:${o.trip}`, trip: o.trip, live: true, x, y, z, heading, d, next: net.nextStopAt(o.trip, d) });
-    }
-
-    drawnSched = [];
-    for (const trip of net.runningAt(sec)) {
-      if (liveSeen.has(trip) || drawnSched.length >= sched.cap) continue;
-      const p = net.positionAt(trip, sec);
+    const out = fresh() ? [...lateOf.keys()] : net.runningAt(sec);
+    drawn = [];
+    for (const trip of out) {
+      if (drawn.length >= cap) break;
+      const p = placeOf(trip, sec);
       if (!p) continue;
-      const y = surfaceAt(p.x, p.z);
-      putVehicle(sched, drawnSched.length, trip, p.d, p.x, y, p.z, p.heading);
-      drawnSched.push({ k: `tram:${trip}`, trip, live: false, x: p.x, y, z: p.z, heading: p.heading, d: p.d, next: net.nextStopAt(trip, p.d) });
+      drawn.push({ k: `tram:${trip}`, trip, live: p.live, late: p.late, x: p.x, y: 0, z: p.z, heading: p.heading, d: p.d });
     }
-
-    for (const p of [sched, live]) {
-      const n = p === sched ? drawnSched.length : drawnLive.length;
-      p.body.count = p.win.count = p.roof.count = n * BODY_PARTS;
-      p.bellows.count = n * BELLOWS_CENTRES.length;
-      p.doors.count = p.wheels.count = n * BODY_PARTS * 2;
-      p.face.count = p.pant.count = p.sign.count = n * 2;
-      for (const mesh of [p.body, p.win, p.roof, p.bellows, p.doors, p.wheels, p.face, p.pant, p.sign]) mesh.instanceMatrix.needsUpdate = true;
-      // The raycast culls against the instances' own bounds first, and they are empty until the matrices hold
-      // something: computed here, every frame, since the trams move all over the city. Without it hitAt never hits.
-      p.body.computeBoundingSphere();
+    spaceOut(drawn, (trip, d) => net.pointAt(net.shapeOf(trip), d), apart, dt || 0);
+    for (const e of drawn) {
+      e.y = surfaceAt(e.x, e.z);
+      e.next = net.nextStopAt(e.trip, e.d);
+      e.eye = Math.hypot(e.x - camera.position.x, e.y - camera.position.y, e.z - camera.position.z);
     }
+    // The full model for the nearest few, the shell for the rest.
+    const close = drawn.filter(e => e.eye < NEAR_M || e.trip === riding).sort((a, b) => (b.trip === riding) - (a.trip === riding) || a.eye - b.eye).slice(0, NEAR_CAP);
+    if (close.length) loadNear().catch(() => {});
+    const full = new Set(near ? close.map(e => e.trip) : []);
+    for (const t of rows.keys()) if (!full.has(t)) rows.delete(t);
+    for (const t of pace.keys()) if (!full.has(t)) pace.delete(t);
+    let n = 0, m = 0, q = 0;
+    for (const e of drawn) {
+      e.pose = poseTram(trackOf(e.trip), ground, e.d);
+      far.put(n++, e.pose);
+      if (!full.has(e.trip)) continue;
+      // As fast as its timetable has it, unless it waits behind another: then as fast as it really moves.
+      const before = placeOf(e.trip, sec - 0.5), was = pace.get(e.trip), own = e.held > 0.05 || (was && was.held);
+      const real = was && dt > 0.002 ? Math.max(0, e.d - was.d) / dt : 0;
+      const v = own ? (was ? was.v + (real - was.v) * Math.min(1, dt * 5) : 0) : before ? Math.max(0, e.due - before.d) * 2 : 0;
+      pace.set(e.trip, { d: e.d, v, held: e.held > 0.05 });
+      e.speed = v;
+      if (!rows.has(e.trip)) {
+        const used = new Set(rows.values());
+        let r = 0;
+        while (used.has(r)) r++;
+        rows.set(e.trip, r);
+        const line = net.lineOf(e.trip);
+        near.writeSign(r, line?.short || line?.id || '', (net.headsignOf(e.trip) || '').toLocaleUpperCase('hr'));
+      }
+      const after = placeOf(e.trip, sec + 0.5), v2 = own ? v : after ? Math.max(0, after.d - e.due) * 2 : v;
+      e.notch = Math.max(-1, Math.min(1, v2 - v));
+      const as = { row: rows.get(e.trip), ridden: e.trip === riding, run: e.d, speed: v, notch: e.notch };
+      if (as.ridden || e.eye < LOOK_M) near.put(m++, e.pose, as); else mid.put(q++, e.pose, as);
+    }
+    // The shells of the trams drawn in full stay in the buffers' tail: the shadow pass wants them, the eye does not.
+    far.end(n);
+    near?.end(m);
+    mid?.end(q);
+    far.hide(new Set(drawn.map((e, i) => (full.has(e.trip) ? i : -1)).filter(i => i >= 0)));
+    rails.visible = !(uniforms.uCarOn?.value > 0.5);          // the real street has its own, of steel (web/carpet.js)
     // heights follow the ground slowly: the hills slider and a terrain that lands after the trams
-    if (++ticks % 120 === 1) liftRails();
+    if (++ticks % 120 === 1 && rails.visible) liftRails();
   }
 
   // ---- under the pointer
-  const ray = new THREE.Raycaster();
-  const ndc = new THREE.Vector2();
-  const F = new THREE.Vector3();
+  const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), F = new THREE.Vector3();
   // The tram under (px, py) on a screen w by h: {trip, live, next, depth}, depth as the camera's own (view space -z,
   // where its far plane cuts) so app.js can draw the far plane in to it and ask the pick pass what stands in front.
   function hitAt(px, py, w, h) {
-    if (!group.visible || (!drawnSched.length && !drawnLive.length)) return null;
-    ndc.set(px / w * 2 - 1, 1 - py / h * 2);
-    ray.setFromCamera(ndc, camera);
-    const hit = ray.intersectObjects([live.body, sched.body], false)[0];
-    if (!hit || hit.instanceId === undefined) return null;
-    const set = hit.object === live.body ? drawnLive : drawnSched;
-    const d = set[Math.floor(hit.instanceId / BODY_PARTS)];   // five body sections per drawn tram
-    if (!d) return null;
-    const depth = hit.distance * ray.ray.direction.dot(camera.getWorldDirection(F));
-    return { ...d, depth };
+    if (!group.visible || !drawn.length) return null;
+    ray.setFromCamera(ndc.set(px / w * 2 - 1, 1 - py / h * 2), camera);
+    const o = ray.ray.origin.toArray(), v = ray.ray.direction.toArray();
+    let best = null, at = Infinity;
+    for (const e of drawn) {
+      // the ray must pass within the tram's own ball before its five boxes are asked
+      const cx = e.x - o[0], cy = e.y + 1.7 - o[1], cz = e.z - o[2], t = cx * v[0] + cy * v[1] + cz * v[2];
+      if (t < -17 || cx * cx + cy * cy + cz * cz - t * t > 17.5 * 17.5) continue;
+      const d = hitTram(e.pose.sections, o, v);
+      if (d < at) { at = d; best = e; }
+    }
+    return best ? { ...best, depth: at * ray.ray.direction.dot(camera.getWorldDirection(F)) } : null;
   }
 
-  // Night: the body, the windows, the roof and the cab trim are unlit, so they are darkened by hand as the trees are.
-  let nightOn = false;
-  function setNight(v) {
-    nightOn = !!v;
-    const k = nightOn ? NIGHT : 1;
-    for (const p of [sched, live]) setVehicleNight(p, nightOn, NIGHT);
+  // Where a drawn tram is on its timetable, its own lateness counted in: at a stop until `leaves` seconds from now, or
+  // `arrives` seconds short of the next one. `at` is that stop's place along the track.
+  function statusOf(e, sec = tramClock()) {
+    const run = net.runAt(e.trip, e.d), own = net.clockOf(e.trip, sec - e.late), stop = net.nextStopAt(e.trip, e.d);
+    if (!run || !stop) return null;
+    const standing = Math.abs(stop.d - e.d) < 1 && run.dep > own && Math.abs(run.d0 - e.d) < 1;
+    return { stop: stop.name || '', at: stop.d, standing, leaves: standing ? run.dep - own : null, arrives: standing ? 0 : Math.max(0, run.arr - own, (e.held || 0) / 8) };
+  }
+  // The trams a visitor could step into now (web/boarding.js sorts them).
+  function boarding(sec = tramClock()) {
+    const list = [];
+    for (const e of drawn) {
+      const s = e.next && statusOf(e, sec);
+      if (!s) continue;
+      const line = net.lineOf(e.trip);
+      list.push({ trip: e.trip, live: e.live, x: e.x, z: e.z, line: line?.short || line?.id || '', colour: line?.colour,
+        to: net.headsignOf(e.trip), ...s, left: net.lengthOf(e.trip) - e.d });
+    }
+    return list;
+  }
+  // When the first tram goes out, "4:05", for the hours when none is.
+  function wakes(sec = tramClock()) {
+    let best = Infinity;
+    for (let t = 0; t < net.nTrips; t++) if (net.runs(t, sec)) { const s = net.startOf(t) + sec - net.clockOf(t, sec); if (s > sec && s < best) best = s; }
+    return best === Infinity ? null : `${Math.floor(best / 3600) % 24}:${String(Math.floor(best / 60) % 60).padStart(2, '0')}`;
   }
 
+  await compiled(group);
   scene.add(group);
   poll();
   setInterval(poll, LIVE_MS);
@@ -362,34 +272,29 @@ export async function makeTrams({ THREE, base, scene, camera, surfaceAt, on = tr
   const inViewSphere = new THREE.Sphere();
   return {
     group, net,
-    step, hitAt, setNight,
+    // The track that is newer than the map's streets (line 8 to Kamenarka), as points: the street is laid with it too.
+    newRails: trams.rails.index.filter(w => w.zet).map(w => railPts.slice(w.offset * 2, (w.offset + w.count) * 2)),
+    step, hitAt, boarding, statusOf, wakes, placeOf, trackOf, loadNear,
+    // The tram the visitor sits in: it is always the full model, and its panes know which side they are seen from.
+    ride(trip) { riding = trip ?? null; return riding === null ? null : loadNear(); },
+    setNight() {},                                     // the model takes the map's own light (web/real.js)
     get on() { return show; },
+    get near() { return near; },
     // Issue #23: the render loop asks this before it grants trams their 20 fps idle tier — one drawn tram inside the
     // camera's frustum keeps the cadence, an empty frustum drops the frame rate to zero.
     inView(cam) {
       if (!show) return false;
-      const probe = inViewSphere;
       inViewProj.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
       inViewFrustum.setFromProjectionMatrix(inViewProj);
-      for (const d of drawnSched) if (inViewFrustum.intersectsSphere(probe.set(inViewPoint.set(d.x, d.y ?? 0, d.z), 15))) return true;
-      for (const d of drawnLive) if (inViewFrustum.intersectsSphere(probe.set(inViewPoint.set(d.x, d.y ?? 0, d.z), 15))) return true;
-      return false;
+      return drawn.some(d => inViewFrustum.intersectsSphere(inViewSphere.set(inViewPoint.set(d.x, d.y, d.z), 16)));
     },
-    get list() { return [...drawnSched, ...drawnLive]; },   // what is on the screen now (scripts/trams_check.mjs)
-    get drawn() { return { schedule: drawnSched.length, live: drawnLive.length, total: drawnSched.length + drawnLive.length }; },
+    get list() { return drawn; },                      // what is on the screen now (scripts/trams_check.mjs)
+    get drawn() { const live = drawn.filter(e => e.live).length; return { schedule: drawn.length - live, live, total: drawn.length }; },
     get liveAt() { return liveAt; },
-    // The ease's seconds for a followed trip — the ride's ETA and its LIVE dot read them (issue #26). Stored in
-    // metres, read at the segment's own pace so an ETA stays an ETA; a paused tram still eases, so the fallback is
-    // a tram-under-load pace, not a hop.
-    liveDelay(t) {
-      const m = delayOf.get(t)?.now;
-      if (m == null) return null;
-      const exp = net.positionAt(t, tramClock());
-      const run = exp ? net.runAt(t, exp.d) : null;
-      const pace = run ? (run.d1 - run.d0) / Math.max(1, run.arr - run.dep) : 0;
-      return m / Math.max(1, pace);
-    },
-    get vehicles() { return liveVehicles.length; },
+    get live() { return fresh(); },
+    // Seconds a followed trip runs behind its timetable: the ride's arrival minute adds them.
+    liveDelay: t => lateOf.get(t)?.now ?? null,
+    get vehicles() { return matched.size; },
     // the tooltip: web/boat-tip.js mounts a second time on this
     html: (hit, T, esc) => (hit && hit.trip !== undefined ? tramHtml(tramInfo(net, hit, T), esc) : ''),
   };

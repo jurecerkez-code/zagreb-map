@@ -542,6 +542,9 @@ def test_current_payload_keeps_the_tram_timetable_pointer():
     assert s03_tiles.current_payload("v20261118", {"trams_version": "v20261110-trams"}) == {
         "version": "v20261118", "trams_version": "v20261110-trams",
     }
+    assert s03_tiles.current_payload("v20261118", {"trams_version": "a", "streets_version": "v20261227-streets", "x": 1}) == {
+        "version": "v20261118", "trams_version": "a", "streets_version": "v20261227-streets",
+    }
     assert s03_tiles.current_payload("v20261118", None) == {"version": "v20261118"}
 
 

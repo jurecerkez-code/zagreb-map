@@ -11,7 +11,12 @@ import { TILE, KERB, EDGE_W, LIFT, CLASSES, PAVEMENT } from './roads-worker.js';
 import { nearestStreetDirection } from './monument-forms.js';
 import { DISPLAY_FOG_GLSL } from './display-fog.js';
 import { SUN_LIGHT } from './themes.js';
+import { REAL_GLSL, SHADOWMAP_GLSL } from './real.js';
+import { MEADOW_GLSL } from './fall.js';
+import { UNDER_CARPET_GLSL } from './carpet.js';
+import { CLIPMAP_GLSL, FAR_GROUND_GLSL } from './ortho-clipmap.js';
 import { chooseDataFile, decodeRoads2, ROADS2_FORMAT } from './compact-data.js';
+import { allLamps } from './lamps.js';
 
 async function dataJson(url) {
   const response = await fetch(url);
@@ -71,7 +76,7 @@ function radialTexture(THREE, stops) {
 
 // The fetch lands as early as it can (the page hands the layer in at boot); the grid lands when the terrain
 // answers. The worker starts on the later of the two.
-export async function makeRoads({ THREE, base, baseGrid = null, scene, surfaceAt, uniforms, on = true, config = null }) {
+export async function makeRoads({ THREE, base, baseGrid = null, scene, surfaceAt, uniforms, on = true, config = null, compiled = async () => {} }) {
   const { meta, pts, lampPts } = await loadStreetData(base, config);
   // A card may be opened after the mesher transfers pts.buffer. Keep a small CPU copy for that later nearest-street view.
   const nearestPts = pts.slice();
@@ -84,6 +89,7 @@ export async function makeRoads({ THREE, base, baseGrid = null, scene, surfaceAt
   // the pavement and kerb stones by proximity for a carriageway, the class's colour down the whole width for a
   // pavement way. Fog and the night's cooling exactly as before.
   const myUniforms = {
+    ...uniforms,
     uFog: uniforms.uFog,
     uFogColor: uniforms.uFogColor,
     uFogDisplay: uniforms.uFogDisplay,
@@ -121,7 +127,7 @@ export async function makeRoads({ THREE, base, baseGrid = null, scene, surfaceAt
       precision highp float;
       uniform vec3 uFogColor;
       uniform vec2 uFog;
-      uniform float uNight;
+      uniform float uNight, uWet, uSnow;
       uniform vec3 uCls[${CLASSES.length}], uSide, uEdge;
       uniform vec3 uSun, uSunCol, uSkyCol;
       uniform sampler2D uHgt;
@@ -130,13 +136,18 @@ export async function makeRoads({ THREE, base, baseGrid = null, scene, surfaceAt
       ${DISPLAY_FOG_GLSL}
       varying float vU, vHalf, vCls, vDepth;
       varying vec3 vWorld;
-      float cityHeight(vec2 xz) {
+      float hillAt(vec2 xz) {
         vec2 uv = (xz - uHgtO) / (uHgtCell * uHgtN);
         if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return -500.0;
-        vec4 s = texture(uHgt, uv);
-        return (s.r * 65280.0 + s.g * 255.0) * 0.1;
+        return texture(uHgt, uv).r;
       }
-      float sunShadow(vec3 p) {
+      ${SHADOWMAP_GLSL}
+      ${REAL_GLSL}
+      ${MEADOW_GLSL}
+      ${UNDER_CARPET_GLSL}
+      ${CLIPMAP_GLSL}
+      ${FAR_GROUND_GLSL}
+      float fieldShadow(vec3 p) {
         if (uHgtOn < 0.5 || uNight > 0.5) return 1.0;
         float horizontal = length(uSun.xz);
         if (horizontal < 0.06) return 1.0;
@@ -144,10 +155,15 @@ export async function makeRoads({ THREE, base, baseGrid = null, scene, surfaceAt
         float rise = uSun.y / horizontal;
         float t = 10.0;
         for (int i = 0; i < 20; i++) {
-          if (cityHeight(p.xz + dir * t) > p.y + t * rise + 1.5) return 0.0;
+          if (hillAt(p.xz + dir * t) > p.y + t * rise + 1.5) return 0.0;
           t += 14.0 + float(i) * 6.0;
         }
         return 1.0;
+      }
+      float sunShadow(vec3 p, vec3 n) {
+        if (uNight > 0.5) { unlit(p, n); return 1.0; }
+        vec2 m = mapShadow(p, n);
+        return m.y > 0.999 ? m.x : mix(fieldShadow(p), m.x, m.y);
       }
       vec3 lighting(vec3 n, float visibility) {
         vec3 direct = uSunCol * (max(dot(n, uSun), 0.0) * ${SUN_LIGHT.direct.toFixed(1)} * visibility);
@@ -155,30 +171,52 @@ export async function makeRoads({ THREE, base, baseGrid = null, scene, surfaceAt
         return direct + ambient;
       }
       void main() {
+        vec2 planX = dFdx(vWorld.xz), planY = dFdy(vWorld.xz);
+        if (underCarpet(vWorld.xz)) discard;   // the real street is painted into the ground here (web/carpet.js)
         vec3 c = uCls[int(vCls + 0.5)];
+        float eyeD = length(vWorld - cameraPosition);
         // A carriageway's bands by distance from the centreline: asphalt out to aHalf, the kerb just past it, the
         // pavement's tone at the flanks; fwidth anti-aliases the edges. A pavement way is solid across.
         float a = abs(vU);
         float fw = max(fwidth(a), 1e-4);
         float pave = (vCls >= ${CLASSES.indexOf('pedestrian')}.5 && vCls <= ${CLASSES.indexOf('cycleway')}.5) ? 1.0 : 0.0;
-        float kerb = smoothstep(vHalf - fw, vHalf + fw, a) * (1.0 - smoothstep(vHalf + ${EDGE_W.toFixed(2)} - fw, vHalf + ${EDGE_W.toFixed(2)} + fw, a));
+        // A way in to a yard has neither pavements nor kerbs of its own.
+        float drive = abs(vCls - ${CLASSES.indexOf('service')}.0) < 0.5 ? uReal : 0.0;
+        if (drive > 0.5 && a > vHalf + 0.3) discard;
+        float kerb = (1.0 - drive) * smoothstep(vHalf - fw, vHalf + fw, a) * (1.0 - smoothstep(vHalf + ${EDGE_W.toFixed(2)} - fw, vHalf + ${EDGE_W.toFixed(2)} + fw, a));
         float side = smoothstep(vHalf + ${EDGE_W.toFixed(2)} - fw, vHalf + ${EDGE_W.toFixed(2)} + fw, a);
         c = mix(c, uEdge, kerb * (1.0 - pave));
         c = mix(c, uSide, side * (1.0 - pave));
         vec3 n = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
-        float visibility = mix(0.58, 1.0, sunShadow(vWorld));
-        c *= lighting(n, visibility);
+        float sunlit = sunShadow(vWorld, n);
+        // The real look's materials, the carpet's own means: tar, granite, slabs.
+        // From far off a street is its asphalt and the crowns over it; its pavements and a park's paths are not lines.
+        vec4 seen = vec4(0.0);
+        if (uReal > 0.5 && uClipOn > 0.5) seen = orthoAt(vWorld.xz, planX, planY);
+        seen.a *= farGround(eyeD) * uClipLand;
+        if (uReal > 0.5 && pave > 0.5 && eyeD > 700.0 && seen.a < 0.5) discard;
+        float town = 1.0 - 0.45 * smoothstep(500.0, 2200.0, eyeD);
+        vec3 mat_ = mix(mix(vec3(0.098, 0.097, 0.096), vec3(0.36) * town, kerb), vec3(0.24, 0.232, 0.22) * town, side);
+        mat_ = mix(mat_, vec3(0.24, 0.232, 0.22), pave) * (1.0 - 0.4 * uWet);
+        mat_ = mix(trodden(mat_), vec3(0.200, 0.160, 0.112), meadowAt(vWorld.xz));      // the film: a country road beyond the town
+        mat_ = mix(mat_, vec3(0.80, 0.83, 0.88), uSnow * mix(0.35, 0.85, max(side, pave)));
+        mat_ = mix(mat_, groundPhoto(seen.rgb), seen.a);
+        vec3 real = mat_ * realLight(n, sunlit, 1.0);
+        c *= lighting(n, mix(0.58, 1.0, sunlit));
+        if (uReal > 0.0) c = mix(c, aerial(real, vWorld - cameraPosition), uReal);
         gl_FragColor = vec4(c, 1.0);
         // #24: the display transform, then one Night dim and the display-space fog.
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
-        gl_FragColor.rgb = mix(gl_FragColor.rgb, gl_FragColor.rgb * ${NIGHT_TINT}, uNight);
-        gl_FragColor.rgb = displayFog(gl_FragColor.rgb, vDepth, 1.0);
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, gl_FragColor.rgb * ${NIGHT_TINT}, uNight * (1.0 - uReal));
+        gl_FragColor.rgb = mix(displayFog(gl_FragColor.rgb, vDepth, 1.0), gl_FragColor.rgb, uReal);
       }`,
     polygonOffset: true,             // the terrain writes its own depth at the same height: pull the street forward
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -4,
   });
+  // A corner to wear it: three.js makes another program for a geometry without positions.
+  const ready = compiled(new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3)), mat));
 
   // ---- street lamps: dark by day, and at night a warm head with a pool under it (relift() now does only these
   // two draws — the streets themselves ride uRelief like the buildings, so there is nothing to rebuild)
@@ -200,6 +238,22 @@ export async function makeRoads({ THREE, base, baseGrid = null, scene, surfaceAt
   }));
   glow.frustumCulled = false;
   lamps.add(glow);
+  // The real look lights the streets whose lamps nobody has mapped as well (web/lamps.js), from its first night on.
+  let litPts = null, more = null;
+  function lightStreets() {
+    litPts = allLamps(lampPts, meta.ways, nearestPts);
+    const from = lampPts.length / 2, n = litPts.length / 2 - from, geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+    more = new THREE.Points(geo, glow.material);
+    more.frustumCulled = false;
+    seatMore();
+    lamps.add(more);
+  }
+  function seatMore() {
+    const a = more.geometry.attributes.position, from = lampPts.length;
+    for (let i = 0; i < a.count; i++) { const x = litPts[from + i * 2], z = litPts[from + i * 2 + 1]; a.array[i * 3] = x; a.array[i * 3 + 1] = surfaceAt(x, z) + LAMP_H; a.array[i * 3 + 2] = z; }
+    a.needsUpdate = true;
+  }
 
   const poolGeo = new THREE.PlaneGeometry(POOL_R * 2, POOL_R * 2).rotateX(-Math.PI / 2);
   const pools = new THREE.InstancedMesh(poolGeo, new THREE.MeshBasicMaterial({
@@ -223,6 +277,7 @@ export async function makeRoads({ THREE, base, baseGrid = null, scene, surfaceAt
     for (let i = 0; i < lampPts.length / 2; i++) { seatLamp(i); seatPool(i); }
     glowGeo.attributes.position.needsUpdate = true;
     pools.instanceMatrix.needsUpdate = true;
+    if (more) seatMore();
   }
 
   // The worker's tiles land: one geometry per tile with the major classes leading the index (roads-worker.js
@@ -261,10 +316,21 @@ export async function makeRoads({ THREE, base, baseGrid = null, scene, surfaceAt
 
   const api = {
     group, update,
+    ways: meta.ways, points: nearestPts,   // the real look's street is drawn from the same ways (web/carpet.js)
     get drawn() { return { tiles: meshes.length, triangles: drawnTris, lamps: lampPts.length / 2 }; },
     relift,   // the streets ride uRelief like the buildings; only the lamps' seats are one breath of CPU
     nearestStreet: (x, z) => nearestStreetDirection(x, z, meta.ways, nearestPts),
     setNight(night) { lamps.visible = !!night && on; },
+    // Under the real look the ground's own shader holds the lamps' light (web/real.js makeSkyMap), and a lamp is as big
+    // as a lamp from the pavement, a spark from the air. dist: from the eye to what it looks at.
+    // Returns every lamp that shines, x and z.
+    lampsAt(real, dist) {
+      if (real && lamps.visible && !more) lightStreets();
+      if (more) more.visible = real;
+      pools.visible = !real;
+      glow.material.size = real ? Math.min(11, Math.max(1.5, dist * 0.011)) : 11;
+      return litPts ?? lampPts;
+    },
     setVisible(v) { group.visible = !!v && on; },
   };
   api.setNight(false);
@@ -285,6 +351,7 @@ export async function makeRoads({ THREE, base, baseGrid = null, scene, surfaceAt
   worker.terminate();
   performance.measure('roads-worker', 'roads-worker-start');   // fetch + bake on the other thread, wall time
 
+  await ready;
   let mainMs = 0;
   for (const t of Object.values(answer.tiles)) {
     // Per-tile attribution: the stream is still flying (buildings' GL uploads own most of this thread right now),

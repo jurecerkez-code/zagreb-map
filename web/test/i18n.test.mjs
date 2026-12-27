@@ -68,7 +68,7 @@ test('every text index.html marks for translation has its id in both languages, 
   const app = readFileSync(new URL('../app.js', import.meta.url), 'utf8');
   const ids = [...html.matchAll(/data-i18n(?:-aria)?="([\w.]+)"/g)].map(m => m[1]);
   assert.ok(ids.length >= 9);
-  for (const id of ids) assert.ok(EN[id] && SV[id] && HR[id], id);
+  for (const id of ids) assert.ok(EN[id] && HR[id], id);
   // Croatian is the map's own second language: it holds every id English has, placeholders included
   for (const id of Object.keys(EN)) {
     assert.ok(HR[id], `hr is missing ${id}`);

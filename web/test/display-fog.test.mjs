@@ -45,7 +45,7 @@ test('every fogging shader mixes the display background after its own display tr
   ]) {
     const shader = shaderOf(file, marker);
     assert.ok(shader.includes('${DISPLAY_FOG_GLSL}'), `${file}: one shared fog helper`);
-    assert.match(shader, /(?:outColor|gl_FragColor)\.rgb = displayFog\(/, `${file}: post-display fog call`);
+    assert.match(shader, /(?:outColor|gl_FragColor)\.rgb = (?:mix\()?displayFog\(/, `${file}: post-display fog call`);
     assert.ok(shader.lastIndexOf('#include <colorspace_fragment>') < shader.lastIndexOf('displayFog('),
       `${file}: fog must follow tone mapping and sRGB`);
     assert.doesNotMatch(shader, /mix\(\s*uFogColor|mix\([^,]+,\s*uFogColor\s*,/,
@@ -59,7 +59,7 @@ test('every fogging shader mixes the display background after its own display tr
 test('already dimmed night fog is not tinted a second time', () => {
   for (const marker of ['const FRAG =', 'const TERRAIN_FRAG =']) {
     const shader = shaderOf('app.js', marker);
-    const night = /outColor\.rgb = mix\(outColor\.rgb, outColor\.rgb \* vec3\(0\.30, 0\.36, 0\.56\), uNight\);/.exec(shader);
+    const night = /outColor\.rgb = mix\(outColor\.rgb, outColor\.rgb \* vec3\(0\.30, 0\.36, 0\.56\), uNight \* \(1\.0 - uReal\)\);/.exec(shader);
     assert.ok(night, `${marker}: material's night tint exists`);
     assert.ok(shader.lastIndexOf('#include <colorspace_fragment>') < night.index,
       `${marker}: apply night to the material's display output`);

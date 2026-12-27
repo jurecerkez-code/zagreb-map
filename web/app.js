@@ -14,7 +14,18 @@ import { latLonToLocal, localToLatLon } from './sweref.js';
 import { makeT, legacy, pickLang } from './i18n.js';
 import { plaquesByGid, plaqueSection } from './plaque.js';
 import { makeFacts } from './facts.js';
-import { sunFor, sunVector, sunIsNight } from './sun.js';
+import { FALL_GLSL, MEADOW_GLSL, FALL_S, WAVE_S, TOWN, townMap } from './fall.js';
+import { makeFilm, paceYear, paceTime, pathAt } from './film.js';
+import { makeDust } from './dust.js';
+import { OPEN_GLSL } from './openings.js';
+import { makeCafes } from './cafe.js';
+import { makeDolac } from './dolac.js';
+import { makeTrg, onSquare, BAN, WELL, PIT_GLSL } from './trg.js';
+import { makeCathedral, CATHEDRAL } from './cathedral.js';
+import { makeMarko, MARKO } from './marko.js';
+import { makeColumn, COLUMN } from './maria.js';
+import { makeEye, makeProbe } from './eye.js';
+import { sunFor, sunVector, sunIsNight, shownHour } from './sun.js';
 import { archaeologySection } from './archaeology.js';
 import { photoSlides, photoFigure } from './photos.js';
 import { metroOnFrom, metroHref, METRO_KEY, stationCard } from './metro.js';
@@ -22,10 +33,14 @@ import { makeMetroLayer } from './metro-layer.js';
 import { BOATS_KEY, boatsOnFrom, boatsShown, parseFerries, boatInfo, boatHtml } from './ferries.js';
 import { makeFerries } from './ferries-layer.js';
 import { makeTrams } from './trams-layer.js';
-import { advanceRideAim } from './ride-camera.js';
+import { makeStreet, SOLID_LAYER } from './street.js';
+import { PLACES, ORDER, seatOf, fovFor, makeHead, eyeOf, makeLook } from './passenger.js';
 import { makeRoads } from './roads-layer.js';
 import { tramInfo, tramHtml, tramClock, tramsDataPath } from './trams.js';
 import { makeRideHud } from './ride-hud.js';
+import { makeRideSound } from './ride-sound.js';
+import { makeRadio, STATIONS } from './radio.js';
+import { makeBoarding } from './boarding.js';
 import { mountBoatTip } from './boat-tip.js';
 import { estimateTone, inkOn, rgba, luma, rgb, unknownFill } from './tone.js';
 import { THEMES, SHADING, SUN_LIGHT } from './themes.js';
@@ -36,13 +51,16 @@ import { initialCollapsed, LEGEND_KEY, photoOnlyFrom, photoOnlyHref, markPhotos,
   questsOnFrom, QUESTS_KEY } from './panel.js';
 import { cityCount, layerCount, tallyTitle, tallyFromAttrs, periodCounts, boundCounts } from './count.js';
 import { placeLabels, labelAt, stepYear, filmYear, filmTimeAtYear, filmOrbit, filmOrbitProgress, countDatedAt } from './timeline.js';
-import { unknownShown, readPref, writePref, prefAfterClick, unknownHint, easeShown } from './unknown.js';
+import { unknownShown, readPref, writePref, prefAfterClick, unknownHint, easeShown, UNKNOWN_IN_S } from './unknown.js';
 import { makeGround, cutFactor, levelAt, LOD_TOL, parsePolygons, fadeWidth, fadeAtGrid, askWorker, withTimeout,
   FETCH_TIMEOUT_MS } from './terrain.js';
 import { RELIEF_KEY, RELIEF_MAX, RELIEF_STEP, initialRelief, reliefNote, reliefValue, ease } from './relief.js';
 import { howto } from './howto.js';
 import { makeNorth } from './north.js';
-import { makeQuality, STEPS } from './quality.js';
+import { makeOpening, viewBetween, OPENING } from './opening.js';
+import { poolKerbs } from './pools.js';
+import { holdsPicture, makeQuality, STEPS, makeStopwatch } from './quality.js';
+import { funicularMesh } from './funicular.js';
 import { mountSearch } from './searchbox.js';
 import { makeHighlight } from './highlight.js';
 import { aboutHtml, aboutTarget } from './about.js';
@@ -63,10 +81,14 @@ import { makeSkyDome } from './air.js';
 import { ERA_GLSL, FACADE_GLSL, SKIN_GLSL } from './facade.js';
 import { makePosterPass, posterInks, posterColours, posterYear, nearestIndex } from './poster.js';
 import { DISPLAY_FOG_GLSL, syncDisplaySky } from './display-fog.js';
+import { REAL_GLSL, SHADOWMAP_GLSL, realUniforms, setDaylight, daylight, makeSunShadows, makeSkyMap, STILL_LAYER, HOUSE_LAYER, MOVER_LAYER } from './real.js';
+import { STREET_GLSL, UNDER_CARPET_GLSL, carpetUniforms, makeCarpet, loadStreet, withRails } from './carpet.js';
+import { STYLE_GLSL, WALLS_GLSL, wallUniforms, loadFacades, loadShops, markLooks, markStoreys, readLooks } from './walls.js';
 import { makeStartupQueue, buildInfoAllowed } from './startup-load.js';
 import { makeMapUpdateMonitor, makeMapUpdateChip } from './cache-update.js';
 import { loadOrthoData } from './ortho-img.js';
-import { Clipmap, CLIPMAP_GLSL, parseIndex } from './ortho-clipmap.js';
+import { Clipmap, CLIPMAP_GLSL, FAR_GROUND_GLSL, LEVELS as CLIP_LEVELS, SIDE as CLIP_SIDE, TILE_PX, fadeLand, parseIndex, wholeCity } from './ortho-clipmap.js';
+import { turnedAbout } from './names.js';
 
 // #24: authored sRGB becomes the renderer's working space. Every texture the city photographs (the roof and ground
 // bytes, the trees, the roads' taper, the labels) carries its space on the texture; every uniform colour is a
@@ -81,7 +103,8 @@ THREE.ColorManagement.enabled = true;
 const looks = createLooks();
 // Noncritical city work waits for the reveal, with each idle job registered once.
 const afterReveal = makeStartupQueue({
-  order: ['restPacks', 'terrain', 'attributes', 'roads', 'trees', 'foto', 'cityHeight', 'monuments', 'facts', 'funicular', 'tour', 'trams'],
+  // The trams come early: the first thing the page offers is a ride on one.
+  order: ['looksOfReal', 'restPacks', 'terrain', 'attributes', 'trams', 'roads', 'trees', 'foto', 'monuments', 'facts', 'funicular', 'tour'],
   idle: () => new Promise(resolve => {
     if ('requestIdleCallback' in window) requestIdleCallback(resolve, { timeout: 1500 });
     else setTimeout(resolve, 0);
@@ -189,6 +212,10 @@ const switcher = mountSwitcher({ button: document.querySelector('.look-open'), p
 const pageLookOnly = looks.subscribe(applyPageLook);
 const current = await getJson('data/current.json', { cache: 'no-cache' }).catch(halt);
 const { version } = current;
+// The streets and the houses brought into agreement (pipeline/s21_streets.py): the streets' own lines and widths, and which
+// houses stand open, are cut through or are gone. A small version of its own; without it the city is drawn as surveyed.
+const STREETS = current.streets_version ? `data/${current.streets_version}/` : null;
+const streetsIn = STREETS ? getJson(`${STREETS}streets.json`).catch(error => { console.warn('The streets\' own version did not load.', error); return null; }) : Promise.resolve(null);
 // Which commit the page was built from (pages.yml stamps it). Console log and __dbg.__build, so "is it live?"
 // answers itself: a stale tab names its stale build instead of impersonating today's deploy.
 if (buildInfoAllowed(location.hostname)) getJson('build.json', { cache: 'no-store' }).then(b => {
@@ -211,6 +238,7 @@ function startMapUpdates() { mapUpdates.start().catch(e => console.warn('Map upd
 const [config, I18N_EN, I18N_HR, NEWS] = await Promise.all([getJson(`${DATA}${CITY}.json`),
   getJson('i18n/en.json'), getJson('i18n/hr.json'),
   getJson('news.json').catch(() => [])]).catch(halt);
+streetsIn.then(doc => { if (doc?.credit) config.attribution = [...config.attribution || [], doc.credit]; });   // the streets' own source, in About's list
 // Two languages, the city's and the world's: Croatian and English. Swedish, the language of the engine this map was
 // built on, is gone from the page; its texts survive only in web/test/fixtures/sv.json, for the engine's own tests.
 const I18N = { en: I18N_EN, hr: I18N_HR };
@@ -339,7 +367,11 @@ if (gpuLow) console.info(`[quality] integrated GPU (${gpuName.slice(0, 48)}) —
 // ?quality=<step> pins the ladder at that step (0 = full scale) for captures and posters, where a screenshot must
 // not depend on how fast the runner happened to draw the first frame. Without it the ladder adapts as before.
 const QUALITY_PIN = PARAMS.has('quality') ? Math.max(0, Math.min(STEPS.length - 1, Number.parseInt(PARAMS.get('quality'), 10) || 0)) : null;
-const quality = makeQuality({ renderer, startStep: QUALITY_PIN ?? (gpuLow ? 1 : 0), locked: QUALITY_PIN !== null });
+const quality = makeQuality({ renderer, startStep: QUALITY_PIN ?? (gpuLow ? 1 : 0), locked: QUALITY_PIN !== null, onLite: () => goLite() });
+const stopwatch = makeStopwatch(renderer.getContext());
+// A device that crawls even at the smallest picture: smaller shadow maps, none for what moves, flat roofs a kilometre away
+// instead of three (quality.lite, where each is decided). What has been drawn stays until it is drawn again.
+function goLite() { document.documentElement.dataset.lite = ''; invalidate(); }
 // A lost context (a GPU reset, a phone short of memory) leaves a blank map: say so, and that a reload draws it again.
 canvas.addEventListener('webglcontextlost', e => loadFailed(e, 'ui.contextlost'));
 // ... and when the browser gives it back (three.js asks it to), the map draws again and the message goes.
@@ -354,19 +386,29 @@ canvas.addEventListener('webglcontextrestored', () => {
 // dpr 1.5 at the top ladder step (0.85 of it on an integrated chip): the boost to full dpr is quality.js's to grant.
 const pxStart = Math.min(devicePixelRatio || 1, 1.5) * STEPS[QUALITY_PIN ?? (gpuLow ? 1 : 0)];
 renderer.setPixelRatio(pxStart);
+// Nearest first. three.js sorts by material before distance, and every tile has a material of its own, so the city was
+// drawn in the order it arrived and a street's far side was shaded before the houses that hide it.
+renderer.setOpaqueSort((a, b) => a.groupOrder - b.groupOrder || a.renderOrder - b.renderOrder || a.z - b.z || a.id - b.id);
 renderer.setClearColor(THEME.sky);
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(35, 1, 5, 60000);
-camera.layers.enableAll();   // the pick pass narrows to layer 1 (tiles and terrain); the view wants 0 and 1
+// The view wants 0 and 1 and no more: the layers above belong to the sun's, the sky's and the street's own looks, and what
+// has stepped aside for a finer model (web/cathedral.js) stays on them. The pick pass narrows it to 1 (tiles and terrain).
+camera.layers.set(0); camera.layers.enable(1);
 const controls = new MapControls(camera, canvas);
 controls.enableDamping = true;
 // The invalidation clock (#23): what changes what is drawn asks for frames through __dbg.invalidate; the loop's
 // restart note is in doWhatLetsItIdle below. A controls change (a drag, a key) also clears the pick's rest cache,
 // since a moved camera answers a different building for the same resting pointer.
 let dirtyUntil = 0;
+let frameDue = -1;   // when the next frame is drawn; Infinity while nothing on the map moves (#23)
 let pickKey = '';   // the resting pointer + tile count the last hover pick answered (see the pick block)
 let pickGid = -1, pickRestAt = 0, pickBusy = false, pickReq = 0;   // rest state for the async hover pick (#23)
-const invalidate = (ms = 0) => { dirtyUntil = Math.max(dirtyUntil, performance.now() + ms); };
+const invalidate = (ms = 0) => { dirtyUntil = Math.max(dirtyUntil, performance.now() + ms); frameDue = -1; };   // it wakes a sleeping map too
+// Something has come in from the network: it wants frames too, but while the city is loading no more than the device
+// can spare (`steady` in the loop). The visitor's own hand asks through invalidate and always gets the full rate.
+let arrivedUntil = 0, settled = false, drew = false, drawnMs = 16;
+const arrive = (ms = 0) => { arrivedUntil = Math.max(arrivedUntil, performance.now() + ms); if (frameDue === Infinity) frameDue = -1; };
 controls.addEventListener('change', () => { invalidate(150); pickKey = ''; pickReq++; });
 addEventListener('resize', () => invalidate(200));
 // Like a web map: drag moves the city; Ctrl/Cmd with the left button, or the right button, turns and tilts it.
@@ -394,10 +436,13 @@ addEventListener('keydown', e => { controls.keys = typingIn(e.target) ? NO_KEYS 
 
 // The hero view (city.HOME). A portrait screen sees a narrower slice, so the camera steps back until the
 // same width fits, up to 2.2 times as far.
-function goHome(h = config.home) {
+// Zagreb opens on what everybody knows it by, the cathedral, the Upper Town and the square, with the light on the side the
+// camera sees (the data's own view looks south, into the shade).
+const HOME = config.city === 'zagreb' ? { azimuth: 20, elevation: 32, span: 1100, x: 150, z: -190 } : config.home;
+function goHome(h = HOME) {
   const az = THREE.MathUtils.degToRad(h.azimuth), el = THREE.MathUtils.degToRad(h.elevation);
   const d = h.span * 0.9 * Math.min(2.2, Math.max(1, 0.95 * innerHeight / innerWidth));
-  const y = surfaceAt(h.x, h.z);
+  const y = h.y ?? surfaceAt(h.x, h.z);
   controls.target.set(h.x, y, h.z);
   camera.position.set(h.x + d * Math.cos(el) * Math.sin(az), y + d * Math.sin(el), h.z + d * Math.cos(el) * Math.cos(az));
   controls.update();
@@ -439,6 +484,10 @@ scene.add(flat);
 const land = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color: THEME.land }));
 const water = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color: THEME.water }));
 land.position.y = -0.05;
+// Until the land is in the first houses stand on a plain sheet of its colour, not in the sky.
+const sheet = new THREE.Mesh(new THREE.CircleGeometry(14000, 48).rotateX(-Math.PI / 2), land.material);
+sheet.position.y = -0.5;
+flat.add(sheet);
 water.position.y = -0.4;
 // Whether the water's polygons are in: showFlat adds the water mesh even when water.bin failed, as an empty mesh, and
 // the boats sail only on water that is drawn (boatsNow).
@@ -459,6 +508,7 @@ async function loadLand() {
 // The flat map: the land, then the water with it (its geometry arrives with loadBase, before or after).
 async function showFlat() {
   await loadLand();
+  sheet.visible = false;
   flat.add(water);
 }
 
@@ -658,7 +708,7 @@ function updateLabels(dist) {
   let shown = 0;
   for (const l of labels) {
     const d = Math.hypot(l.x - camera.position.x, l.z - camera.position.z);
-    let show = shown < MAX_LABELS && d < (l.L.tier === 1 ? far : near) && dist < (l.L.tier === 1 ? 3200 : 1300);
+    let show = shown < MAX_LABELS && d < (l.L.tier === 1 ? far : near) && dist < (l.L.tier === 1 ? 3200 : uniforms.uReal.value > 0.5 ? 800 : 1300);
     const sep = (l.L.tier === 1 ? h1 : h2) * 5;
     if (show && !clear(l, sep)) show = false;
     if (show) {
@@ -684,6 +734,10 @@ function updateLabels(dist) {
       if (show && (w > l.len * 1.1 || h < 2.5)) show = false;
       l.mesh.visible = show;
       if (show) { l.mesh.scale.set(w, h, 1); l.mesh.position.y = labelY(l); shown++; }
+      if (show) {
+        l.turned = turnedAbout(l.ang, [camera.matrixWorld.elements[0], camera.matrixWorld.elements[2]], l.turned);
+        l.mesh.rotation.y = (l.turned ? Math.PI : 0) - THREE.MathUtils.degToRad(l.ang);
+      }
     }
   }
   labelsShown = shown;
@@ -706,7 +760,7 @@ const uniforms = {
   uPalette: { value: periods.map(p => col(p.color)) },
   uMask: { value: periods.map(() => 1) },
   uNow: { value: 0 },                              // seconds, for tiles dropping in as they load
-  uPlaying: { value: 0 },                          // while the film plays buildings fly in rather than grow
+  uPlaying: { value: 0 },                          // while the film plays buildings fall into place (web/fall.js)
   uRise: { value: 0.01 },
   uLayerAt: { value: -10 },                        // seconds; when a context layer opened, its buildings rise                          // years a building's entrance spans; only the film widens it
   uGroupBit: { value: Array(MAX_GROUPS).fill(-1) },
@@ -724,6 +778,10 @@ const uniforms = {
   uHover: { value: -1 },
   uSelected: { value: -1 },
   uForce: { value: -1 },                           // the building picked from search: drawn whatever hides it
+  uLast: { value: new THREE.Vector3() },           // the film's last wave: where it starts, and 1 while it runs (web/fall.js)
+  uTown: { value: new THREE.Vector4() }, uTownMap: { value: null },   // the film's meadows, where no building stands yet (web/fall.js)
+  // the boxes and the ground that the modelled square and churches replace (web/trg.js, web/cathedral.js, web/marko.js)
+  uGone: { value: new THREE.Vector3(-1, -1, -1) }, uPit: { value: new THREE.Vector3() },
   uBlind: { value: 0 },
   uFogColor: { value: col(THEME.sky) },
   // #24: display-space partner to the working colour. syncDisplaySky updates both sky paths.
@@ -748,22 +806,20 @@ const uniforms = {
   // Vegetation ground cover (web/veg.js): the mapped green classes painted into the terrain as one RGBA texture,
   // rebuilt per look. uVegN/uVegOrigin/uVegCell place it in world xz; alpha 0 means "no mapped green here".
   uVegTex: { value: null }, uVegN: { value: new THREE.Vector2(1, 1) }, uVegOrigin: { value: new THREE.Vector2(0, 0) },
-  uVegCell: { value: 16 }, uVegOn: { value: 0 },
-  // The shadow height field (pipeline/s08_zagreb_height.py) and the night flag.
+  uVegCell: { value: 16 }, uVegOn: { value: 0 }, uLeafy: { value: 1 },   // uLeafy: how green the woods are, by the season
+  // The hills that cast the sun's shadows (terrain-worker.js), and the night flag.
   uHgt: { value: null }, uHgtN: { value: new THREE.Vector2(1, 1) }, uHgtO: { value: new THREE.Vector2(0, 0) },
-  uHgtCell: { value: 16 }, uHgtOn: { value: 0 }, uNight: { value: 0 },
+  uHgtCell: { value: 40 }, uHgtOn: { value: 0 }, uNight: { value: 0 },
   uHgtShow: { value: QUERY.get('hgtshow') === '1' ? 1 : 0 },   // ?hgtshow=1 paints the height field itself
   uFoto: { value: 0 },
   uFotoGround: { value: 0 },      // Foto's ground too, or the look's land (?fotoground=0)
   uRoof: { value: null },
   uGround: { value: null },
-  // The orthophoto clipmap (web/ortho-clipmap.js, issue #36): three levels of real tiles in wrapping canvases, sampled
+  // The orthophoto clipmap (web/ortho-clipmap.js, issue #36): four levels of real tiles in one texture's layers, sampled
   // by plan position in FRAG (roofs) and TERRAIN_FRAG (ground). uClipOn stays 0 until the tiles are there and the look
   // is Foto, so every other look and every city without tiles draws exactly what it did before (the sampled means).
-  uClip0: { value: null }, uClip1: { value: null }, uClip2: { value: null },
-  uClipC0: { value: new THREE.Vector2() }, uClipC1: { value: new THREE.Vector2() }, uClipC2: { value: new THREE.Vector2() },
-  uClipS0: { value: 1 }, uClipS1: { value: 1 }, uClipS2: { value: 1 },
-  uClipOn: { value: 0 },
+  uClip: { value: null }, uClipAt: { value: CLIP_LEVELS.map(() => new THREE.Vector3()) }, uClipTrue: { value: new THREE.Vector4() },
+  uClipOn: { value: 0 }, uClipLand: { value: 1 },
   uFaint: { value: 0.13 },                         // today's city during a story: its opacity (setFaint)
   uFaintColor: { value: col(THEME.ui['--ink']) },
   // The weather (web/weather.js makeWeather sets them; WEATHER_GLSL and WAVE_GLSL read them): how far snow lies and
@@ -772,6 +828,8 @@ const uniforms = {
   // the poster's frame only (drawShot), where drifts would print as blotches of two inks.
   uSnow: { value: 0 }, uWet: { value: 0 }, uSnowInk: { value: col(snowInk(THEME)) }, uSnowEven: { value: 0 },
   uWave: { value: 0 }, uRipple: { value: 1 },
+  // The real look (web/real.js, web/walls.js): plaster, stone and glass under one sun with one sky and true shadows.
+  ...realUniforms(THREE), ...wallUniforms(), ...carpetUniforms(THREE),
 };
 
 // The terrain grid's uniforms: every shader stage that reads the grid includes this once, before TERRAIN_GLSL,
@@ -873,7 +931,10 @@ const WAVE_GLSL = /* glsl */`
 `;
 
 const VERT = /* glsl */`
+  uniform float uReal;
+  uniform vec3 uGone;
   in float bld;
+  in float wall;         // half-signed length of this vertex's wall in decimetres: -L at its left end, +L at its right
   uniform sampler2D uAttr;
   uniform float uYear, uYearFrom, uMode, uHover, uSelected, uForce, uBlind, uNow, uBorn, uPlaying, uRise, uLayerAt;
   uniform vec3 uPalette[${periods.length}];
@@ -886,6 +947,7 @@ const VERT = /* glsl */`
   ${GRID_GLSL}
   ${TERRAIN_GLSL}
   ${ERA_GLSL}
+  ${FALL_GLSL}
   out vec3 vColor;
   out vec3 vWorld;
   out float vRel;        // metres above the building's own base (its foot and hatch use this, not world height)
@@ -895,6 +957,14 @@ const VERT = /* glsl */`
   flat out float vHatch; // 1: the fragment shader hatches this building in vHatchInk ("Year unknown")
   flat out float vStipple; // 1: BOUND, its own pattern (not the unknown hatch)
   flat out float vLit;   // 1 hovered or selected, -1 the quest's red building, else 0: what snow on its roof does (FRAG)
+  // The real look's wall (web/walls.js): metres along it, its length, its height and its type. The flat ones take the
+  // triangle's last vertex, which web/worker.js always puts on the wall's top edge.
+  out float vWallS, vFoot;   // vFoot: where the street meets the wall here, metres from the building's own ground
+  flat out vec4 vWall;
+  flat out float vPaint;   // the colour a photograph shows (web/walls.js PAINT)
+  flat out float vFresh;   // 1 just landed in the film, 0 a moment later: it lands in its period's colour, then is itself
+  out vec3 vEye;           // from the eye: small numbers near it, so the wall's own direction reads clean
+  ${STYLE_GLSL}
 
   // 1 floor to 40 and more on a log scale, through the look's four colours (uFloors; the legend draws the same).
   vec3 floorsRamp(float f) {
@@ -924,7 +994,7 @@ const VERT = /* glsl */`
     vHatch = 0.0;
     vStipple = 0.0;
     vec3 h = uHatchInk;
-    float seed = fract(sin(a.w * 12.9898) * 43758.5453);
+    float seed = seedOf(a.w);
     // Estimated years (3 AREA, 4 ESTIMATE, 6 PERIOD; web/count.js EST_FLAGS) are drawn in estimate style below.
     bool est = yflag == 3 || yflag == 4 || yflag == 6;
     bool bounded = yflag == 8;
@@ -935,10 +1005,16 @@ const VERT = /* glsl */`
     // The legend's switch hides the estimated years in the period view: moved off screen like a masked period, so a
     // hidden one cannot be picked either.
     if (uMode < 0.5 && est && uHideEst > 0.5) vis = 0.0;
-    float g = clamp((uYear - year + 1.0) / uRise, 0.0, 1.0);
-    g = g * g * (3.0 - 2.0 * g);
+    float turn = (uYear - year + 1.0) / uRise, g = clamp(turn, 0.0, 1.0);
+    bool last = yflag == 7 && uLast.z > 0.5;
+    if (last) { turn = waved((modelMatrix * vec4(position, 1.0)).xz, seed, uShowUnknown); vis = turn > 0.0 ? 1.0 : 0.0; }
     // The building picked from search stands whatever the timeline, a period shown alone or a switch says.
     if (abs(a.w - uForce) < 0.5) { vis = 1.0; g = 1.0; }
+    bool gone = abs(a.w - uGone.x) < 0.5;
+    #ifndef PICK
+      gone = gone || abs(a.w - uGone.y) < 0.5 || abs(a.w - uGone.z) < 0.5;       // a click still finds the block a church's model stands for
+    #endif
+    if (uReal > 0.5 && gone) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
     #ifdef FAINT
       // During a story (web/scene-player.js): only what the story's year hides (built later, or "Year unknown"), at
       // full height, as today's city drawn faint and flat (FRAG).
@@ -948,20 +1024,23 @@ const VERT = /* glsl */`
       if (g <= 0.003 || vis <= 0.003) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
     #endif
 
-    // Entrances, only while the film plays and while tiles load: a building drops in from its own side of the
-    // sky, the same side every time (seeded by its id). Filters and scrubbing change the dated city at once.
+    // Entrances, only while the film plays and while tiles load: a building falls into its place (web/fall.js), leaning a
+    // little, always to the same side (seeded by its id). Filters and scrubbing change the dated city at once.
     vec3 p = position;
     if (yflag == 7 && vis < 1.0) { float q = vis - 1.0; p.y *= 1.0 + 2.70158 * q * q * q + 1.70158 * q * q; }
-    float arrive = clamp((uNow - uBorn) / 0.9 - seed * 0.35, 0.0, 1.0);
-    float fly = 1.0 - arrive;
-    if (uPlaying > 0.5) fly = max(fly, 1.0 - g);
-    if (fly > 0.0) {
-      float e = fly * fly * fly;
-      float ang = seed * 6.2831853;
-      // positions are in decimetres: a few hundred metres sideways and up
-      p += vec3(cos(ang), 0.0, sin(ang)) * (1800.0 + 1600.0 * fract(seed * 7.13)) * e;
-      p.y += (2600.0 + 2400.0 * fract(seed * 3.71)) * e;
+    float down = min(1.0, (uNow - uBorn) / 0.9 - seed * 0.35);
+    if ((uPlaying > 0.5 && yflag != 7) || last) down = min(down, turn);
+    #ifdef FAINT
+      down = 1.0;
+    #endif
+    float above = 0.0;       // metres still to fall
+    if (down < 1.0) {
+      vec2 f = falling(max(down, 0.0), fract(seed * 3.71));
+      above = f.x;
+      p.y *= f.y;
+      p.xz += vec2(cos(seed * 6.2831853), sin(seed * 6.2831853)) * p.y * min(0.10, above * 0.0011);
     }
+    vFresh = uPlaying > 0.5 && yflag != 7 ? 1.0 - smoothstep(1.1, 3.4, turn) : 0.0;
     vec3 c;
     if (uMode < 0.5) {
       c = uPalette[period];
@@ -1018,6 +1097,11 @@ const VERT = /* glsl */`
     // where the ground dips between two corners; the skirt flies in with the building. Positions are decimetres.
     float lift = groundDm * uRelief;
     vRel = p.y * 0.1;
+    vWallS = wall * 0.1;
+    vWall = vec4(abs(wall) * 0.1, position.y * 0.1, styleOf(yflag == 7 ? 0.0 : year, position.y * 0.1,
+      length((modelMatrix * vec4(position, 1.0)).xz), fract(seed * 3.77)), texelFetch(uAttr, tc + ivec2(2, 0), 0).z);
+    vPaint = texelFetch(uAttr, tc + ivec2(2, 0), 0).w;
+    vFoot = uReal > 0.0 && wall != 0.0 && uRelief > 0.0 ? hEff((modelMatrix * vec4(position, 1.0)).xz) - lift * 0.1 : 0.0;
     if (position.y == 0.0 && uRelief > 0.0) {
       vec2 xz = (modelMatrix * vec4(position, 1.0)).xz;
       float skirt = min(hEff(xz) * 10.0 - lift, 0.0) - 20.0 - 5.0 * hRange(xz);
@@ -1026,24 +1110,32 @@ const VERT = /* glsl */`
     }
     p.y += lift;
     vec4 w = modelMatrix * vec4(p, 1.0);
+    w.y += above;
     vWorld = w.xyz;
-    gl_Position = projectionMatrix * viewMatrix * w;
+    vEye = w.xyz - cameraPosition;
+    vec4 mv = viewMatrix * w;
+    // Two footprints often share a wall to the centimetre, and two facades in one plane flicker. Each wall steps towards
+    // the eye along its own sight line by a hair of its own, which moves nothing on the screen (not in the sun's view).
+    if (uReal > 0.0 && wall != 0.0 && projectionMatrix[3][3] < 0.5) {
+      float hair = fract(seed * 11.3 + abs(wall) * 0.0137);
+      mv.xyz *= 1.0 - hair * (0.03 / max(length(mv.xyz), 1.0) + 0.0004);
+    }
+    gl_Position = projectionMatrix * mv;
   }
 `;
 
-// #24: the city's height field casts shadows on every lit surface, not just on the ground. The roof
-// has to clear its own height before a blocker counts; walls keep a metre of numerical ground clearance.
+// #24: the hills cast shadows on every lit surface, not just on the ground; the houses' own are the shadow map's.
 const SHADOW_GLSL = /* glsl */`
+  ${SHADOWMAP_GLSL}
   uniform sampler2D uHgt;
   uniform vec2 uHgtN, uHgtO;
   uniform float uHgtCell, uHgtOn;
-  float cityHeight(vec2 xz) {
+  float hillAt(vec2 xz) {
     vec2 uv = (xz - uHgtO) / (uHgtCell * uHgtN);
     if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return -500.0;
-    vec4 s = texture(uHgt, uv);
-    return (s.r * 65280.0 + s.g * 255.0) * 0.1;
+    return texture(uHgt, uv).r;
   }
-  float sunShadow(vec3 p) {
+  float fieldShadow(vec3 p) {
     if (uHgtOn < 0.5 || uNight > 0.5) return 1.0;
     float horizontal = length(uSun.xz);
     if (horizontal < 0.06) return 1.0;
@@ -1051,10 +1143,16 @@ const SHADOW_GLSL = /* glsl */`
     float rise = uSun.y / horizontal;
     float t = 10.0;
     for (int i = 0; i < 20; i++) {
-      if (cityHeight(p.xz + dir * t) > p.y + t * rise + 1.5) return 0.0;
+      if (hillAt(p.xz + dir * t) > p.y + t * rise + 1.5) return 0.0;
       t += 14.0 + float(i) * 6.0;
     }
     return 1.0;
+  }
+  // The sun that reaches p on a surface facing n: the true shadow map near the eye, the height field past its edge.
+  float sunShadow(vec3 p, vec3 n) {
+    if (uNight > 0.5) { unlit(p, n); return 1.0; }       // no sun, but the lamps
+    vec2 m = mapShadow(p, n);
+    return m.y > 0.999 ? m.x : mix(fieldShadow(p), m.x, m.y);
   }
 `;
 
@@ -1092,6 +1190,14 @@ const FRAG = /* glsl */`
   ${DISPLAY_FOG_GLSL}
   ${FACADE_GLSL}
   ${SKIN_GLSL}
+  ${REAL_GLSL}
+  ${WALLS_GLSL}
+  ${OPEN_GLSL}
+  in float vWallS, vFoot;
+  flat in vec4 vWall;
+  flat in float vPaint;
+  flat in float vFresh;
+  in vec3 vEye;
   in vec3 vColor;
   in vec3 vWorld;
   in float vRel;
@@ -1118,7 +1224,7 @@ const FRAG = /* glsl */`
       #include <colorspace_fragment>
     #else
       // n faces the camera (screen-space derivatives), so on every wall seen from outside it is the outward normal.
-      vec3 n = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
+      vec3 n = normalize(cross(dFdx(vEye), dFdy(vEye)));
       float d = length(vWorld - cameraPosition);
       // "Year unknown" on a hatched look: diagonal stripes fixed in the world (metres), ${HATCH_M} m apart. Roofs
       // take them from x - z (diagonal on screen from the hero view); walls from the distance along the wall plus
@@ -1136,6 +1242,13 @@ const FRAG = /* glsl */`
       float fade = smoothstep(3.0, 6.0, 2.0 / fw) * (1.0 - smoothstep(2600.0, 3600.0, d));
       // BOUND: its own fine screen-space stipple. This is neither the estimate darkening nor unknown hatching.
       float stipple = 1.0 - smoothstep(0.16, 0.27, length(fract(gl_FragCoord.xy / 6.0) - 0.5));
+      float uxWall = dot(vWorld.xz, along);
+      vec2 cellPx = vec2(fwidth(uxWall), fwidth(vRel)) + 1e-5;
+      float sunlit = sunShadow(vWorld, n);
+      vec2 planX = dFdx(vWorld.xz), planY = dFdy(vWorld.xz);      // for the photograph (orthoAt), measured outside any branch
+      vec3 c = vec3(0.0);
+      // The look by year, worked out only where it shows: in the real look alone it would cost as much as the wall does.
+      if (uReal < 1.0 || vFresh > 0.0) {
       vec3 base = mix(mix(vColor, vHatchInk, vHatch * mix(0.250000, line, fade)), vHatchInk, vStipple * stipple * 0.5);
       // The skin (#33, web/facade.js): windows, a plinth and a little plaster grain on the walls, in metres along the
       // wall and above its own foot, so they are the same real size on every building. No texture: a grid, softened by
@@ -1144,8 +1257,6 @@ const FRAG = /* glsl */`
       // proportions come from the building's era: 19c bays stand close and tall, the socialist blocks run in bands, the
       // last thirty years glaze wide. The pixel's size in metres is measured here, outside any branch (a derivative
       // inside one is undefined), for every fragment.
-      float uxWall = dot(vWorld.xz, along);
-      vec2 cellPx = vec2(fwidth(uxWall), fwidth(vRel)) + 1e-5;
       if (roof < 0.5) {
         float skin = facadeSkin(max(cellPx.x, cellPx.y) / 3.3, d);
         if (skin > 0.0) base = mix(base, eraFacade(base, uxWall, vRel, vGid, d, uNight, vEra, cellPx), skin);
@@ -1160,7 +1271,8 @@ const FRAG = /* glsl */`
       if (uFoto > 0.5 && roof > 0.5) {
         vec4 pc = texelFetch(uRoof, ivec2(int(vGid) % 512, int(vGid) / 512), 0);
         if (uClipOn > 0.5) {
-          vec4 ph = orthoAt(vWorld.xz);
+          vec4 ph = orthoAt(vWorld.xz, planX, planY);
+          ph.a *= roofTrue(vWorld.xz, vRel);
           pc = mix(pc, vec4(ph.rgb, 1.0), ph.a);
         }
         if (pc.a > 0.0) {
@@ -1180,7 +1292,7 @@ const FRAG = /* glsl */`
       // The shared light (LIGHT_GLSL) and city shadows (SHADOW_GLSL): warm sun, cool sky, every surface occluded.
       // The foot darkens the first 12 m above the building's own base, and the skirt under it.
       float foot = mix(0.82, 1.0, clamp(vRel / 12.0, 0.0, 1.0));
-      vec3 c = base * lighting(n, sunShadow(vWorld)) * foot;
+      c = base * lighting(n, sunlit) * foot;
       // The weather (WEATHER_GLSL) on the roofs, the walls keeping their colour: darker in the rain; in the snow white in
       // drifts, at most SNOW.roof of the way. A hovered or selected roof's snow takes the same tint as the building
       // (vLit 1), so the hover reads on a snowy roof as on a wall; the quest's red building stays red (vLit -1).
@@ -1190,19 +1302,58 @@ const FRAG = /* glsl */`
         float lie = uSnow * ${glf(SNOW.roof)} * flatTop * step(-0.5, vLit) * mix(${glf(SNOW.patch)}, 1.0, drift(vWorld.xz));
         c = mix(c, mix(uSnowInk, uHoverTo, 0.35 * max(vLit, 0.0)), lie);
       }
+      }
+      // The real look: the same wall in plaster and glass, the same roof in clay, under the light over Zagreb now.
+      float wallAt = 0.5 * (vWallS + vWall.x);
+      vec2 wallPx = vec2(fwidth(wallAt), fwidth(vRel)) + 1e-5;
+      if (uReal > 0.0) {
+        vec3 eye = vEye, r;
+        // A dome's flank and a mansard are roof too, however steep: only what a wall was hung for, or stands upright, is wall.
+        if (openKind(vWall.xy, vWall.w)) {
+          r = realOpen(vec2(vWall.x, vWallS), vec2(vWall.w, vPaint), vWorld, vRel, n, vGid, sunlit, d);
+          r *= 1.0 - 0.25 * uWet * roof;
+          if (uSnow > 0.0) r = mix(r, vec3(0.86, 0.89, 0.94) * realLight(n, sunlit, 1.0), uSnow * smoothstep(0.55, 0.85, n.y) * mix(0.55, 1.0, drift(vWorld.xz)));
+        } else if (roof > 0.5 || (vWall.x == 0.0 && n.y > 0.05)) {
+          vec4 photo = uFoto > 0.5 ? texelFetch(uRoof, ivec2(int(vGid) % 512, int(vGid) / 512), 0) : vec4(0.0);
+          // From the air it is the roof itself, chimneys and skylights and all; near by, tiles to the photograph's colour.
+          vec4 seen = vec4(0.0);
+          if (uFoto > 0.5 && uClipOn > 0.5) {
+            seen = orthoAt(vWorld.xz, planX, planY);
+            seen.a *= roofTrue(vWorld.xz, vRel) * smoothstep(0.18, 0.42, n.y) * smoothstep(50.0, 300.0, d);
+          }
+          r = realRoof(photo.rgb, photo.a > 0.0, seen, vWorld, n, vGid, vWall.w, d, sunlit, wallPx);
+          r *= 1.0 - 0.35 * uWet;
+          if (uSnow > 0.0) r = mix(r, vec3(0.86, 0.89, 0.94) * realLight(n, sunlit, 1.0), uSnow * smoothstep(0.55, 0.85, n.y) * mix(0.55, 1.0, drift(vWorld.xz)));
+        } else {
+          n = normalize(vec3(n.x, 0.0, n.z));   // every wall is upright
+          r = realWall(wallAt, vWall.x, vRel, vFoot, vWall.y, vGid, vWall.z, vec2(vWall.w, vPaint), n, eye, sunlit, wallPx);
+        }
+        if (vLit > 0.5) r = mix(r, uHoverTo * 0.8 + 0.12, 0.35);
+        r = mix(r, c * 1.15, 0.7 * vFresh);
+        r = mix(skyLin(normalize(vec3(eye.x, 0.0, eye.z))), aerial(r, eye), mix(1.0, fadeAt(vWorld.xz), uEdgeBuildings));
+        c = mix(c, r, uReal);
+      }
       outColor = vec4(c, 1.0);
       // #24: filmic output, the renderer's own curve; GLSL3 names its out, so the chunks' gl_FragColor is this one.
       #define gl_FragColor outColor
       #include <tonemapping_fragment>
       #include <colorspace_fragment>
       // Only the material takes the night tint. The dimmed sRGB background must not be darkened again.
-      outColor.rgb = mix(outColor.rgb, outColor.rgb * vec3(0.30, 0.36, 0.56), uNight);
-      // The background is unlit sRGB. Join it here, not in the pre-film working colour.
-      outColor.rgb = displayFog(outColor.rgb, d, mix(1.0, fadeAt(vWorld.xz), uEdgeBuildings));
+      outColor.rgb = mix(outColor.rgb, outColor.rgb * vec3(0.30, 0.36, 0.56), uNight * (1.0 - uReal));
+      // The background is unlit sRGB. Join it here, not in the pre-film working colour. The real look joined its own air.
+      outColor.rgb = mix(displayFog(outColor.rgb, d, mix(1.0, fadeAt(vWorld.xz), uEdgeBuildings)), outColor.rgb, uReal);
     #endif
   }
 `;
 
+// The tile as the sun sees it: the same vertices, so a building the timeline hides casts no shadow either.
+function makeDepthMaterial(tex, born) {
+  return new THREE.ShaderMaterial({
+    glslVersion: THREE.GLSL3, uniforms: { ...uniforms, uAttr: { value: tex }, uBorn: born }, vertexShader: VERT,
+    fragmentShader: 'precision mediump float; out vec4 c; void main() { c = vec4(1.0); }',
+    side: THREE.FrontSide, polygonOffset: true, polygonOffsetFactor: 1.5, polygonOffsetUnits: 4,
+  });
+}
 // faint: 'depth' or 'colour', the two passes of today's city drawn faint during a story: the nearest surface's depth
 // first, then its colour over it, so each pixel is tinted once however many walls lie behind it.
 function makeMaterial(tex, pick, born, faint = null) {
@@ -1216,6 +1367,34 @@ function makeMaterial(tex, pick, born, faint = null) {
     ...(faint && { transparent: true, depthWrite: faint === 'depth', colorWrite: faint === 'colour' }),
   });
 }
+// The houses' shader is the largest on the page. The driver starts on it now, off the main thread where it can, while the
+// first houses are still on the line; the picture that needs it then finds it ready instead of stopping the page.
+const PARALLEL = !!renderer.getContext().getExtension('KHR_parallel_shader_compile');   // without it nothing is gained by starting early
+// Everything under root compiled off the main thread, all of it at once; whoever adds root to the scene awaits this, or
+// the first picture with it stops the page once for each program. passes: 'screen', 'map' (drawn into the sky's and the
+// shadows' maps or the pick pass, where three.js wants the same source as a second program) or 'both'. Never longer than
+// `most`: a slow driver gets its pause.
+const aside = new THREE.WebGLRenderTarget(1, 1);
+function compiled(root, passes = 'screen', most = 6000) {
+  if (!PARALLEL) return Promise.resolve();
+  const old = renderer.getRenderTarget(), work = [];
+  for (const target of passes === 'both' ? [null, aside] : [passes === 'map' ? aside : null]) {
+    renderer.setRenderTarget(target);
+    work.push(renderer.compileAsync(root, camera, scene).catch(e => console.warn('[shaders] compiled with their first picture instead', e)));
+  }
+  renderer.setRenderTarget(old);
+  return Promise.race([Promise.all(work), new Promise(go => setTimeout(go, most))]);
+}
+// Materials nothing wears yet: they stay, so that whatever comes with the same source finds its program made.
+const stages = [];
+function stageOf(materials) {
+  const corner = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3)), stage = new THREE.Scene();
+  for (const m of materials) stage.add(new THREE.Mesh(corner, m));
+  stages.push(stage);
+  return stage;
+}
+let housesReady = !PARALLEL;
+if (PARALLEL) compiled(stageOf([makeMaterial(new THREE.DataTexture(new Uint8Array(4), 1, 1), false, { value: null })]), 'screen', 60000).then(() => { housesReady = true; });
 // Today's city, faint, under a story (scene-player.js opts.faint): uniforms.uFaint (13%) of the look's ink. Each tile carries
 // the two passes as children, hidden outside a story and in the pick pass, so they are never hovered or clicked.
 const faints = [];
@@ -1232,10 +1411,11 @@ function setFaint(on) {
 // picked buildings come first. Off during a quest (a year riddle must not print its answer) and a story.
 function makeRoofYearsLayer() {
   roofYears = makeRoofYears(THREE, { attrs, stride: config.attrStride, count: config.stats.buildings, camera, renderer, uniforms,
-    textOf: g => { const b = building(g); return b.yflag === YFLAG.UNKNOWN || b.yflag === YFLAG.PERIOD ? '' : yearLine(b, '', T); },
+    textOf: g => { const b = building(g); return b.yflag === YFLAG.UNKNOWN || b.yflag === YFLAG.PERIOD ? '' : boundClass(b) ? T(`roof.bound.${boundClass(b)}`) : yearLine(b, '', T); },
     hidden: g => g !== forcedGid && hiddenByMap(building(g)),
     blocked: () => uniforms.uBlind.value > 0 || (!!quest && !questEl.hidden) || faintOn || document.body.classList.contains('scene-on'),
-    priority: () => [pinnedGid, forcedGid], theme: () => THEME, font: () => FONT, fontReady: () => fontReady });
+    priority: () => [pinnedGid, forcedGid], theme: () => THEME, font: () => FONT, fontReady: () => fontReady,
+    quiet: () => realWant > 0.5 && !film?.open, floor: surfaceAt });
   roofYears.setOn(roofYearsOn);
   roofYears.retheme();
   scene.add(roofYears.group);
@@ -1249,15 +1429,21 @@ function setRoofYears(v) {
 }
 // The attributes, at last (2.85 MB): behind mapRevealed, so the loader does not wait for them. Then their three
 // readers: a picked building's card, the years on the roofs, the timeline's count.
+// Asked for as soon as the terrain is off the line (loadTerrain) and once: a building can be pressed from the first
+// moment, and its card has nothing to say before this file is in.
+let attrsAsked = null;
+const askAttrs = () => (attrsAsked ??= loadAttrs());
 async function loadAttrs() {
   performance.mark('attrs-start');
   attrs = new DataView(await fetchGz(`${DATA}attrs.bin.gz`));
+  if (seenLooks) dressTiles();
   attrTally = tallyFromAttrs(attrs, config.stats.buildings, config.attrStride,
     { periods: config.periods, yearMin: config.yearMin, yearMax: config.yearMax });
   makeRoofYearsLayer();
   for (const s of plaqueGroup.children) s.userData.h = readAttrs(attrs, s.userData.gid, config.attrStride).height || 0;
   drawHist();
   syncLegendCounts();
+  if (pinSoon) pinCard(...pinSoon);
   performance.measure('attrs', 'attrs-start');
 }
 // ---------- Monuments ----------
@@ -1269,8 +1455,12 @@ async function loadMonuments() {
   monuments = makeMonuments(THREE, { list, uniforms, surfaceAt, camera, renderer, look: () => THEME_NAME, yearMax: config.yearMax,
     streets: { nearestStreet: (x, z) => roads?.nearestStreet?.(x, z) } });
   monuments.setOn(monumentsOn);
+  if (trg) monuments.cede(trg.stands);
+  if (column) monuments.cede([COLUMN.id], COLUMN.tall);
   monuments.place();
+  await compiled(monuments.group);
   scene.add(monuments.group);
+  arrive(300);
   switcher.markLayers();
 }
 // Registration is grouped near the reveal gate, after every loader has been declared.
@@ -1305,38 +1495,13 @@ function setSunModeDirection(mode) {
 }
 setSunModeDirection(SUN_MODE);
 
-// gzip in transit, inflated in the browser: 12.8 MB of uint16 becomes 4.9 MB over the wire and 0.23 MB of mask
-// becomes 231 KB (pipeline/s08_zagreb_height.py, s07_zagreb_veg.py). DecompressionStream, no library.
-async function gunzip(buf) {
-  return new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+// The gardens between the houses (web/canopy.js) are read from four things that come in at different times.
+const landIn = { photo: null };
+function plantGardens() {
+  if (!veg || !roads?.ways || !landIn.photo) return;
+  veg.gardens({ photo: landIn.photo, ways: roads.ways, pts: roads.points });
+  arrive(300);
 }
-
-// The city's height field (pipeline/s08_zagreb_height.py), for the sun's shadows: the tallest thing in each 16 m cell,
-// the ground or a roof. Two bytes per cell, nearest sampled: exact at a cell's edge, which is all a shadow walk needs.
-async function loadCityHeight() {
-  const [meta, buf] = await Promise.all([
-    getJson(`${DATA}city_height.json`),
-    fetch(`${DATA}city_height.bin.gz`).then(r => r.arrayBuffer()).then(gunzip),
-  ]);
-  const dm = new Uint16Array(buf);                       // decimetres, little endian
-  const rgba = new Uint8Array(dm.length * 4);
-  for (let i = 0, o = 0; i < dm.length; i++, o += 4) {
-    rgba[o] = dm[i] >> 8;
-    rgba[o + 1] = dm[i] & 255;
-    rgba[o + 3] = 255;
-  }
-  const texture = new THREE.DataTexture(rgba, meta.w, meta.h, THREE.RGBAFormat, THREE.UnsignedByteType);
-  texture.minFilter = texture.magFilter = THREE.NearestFilter;
-  texture.needsUpdate = true;
-  uniforms.uHgt.value = texture;
-  uniforms.uHgtN.value.set(meta.w, meta.h);
-  uniforms.uHgtO.value.set(meta.x0, meta.z0);
-  uniforms.uHgtCell.value = meta.cell;
-  uniforms.uHgtOn.value = QUERY.get('shadows') === '0' ? 0 : 1;
-  sunState.height = meta;
-}
-
-
 
 // The sun's mode: golden (a fixed golden hour, 38° up, azimuth 225° — the default city most visitors see), live (the
 // moment they arrive, refreshed every minute), day (noon on the current date) or night (the sun down, the city lit
@@ -1364,7 +1529,7 @@ function applySunMode(mode = sunMode) {
   syncVegNight();        // the trees are unlit too: without this they would glow at night
   // The sky goes with the mode (skyNow reads uNight and applySky carries it to the clear colour and the fog). Both are
   // defined further down the file, so the call is guarded and the first look switch settles it.
-  try { applySky(); applyNightSky(night); } catch { /* defined further down: the first look switch settles it */ }
+  try { applySky(); applyNightSky(night); syncDaylight(); } catch { /* defined further down: the first look switch settles it */ }
   if (sunButton) {
     sunButton.classList.toggle('night', night);
     sunButton.firstChild.textContent = night ? '☾' : '☀';
@@ -1416,47 +1581,21 @@ let factsOn = true;      // the discs, on by default; the Look panel's switch re
 async function loadFacts() {
   const list = await getJson('data/facts.json');
   if (!Array.isArray(list) || !list.length) return;
-  facts = makeFacts({ THREE, list, surfaceAt, camera, renderer });
+  facts = makeFacts({ THREE, list, surfaceAt, camera, renderer, quiet: () => realWant > 0.5 });
   facts.setYear(uniforms.uYear.value);
   scene.add(facts.group);
 }
 
 // ---------- The funicular ----------
 // The city model has no railway, so the shortest public funicular in the world was invisible on a map that names it.
-// Its two tracks are mapped in OpenStreetMap (scripts/build_funicular.py bakes them on the terrain's height) and one
-// car stands at each end. Drawn as thin dark lines with two small boxes: a mark at this scale, not a model.
+// web/funicular.js draws it, tracks and cars in one mesh.
 async function loadFunicular() {
-  const f = await getJson('data/funicular.json');
-  const group = new THREE.Group();
-  group.name = 'funicular';
-  // The track as a narrow ribbon rather than a one-pixel line: a line holds at any distance but vanishes at the range a
-  // visitor actually looks from, and the whole point is that the funicular is now visible.
-  const railMat = new THREE.MeshBasicMaterial({ color: 0x3a362f, side: THREE.DoubleSide });
-  const HALF_W = 1.1;
-  for (const track of f.tracks) {
-    const verts = [];
-    for (let i = 0; i < track.length - 1; i++) {
-      const [x1, y1, z1] = track[i], [x2, y2, z2] = track[i + 1];
-      const dx = x2 - x1, dz = z2 - z1;
-      const len = Math.hypot(dx, dz) || 1;
-      const nx = (-dz / len) * HALF_W, nz = (dx / len) * HALF_W;
-      const a = [x1 + nx, y1 + 0.3, z1 + nz], b = [x1 - nx, y1 + 0.3, z1 - nz];
-      const c = [x2 + nx, y2 + 0.3, z2 + nz], d = [x2 - nx, y2 + 0.3, z2 - nz];
-      verts.push(...a, ...b, ...c, ...b, ...d, ...c);
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
-    geo.computeVertexNormals();
-    group.add(new THREE.Mesh(geo, railMat));
-  }
-  const car = new THREE.BoxGeometry(2.0, 2.4, 2.6);
-  const carMat = new THREE.MeshBasicMaterial({ color: 0x8c2f22 });
-  for (const [x, y, z] of f.cabins) {
-    const m = new THREE.Mesh(car, carMat);
-    m.position.set(x, y + 1.5, z);
-    group.add(m);
-  }
-  scene.add(group);
+  const { position, color } = funicularMesh(await getJson('data/funicular.json')), geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(position, 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(color, 3));
+  const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+  mesh.name = 'funicular';
+  scene.add(mesh);
 }
 
 
@@ -1553,20 +1692,30 @@ function setMonuments(v) {
 
 // ---------- Tiles ----------
 const meshes = [];
+let seenLooks = null;  // what is known of single buildings' looks (web/walls.js), once the real look has asked for it
+const cafeTables = [];   // the tables under the awnings (web/openings.js), as the tiles bring them
 const tileMsgs = [];   // the tiles' messages, for the roof years: built when the attributes land, they need them all
 let loaded = 0;
 const progressEl = document.getElementById('progress');
 const pool = Array.from({ length: WORKERS }, () => new Worker(new URL('worker.js', import.meta.url), { type: 'module' }));
 
+// Floats 10 and 11 of every building in a tile: what is known of its looks and of its storeys, as far as it has come.
+function dressTile(data, nB) {
+  if (seenLooks) markLooks(data, nB, seenLooks, ATTR_FLOATS);
+  if (attrs) markStoreys(data, nB, gid => { const a = readAttrs(attrs, gid, config.attrStride); return a.fsrc === 0 ? a : null; }, ATTR_FLOATS);
+}
+const dressTiles = () => { for (const m of meshes) { const t = m.material.uniforms?.uAttr?.value; if (t && m.userData.nB) { dressTile(t.image.data, m.userData.nB); t.needsUpdate = true; } } invalidate(300); };
 function addTile(m) {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(m.pos, 3));
   g.setAttribute('bld', new THREE.BufferAttribute(m.bld, 1));
+  g.setAttribute('wall', new THREE.BufferAttribute(m.wall, 1));
   g.setIndex(new THREE.BufferAttribute(m.idx, 1));
   const rows = Math.ceil(m.nB / ATTR_W);
   const data = new Float32Array(ATTR_W * ATTR_FLOATS * rows);
   data.set(m.attr);
   if (photoGids) markPhotos(data, m.nB, photoGids, ATTR_FLOATS);
+  dressTile(data, m.nB);
   const tex = new THREE.DataTexture(data, ATTR_W * ATTR_FLOATS / 4, rows, THREE.RGBAFormat, THREE.FloatType);
   tex.needsUpdate = true;
   // Bounds that hold the shader's lift and skirts at the most relief the viewer offers (web/bounds.js): three.js's own
@@ -1574,9 +1723,10 @@ function addTile(m) {
   liftBounds(g, m, config.terrain);
   const born = { value: performance.now() / 1000 };
   const mesh = new THREE.Mesh(g, makeMaterial(tex, false, born));
-  mesh.userData = { draw: mesh.material, pick: makeMaterial(tex, true, born), attr: m.attr, nB: m.nB };   // attr, nB: the pick's outline
+  mesh.userData = { draw: mesh.material, pick: makeMaterial(tex, true, born), depth: makeDepthMaterial(tex, born), attr: m.attr, nB: m.nB };   // attr, nB: the pick's outline
   mesh.layers.set(1);   // the pick pass renders layer 1 only (#23); the story's faints stay on 0 with everyone else
-  invalidate(1300);     // the tile's drop-in weighs in at about a second: frames until the dust settles (#23)
+  mesh.layers.enable(STILL_LAYER); mesh.layers.enable(HOUSE_LAYER); mesh.layers.enable(SOLID_LAYER);   // it casts a shadow (web/real.js), and nobody walks through it (web/street.js)
+  arrive(1300);     // the tile's drop-in weighs in at about a second: frames until the dust settles (#23)
   mesh.scale.setScalar(0.1);
   mesh.position.set(m.origin[0], 0, m.origin[1]);
   if (m.flatIdx) {
@@ -1585,11 +1735,13 @@ function addTile(m) {
     const fg = new THREE.BufferGeometry();
     fg.setAttribute('position', g.attributes.position);
     fg.setAttribute('bld', g.attributes.bld);
+    fg.setAttribute('wall', g.attributes.wall);
     fg.setIndex(new THREE.BufferAttribute(m.flatIdx, 1));
     liftBounds(fg, m, config.terrain);
     const flat = new THREE.Mesh(fg, mesh.material);
-    flat.userData = { draw: mesh.material, pick: mesh.userData.pick, flat: true };
+    flat.userData = { draw: mesh.material, pick: mesh.userData.pick, depth: mesh.userData.depth, flat: true };
     flat.layers.set(1);
+    flat.layers.enable(STILL_LAYER); flat.layers.enable(HOUSE_LAYER); flat.layers.enable(SOLID_LAYER);
     flat.scale.setScalar(0.1);
     flat.position.copy(mesh.position);
     flat.visible = false;
@@ -1607,6 +1759,7 @@ function addTile(m) {
   scene.add(mesh);
   meshes.push(mesh);
   roofYears?.addTile(m);
+  if (m.tables) cafeTables.push(m.tables);
   tileMsgs.push(m);
 }
 
@@ -1666,7 +1819,7 @@ const revealAt = (() => {
   const first = new Set(config.packs.slice(0, k).map(packName));
   return config.tiles.filter(t => first.has(packOf(t))).length;
 })();
-let mapRevealed = false;
+let mapRevealed = false, openedAt = 0;
 // What the wait costs, and what it does not: until the map opens, a lane takes only the reveal packs' tiles, so the
 // periphery's packs are not on the wire before the first frame. The rest of the city starts at the reveal (below).
 const queue = config.tiles.filter(t => revealNames.has(packOf(t)));
@@ -1688,8 +1841,10 @@ function fetchRestPacks() {
   }
 }
 fetchPack(packName(config.packs[0]));
+const streetsTold = streetsIn.then(doc => { if (doc) for (const w of pool) w.postMessage({ streets: { open: doc.open, gone: doc.gone, arches: doc.arches } }); });
 for (const w of pool) {
   const next = async () => {
+    await streetsTold;
     const t = queue.shift() ?? (mapRevealed ? restQueue.shift() : undefined);
     if (!t) return;
     try {
@@ -1704,8 +1859,11 @@ for (const w of pool) {
     loaded++;
     if (!mapRevealed && loaded >= revealAt && !failedId) {   // a failure stays
       mapRevealed = true;
+      openedAt = frame;
+      invalidate(900);
       document.getElementById('loading').hidden = true;
-      afterReveal.release();
+      const rest = afterReveal.release();
+      rest.then(() => { settled = true; });
       startMapUpdates();
       for (const pump of pumpers) pump();   // the lanes stopped at the reveal's edge: the rest of the city starts now
       document.getElementById('ready').textContent = T('ui.ready');   // the live region's "done" (finding 7)
@@ -1773,6 +1931,24 @@ const WALL_VERT = /* glsl */`
     gl_Position = projectionMatrix * viewMatrix * w;
   }
 `;
+// A fountain's stone rim (web/pools.js): on the ground as drawn, never under its own water.
+const KERB_VERT = /* glsl */`
+  ${GRID_GLSL}
+  ${TERRAIN_GLSL}
+  in float aUp;
+  in float aLevel;
+  out vec3 vWorld;
+  out vec3 vNormal;
+  out float vWallH;
+  void main() {
+    vec4 w = modelMatrix * vec4(position.x, 0.0, position.z, 1.0);
+    w.y = max(hEff(w.xz), aLevel * uRelief) + aUp;
+    vNormal = vec3(0.0, 1.0, 0.0);
+    vWorld = w.xyz;
+    vWallH = 9.0;   // stone all through
+    gl_Position = projectionMatrix * viewMatrix * w;
+  }
+`;
 const WATER_VERT = /* glsl */`
   uniform float uRelief;
   in float aLevel;
@@ -1793,6 +1969,49 @@ const WATER_VERT = /* glsl */`
 // Fog and the Night's one dim happen after the shared tone and output stage. All fade into the sky at the municipality's edge
 // and into the fog like the buildings. In the pick pass they write id 0 (nothing) with depth, so a hill hides what is
 // behind it.
+// The real look's ground and water (web/real.js): the photographed mean with grass blades and grit near the eye, snow and
+// rain on it, and a river that mirrors the sky.
+const GROUND_GLSL = /* glsl */`
+  vec3 crowns(vec3 c, vec3 p, float d) {
+    // A wood: the ground is crowns, each with a lit and a shaded side; bare oak and beech in winter, a fir among them here
+    // and there, green the rest of the year.
+    float wood = woodsHere * smoothstep(60.0, 400.0, d);
+    vec2 q = p.xz / 8.5, l = normalize(uSun.xz + 1e-4) * 0.42;
+    float h0 = wNoise(q) + 0.5 * wNoise(q * 2.3 + 4.0), h1 = wNoise(q + l) + 0.5 * wNoise((q + l) * 2.3 + 4.0), stand = wNoise(p.xz / 160.0) * 0.6 + wNoise(p.xz / 47.0) * 0.4;
+    vec3 bare = mix(vec3(0.088, 0.066, 0.050), vec3(0.128, 0.100, 0.076), stand), leaf = mix(vec3(0.034, 0.058, 0.020), vec3(0.060, 0.088, 0.030), stand);
+    vec3 crown = mix(mix(bare, leaf, uLeafy), vec3(0.020, 0.036, 0.022), smoothstep(0.60, 0.74, wNoise(p.xz / 71.0 + 9.0)) * 0.8);
+    crown *= mix(1.0, clamp(1.05 + 1.5 * (h0 - h1), 0.35, 1.9), 1.0 - smoothstep(3500.0, 9000.0, d));
+    return mix(c, crown, wood);
+  }
+  vec3 realGround(vec3 c, vec3 p, vec3 n, float vis, float d) {
+    float green = max(turfHere, smoothstep(0.0, 0.05, c.g - max(c.r, c.b)));
+    float near = 1.0 - smoothstep(40.0, 420.0, d), close = 1.0 - smoothstep(8.0, 60.0, d);
+    float patchy = wNoise(p.xz / 9.0) * 0.6 + wNoise(p.xz / 2.3) * 0.4;
+    c *= mix(1.0, mix(0.84, 1.14, patchy), near);
+    c *= mix(1.0, mix(0.80, 1.20, wHash(floor(p.xz * mix(9.0, 22.0, green)))), close * 0.6);
+    c *= 1.0 - 0.38 * uWet;
+    if (uSnow > 0.0) c = mix(c, vec3(0.84, 0.87, 0.92), uSnow * mix(0.55, 0.96, drift(p.xz)));
+    return c * realLight(n, vis, 1.0);
+  }
+  vec3 realWater(vec3 p, vec3 eye, float vis) {
+    float d = length(eye);
+    vec3 dir = eye / max(d, 1e-3);
+    float calm = 1.0 - smoothstep(300.0, 2200.0, d);
+    vec2 w = vec2(wNoise(p.xz / 2.7 + uWave * 60.0) - 0.5, wNoise(p.zx / 3.9 - uWave * 44.0) - 0.5) * 0.10 * calm;
+    vec3 r = reflect(dir, normalize(vec3(w.x, 1.0, w.y)));
+    float fres = 0.03 + 0.97 * pow(1.0 - clamp(-dir.y, 0.0, 1.0), 5.0);
+    vec3 deep = vec3(0.045, 0.075, 0.065) * realLight(vec3(0.0, 1.0, 0.0), vis, 1.0);
+    vec3 up = vec3(r.x, abs(r.y), r.z), seen = skyLin(up);
+    // Between houses a basin mirrors their fronts low down, and the sky only over the eaves.
+    float town = 1.0 - smoothstep(1400.0, 2400.0, length(p.xz));
+    if (town > 0.0) {
+      float way = atan(up.x, up.z) * 7.0, eaves = 0.24 + 0.16 * wNoise(vec2(way, floor(p.x / 60.0) + 0.5));
+      vec3 fronts = mix(vec3(0.26, 0.23, 0.19), vec3(0.42, 0.36, 0.28), wNoise(vec2(way * 1.7, 4.0))) * realLight(normalize(vec3(-up.x, 0.15, -up.z)), 0.4, 0.8);
+      seen = mix(seen, fronts * (1.0 - 0.45 * step(0.55, fract(way * 3.0)) * step(0.4, fract(up.y * 22.0))), town * (1.0 - smoothstep(eaves - 0.02, eaves + 0.02, up.y)));
+    }
+    return mix(deep, seen, fres) + uSunE * pow(max(dot(r, uSun), 0.0), 260.0) * vis * 2.0;
+  }
+`;
 const TERRAIN_FRAG = /* glsl */`
   precision highp float;
   uniform vec3 uFogColor, uSun, uColour, uLand;
@@ -1804,6 +2023,7 @@ const TERRAIN_FRAG = /* glsl */`
   uniform vec2 uVegN, uVegOrigin;
   uniform float uVegCell, uVegOn;
   uniform float uNight, uHgtShow;
+  float woodsHere = 0.0;                                        // how much of a wood the mapped green is here
   // uHgt and the shadow walk are shared with FRAG by SHADOW_GLSL, included below.
   uniform float uShade, uKind;   // uKind: 0 ground, 1 wall, 2 water
   ${GRID_GLSL}
@@ -1814,6 +2034,15 @@ const TERRAIN_FRAG = /* glsl */`
   ${DISPLAY_FOG_GLSL}
   ${WAVE_GLSL}
   ${CLIPMAP_GLSL}
+  ${FAR_GROUND_GLSL}
+  ${REAL_GLSL}
+  ${MEADOW_GLSL}
+  ${UNDER_CARPET_GLSL}
+  ${STREET_GLSL}
+  ${GROUND_GLSL}
+  #ifdef PIT
+    ${PIT_GLSL}
+  #endif
   in vec3 vWorld;
   in vec3 vNormal;
   in float vWallH;
@@ -1822,20 +2051,29 @@ const TERRAIN_FRAG = /* glsl */`
     #ifdef PICK
       outColor = vec4(0.0);
     #else
-      vec3 c = uColour;
+      #ifdef PIT
+        if (uReal > 0.5 && overPit(vWorld.xz)) discard;
+      #endif
+      vec3 c = uColour, real = vec3(0.0);
+      vec3 eye = vWorld - cameraPosition;
+      vec2 planX = dFdx(vWorld.xz), planY = dFdy(vWorld.xz);
       if (uKind < 0.5) {
         // Foto: the ground in its photographed colour, one mean per terrain node (linear-filtered between nodes),
         // unless the Foto look is being judged with the look's own land (?fotoground=0).
         vec4 photoGround = vec4(0.0);
+        vec4 clip = vec4(0.0);
         if (uFoto > 0.5 && uFotoGround > 0.5) {
           photoGround = texture(uGround, ((vWorld.xz - uGridO) / uCell + 0.5) / uGridN);
           // The orthophoto clipmap (issue #36): the real photograph where the tiles reach, over the node's mean colour.
           // Its coverage is 0 past 8 km, over water and outside the city, and the mean shows through there.
           if (uClipOn > 0.5) {
-            vec4 clip = orthoAt(vWorld.xz);
+            clip = orthoAt(vWorld.xz, planX, planY);
+            clip.a *= uClipLand;
             photoGround = mix(photoGround, vec4(clip.rgb, 1.0), clip.a);
           }
           c = mix(c, photoGround.rgb, photoGround.a);
+        } else if (uReal > 0.0 && uFotoGround < 0.5) {
+          c = mix(c, vec3(0.102, 0.107, 0.096), uReal);   // while the photograph is on the line: its own mean, not the drawing's paper
         }
         // The mapped green cover (parks, meadows, the Medvednica forest) painted over the ground: a texture, not
         // geometry, so it follows the hills by construction and can never sink under them.
@@ -1844,23 +2082,59 @@ const TERRAIN_FRAG = /* glsl */`
           vec2 muv = ((vWorld.xz - uVegOrigin) / uVegCell + 0.5) / uVegN;
           vec4 vg = texture(uVegTex, muv);
           c = mix(c, vg.rgb, vg.a);
+        } else if (uReal > 0.0 && uVegOn > 0.5) {
+          // The photograph's means are blocks wide and a square's lawn drowns in them: near the eye the mapped green tells.
+          vec4 vg = texture(uVegTex, ((vWorld.xz - uVegOrigin) / uVegCell + 0.5) / uVegN);
+          // A town's grass: worn and dry in patches, never one green.
+          float worn = 0.45 * wNoise(vWorld.xz / 23.0) + 0.35 * wNoise(vWorld.xz / 5.3 + 3.0) + 0.20 * wNoise(vWorld.xz / 1.1);
+          vec3 turf = mix(vec3(0.044, 0.064, 0.020), vec3(0.098, 0.099, 0.046), smoothstep(0.25, 0.80, worn));
+          turf *= mix(0.95, clamp(dot(vg.rgb, vec3(0.2126, 0.7152, 0.0722)) / 0.27, 0.55, 1.15), vg.a);
+          turfHere = vg.a * uReal;
+          c = mix(c, turf, turfHere);
+          // Gardens between the houses, on no map: where the photograph's mean is green, in patches (web/canopy.js gardenShare).
+          vec3 seen = pow(photoGround.rgb, vec3(1.0 / 2.2));
+          float top = max(0.01, max(seen.r, seen.b)), share = clamp((seen.g / top - 0.95) / 0.07, 0.0, 1.0) * clamp((0.408 - max(top, seen.g)) / 0.063, 0.0, 1.0);
+          float plot = 0.55 * wNoise(vWorld.xz / 19.0) + 0.45 * wNoise(vWorld.xz / 6.5 + 7.0);
+          float garden = (1.0 - vg.a) * uReal * smoothstep(-0.05, 0.05, share * 1.1 - 0.02 - plot * 0.8 - 0.62 * (1.0 - smoothstep(900.0, 1700.0, length(vWorld.xz))));   // in the middle of the town a little green is a tree's crown over its paving
+          c = mix(c, turf, garden);
+          turfHere = max(turfHere, garden);
+          c = mix(trodden(c), c, turfHere);
+          float open_ = meadowAt(vWorld.xz) * (1.0 - vg.a) * uReal;
+          if (open_ > 0.0) { c = mix(c, fieldAt(vWorld.xz, turf), open_); turfHere = max(turfHere, open_); }
+          woodsHere = vg.a * (1.0 - smoothstep(0.13, 0.22, dot(vg.rgb, vec3(0.2126, 0.7152, 0.0722)))) * uReal;
         }
+        if (woodsHere > 0.01) c = crowns(c, vWorld, length(eye));
         vec3 nG = normalize(vNormal);
+        float lit = sunShadow(vWorld, nG);
+        if (uReal > 0.0) real = underCarpet(vWorld.xz) ? realStreet(c, vWorld, nG, lit, eye) : realGround(c, vWorld, nG, lit, length(eye));
+        // From the air: the photograph itself, in today's light, season and weather.
+        if (uReal > 0.0 && clip.a > 0.0) real = mix(real, groundPhoto(clip.rgb) * realLight(nG, lit, 1.0), clip.a * farGround(length(eye)));
         // #24: one directional light, with sky fill. Only direct sunlight is occluded.
         // The ground's stored means are the orthophoto's own colours, i.e. an appearance taken under the orthophoto's
         // sun, while walls and roofs carry reflectance. Re-lighting an appearance double counts the sun, so divide it
         // out first: GROUND_SUN is the orthophoto's sun measured in the light model's units.
-        c *= lighting(nG, sunShadow(vWorld)) / ${glf(GROUND_SUN)};
+        c *= lighting(nG, lit) / ${glf(GROUND_SUN)};
         c = weatherGround(c, vWorld.xz);
-        if (uHgtShow > 0.5) c = vec3(clamp(cityHeight(vWorld.xz) / 120.0, 0.0, 1.0), clamp(cityHeight(vWorld.xz) / 40.0, 0.0, 1.0), 0.15);
+        if (uHgtShow > 0.5) c = vec3(clamp(hillAt(vWorld.xz) / 120.0, 0.0, 1.0), clamp(hillAt(vWorld.xz) / 40.0, 0.0, 1.0), 0.15);
       } else if (uKind < 1.5) {
         vec3 n = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
+        #ifdef KERB
+          if (uReal > 0.0) c = mix(c, mix(vec3(0.27, 0.26, 0.24), vec3(0.40, 0.385, 0.35), wNoise(vWorld.xz / 1.3) * 0.72 + 0.28 * wHash(floor(vWorld.xz * 14.0))), uReal);
+        #endif
         c = mix(uLand, c, smoothstep(1.0, 3.0, vWallH));   // low banks keep the land, quays turn to stone
-        c *= lighting(n, sunShadow(vWorld));
+        float lit = sunShadow(vWorld, n);
+        if (uReal > 0.0) real = c * 0.8 * realLight(n, lit, 1.0);
+        c *= lighting(n, lit);
         c = mix(weatherGround(c, vWorld.xz), c, smoothstep(1.0, 3.0, vWallH));   // a low bank takes the ground's weather
       } else {
         c = shimmer(c, vWorld.xz, length(vWorld - cameraPosition));   // the water's ripples (WAVE_GLSL)
-        c *= lighting(vec3(0.0, 1.0, 0.0), sunShadow(vWorld));   // #24: flat water in the same light as flat ground
+        float lit = sunShadow(vWorld, vec3(0.0, 1.0, 0.0));
+        if (uReal > 0.0) real = realWater(vWorld, eye, lit);
+        c *= lighting(vec3(0.0, 1.0, 0.0), lit);   // #24: flat water in the same light as flat ground
+      }
+      if (uReal > 0.0) {
+        real = mix(skyLin(normalize(vec3(eye.x, 0.0, eye.z))), aerial(real, eye), fadeAt(vWorld.xz));
+        c = mix(c, real, uReal);
       }
       outColor = vec4(c, 1.0);
       // #24: filmic output; the pick pass renders to a target and stays raw on its own.
@@ -1868,17 +2142,22 @@ const TERRAIN_FRAG = /* glsl */`
       #include <tonemapping_fragment>
       #include <colorspace_fragment>
       // Only the material takes the night tint. The city's separately dimmed sky stays exact.
-      outColor.rgb = mix(outColor.rgb, outColor.rgb * vec3(0.30, 0.36, 0.56), uNight);
-      outColor.rgb = displayFog(outColor.rgb, length(vWorld - cameraPosition), fadeAt(vWorld.xz));
+      outColor.rgb = mix(outColor.rgb, outColor.rgb * vec3(0.30, 0.36, 0.56), uNight * (1.0 - uReal));
+      outColor.rgb = mix(displayFog(outColor.rgb, length(vWorld - cameraPosition), fadeAt(vWorld.xz)), outColor.rgb, uReal);
     #endif
   }
 `;
-function terrainMaterial(vert, colour, kind, pick, side = THREE.FrontSide) {
+function terrainMaterial(vert, colour, kind, pick, side = THREE.FrontSide, more = {}) {
   return new THREE.ShaderMaterial({
-    glslVersion: THREE.GLSL3, vertexShader: vert, fragmentShader: TERRAIN_FRAG, defines: pick ? { PICK: 1 } : {}, side,
+    glslVersion: THREE.GLSL3, vertexShader: vert, fragmentShader: TERRAIN_FRAG, defines: pick ? { PICK: 1 } : more, side,
     uniforms: { ...uniforms, uColour: uniforms[colour], uKind: { value: kind } },
   });
 }
+
+// The ground's programs are the next largest: they start while its heights are on the line (loadTerrain awaits them).
+const groundReady = PARALLEL ? Promise.all([compiled(stageOf([terrainMaterial(GROUND_VERT, 'uLand', 0, false), terrainMaterial(WALL_VERT, 'uQuay', 1, false, THREE.DoubleSide),
+  terrainMaterial(KERB_VERT, 'uQuay', 1, false, THREE.DoubleSide, { KERB: 1 }), terrainMaterial(WATER_VERT, 'uWater', 2, false)])),
+  compiled(stageOf([terrainMaterial(GROUND_VERT, 'uLand', 0, true), terrainMaterial(WALL_VERT, 'uQuay', 1, true, THREE.DoubleSide)]), 'map')]) : null;
 
 // The Foto look's real colours. Each file starts with two little-endian uint32 (width, height), then RGBA8 rows.
 // Loaded once, on first use; a missing file leaves the look on the period colours (uFoto stays 0).
@@ -1900,6 +2179,7 @@ async function loadPhotoColours() {
     };
     uniforms.uRoof.value = mk(photos.roof);
     uniforms.uGround.value = mk(photos.ground);
+    if (TERRAIN) { landIn.photo = { ...photos.ground, x0: TERRAIN.x0, z0: TERRAIN.z0, cell: TERRAIN.cell }; plantGardens(); }
     uniforms.uFoto.value = looks.current === 'foto' ? 1 : 0;
     uniforms.uFotoGround.value = uniforms.uFoto.value && fotoGroundOn() ? 1 : 0;
   } catch (e) {
@@ -1908,91 +2188,111 @@ async function loadPhotoColours() {
 }
 
 // ---------- The orthophoto clipmap (issue #36) ----------
-// Three levels of real tiles (web/data/ortho, pipeline/s18_zagreb_ortho_tiles.py) fetched and decoded in
-// web/ortho-worker.js, drawn into three wrapping canvases by web/ortho-clipmap.js, and sampled by FRAG and
-// TERRAIN_FRAG in place of the mean colours above. Off unless the deploy names a tile base in data/current.json
-// (`ortho: {base}`): the tiles are deliberately not in git (issue #36: nothing is published until a human records the
-// permission), so a city without them must not spend a frame, a request or a 404 on the feature.
-let clipmap = null, clipTried = false;
+// The City's orthophoto, made true and cut into tiles by pipeline/s18_zagreb_ortho_tiles.py: fetched and decoded in
+// web/ortho-worker.js, kept round the view in four layers of one texture array by web/ortho-clipmap.js, and laid on
+// roofs (FRAG), the ground (TERRAIN_FRAG) and the streets (roads-layer.js) in place of the mean colours above. The tiles
+// are not in git: scripts/fetch_ortho.py brings them in on a deploy and then names their folder in data/current.json
+// (`ortho: {base}`). A site without them asks for nothing and keeps the mean colours.
+let clipmap = null, clipTried = false, clipAt = 0;
 const clipWanted = () => looks.current === 'foto' && uniforms.uFoto.value > 0.5;
-// An idle map sets frameDue to Infinity (the scheduler's sleep); a tile that arrives has to wake it, or the canvas it
-// was drawn into never reaches the GPU. invalidate() alone only raises the rate of a frame that is already due.
-const wakeClipmap = () => { frameDue = -1; invalidate(); };
 async function loadClipmap() {
-  // ?ortho=/data/ortho/ points a probe at tiles that are not published; data/current.json's ortho.base is the deploy
-  const base = new URLSearchParams(location.search).get('ortho') || current.ortho?.base;
-  if (clipTried || !base) return;
+  // ?ortho=/data/ortho/ points a probe at tiles of this site that are not published, ?ortho=off leaves them out (the
+  // picture gate); data/current.json's ortho.base is the deploy
+  const asked = new URLSearchParams(location.search).get('ortho'), base = asked === 'off' ? null : /^\/[^/\\]/.test(asked ?? '') ? asked : current.ortho?.base;
+  // about a megabyte a view, and the map is whole without it: not for a visitor who asked their browser to save data
+  if (clipTried || !base || (navigator.connection?.saveData && !asked)) return;
   clipTried = true;
   try {
-    const index = parseIndex(await getJson(`${base}index.json`, { cache: 'no-cache' }), base);
-    const worker = new Worker(new URL('./ortho-worker.js', import.meta.url));
-    const waiting = new Map();
+    const at = new URL(base, document.baseURI).href, index = parseIndex(await getJson(`${at}index.json`, { cache: 'no-cache' }), at);
+    const worker = new Worker(new URL('ortho-worker.js', import.meta.url)), waiting = new Map();
+    const small = phone.matches || quality.lite, side = small ? TILE_PX / 2 : TILE_PX, px = side * CLIP_SIDE;
     worker.onmessage = ({ data }) => {
-      const job = waiting.get(data.key);
-      if (!job) return;
-      waiting.delete(data.key);
-      if (data.error) job.reject(new Error(data.error)); else job.resolve({ bmp: data.bmp, bytes: data.bytes });
+      const job = waiting.get(data.url);
+      waiting.delete(data.url);
+      if (data.error) job?.reject(new Error(data.error)); else job?.resolve(data);
+      invalidate();   // a tile that arrives has to wake an idle map, or it never reaches the card
     };
-    worker.onerror = e => {
-      for (const job of waiting.values()) job.reject(new Error(e.message || 'the tile worker failed'));
-      waiting.clear();
-    };
-    const load = url => new Promise((resolve, reject) => {
-      waiting.set(url, { resolve, reject });
-      worker.postMessage({ jobs: [{ key: url, url }] });
-    }).then(v => { wakeClipmap(); return v; });   // a frame uploads the canvas it was drawn into
-    clipmap = new Clipmap({
-      index,
-      makeCanvas: (w, h) => {
-        const canvas = document.createElement('canvas');
-        canvas.width = w;
-        canvas.height = h;
-        return { canvas, ctx: canvas.getContext('2d') };
-      },
-      load,
-    });
-    clipmap.levels.forEach((level, i) => {
-      const tex = new THREE.CanvasTexture(level.canvas);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      tex.minFilter = tex.magFilter = THREE.LinearFilter;
+    worker.onerror = e => { for (const job of waiting.values()) job.reject(new Error(e.message || 'the tile worker failed')); waiting.clear(); };
+    const load = url => new Promise((resolve, reject) => { waiting.set(url, { resolve, reject }); worker.postMessage({ url, side: side < TILE_PX ? side : 0 }); });
+    const tex = new THREE.DataArrayTexture(null, px, px, CLIP_LEVELS.length);
+    tex.format = THREE.RGBAFormat;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;     // each layer is a torus (ortho-clipmap.js)
+    tex.magFilter = THREE.LinearFilter;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.anisotropy = small ? 2 : Math.min(8, renderer.capabilities.getMaxAnisotropy());
+    tex.source.dataReady = false;                       // only its room: the tiles write into it
+    tex.needsUpdate = true;
+    const none = new THREE.DataTexture(new Uint8Array(side * side * 4), side, side), from = new THREE.Texture(), to = new THREE.Vector3();
+    from.flipY = none.flipY = false;
+    const put = (at, x, z, bmp) => {
+      if (bmp) from.image = bmp;
+      // the mipmaps once a frame, with the last tile of it (stepClipmap)
       tex.generateMipmaps = false;
-      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;   // a level's canvas is a torus (ortho-clipmap.js)
-      level.tex = tex;
-      uniforms[`uClip${i}`].value = tex;
-      uniforms[`uClipS${i}`].value = level.span;
-    });
-    wakeClipmap();   // one frame places the first levels and asks for their tiles; an idle map would otherwise wait for a click
+      renderer.copyTextureToTexture(bmp ? from : none, tex, null, to.set(x * side, z * side, at));
+    };
+    renderer.initTexture(tex);
+    uniforms.uClip.value = tex;
+    uniforms.uClipTrue.value.set(...index.true);
+    clipmap = new Clipmap({ index, load, put });
+    clipmap.tex = tex;
+    invalidate();   // one frame places the levels and asks for their tiles; an idle map would otherwise wait for a click
   } catch (e) {
     clipmap = null;
     console.warn('The orthophoto tiles are unavailable; the ground and roofs keep their mean colours.', e);
   }
 }
-// Per frame: follow the point the map is looking at, upload every canvas that changed, and switch the shaders on once a
-// tile is in. A level redraws only when its centre moved SNAP_M metres, so a still camera costs nothing but this test.
+// Per frame: follow the point the map is looking at and hand the card the tiles that came in, a few at a time.
 function stepClipmap() {
   if (!clipmap) return;
-  clipmap.update(controls.target.x, controls.target.z);
-  clipmap.levels.forEach((level, i) => {
-    uniforms[`uClipC${i}`].value.set(level.cx, level.cz);
-    if (!level.dirty) return;
-    level.tex.needsUpdate = true;
-    level.dirty = false;
-  });
+  const at = ride ? camera.position : controls.target, away = Math.max(1, camera.position.distanceTo(at) - 150);
+  // The finest texel the view can tell: a pixel's width where the camera is nearest the ground it looks at. From a tram
+  // the photograph begins only past the drawn street, and lies nearly flat: a metre will do.
+  clipmap.update(at.x, at.z, ride ? 1.5 : away * 2 * Math.tan(camera.fov * Math.PI / 360) / Math.max(1, renderer.domElement.height));
+  if (clipmap.step()) {
+    const gl = renderer.getContext();
+    renderer.state.bindTexture(gl.TEXTURE_2D_ARRAY, renderer.properties.get(clipmap.tex).__webglTexture);
+    gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
+    renderer.state.unbindTexture();
+    if (clipmap.ready.length) invalidate();
+  }
+  uniforms.uClipAt.value.forEach((v, i) => v.set(...clipmap.place(i)));
+  const u = uniforms, now = performance.now(), whole = wholeCity({ from: u.uYearFrom.value, to: u.uYear.value, first: FROM_REST, last: config.yearMax,
+    unknown: u.uShowUnknown.value, playing: playing || u.uLast.value.z > 0.5 });
+  u.uClipLand.value = calm.matches ? +whole : fadeLand(u.uClipLand.value, whole, (now - clipAt) / 1000);
+  clipAt = now;
+  if (u.uClipLand.value !== +whole) invalidate();
   uniforms.uClipOn.value = clipWanted() && clipmap.stats.loaded > 0 ? 1 : 0;
 }
 
+// The fountains: a kerb around each basin, and its water up to it (the terrain's file has every water at least a metre down).
+function rimPools(polys, m, geometryOf) {
+  const rim = poolKerbs(polys, m.levels, { skip: (x, z) => Math.hypot(x - COLUMN.x, z - COLUMN.z) < COLUMN.r, ground: (x, z) => ground.surfaceAt(x, z, 1, uCutK.value) });
+  if (!rim.pools) return;
+  const water = waterLevels.geometry, at = water.attributes.position, level = water.attributes.aLevel;
+  for (let k = 0; k < at.count; k++) level.array[k] = rim.raised.get(`${at.getX(k)},${at.getZ(k)}`) ?? level.array[k];
+  level.needsUpdate = true;
+  const kerbs = new THREE.Mesh(geometryOf(rim.xz, rim.idx, { aUp: rim.up, aLevel: rim.level }), terrainMaterial(KERB_VERT, 'uQuay', 1, false, THREE.DoubleSide, { KERB: 1 }));
+  kerbs.name = 'kerbs';
+  kerbs.geometry.boundingBox = water.boundingBox;
+  kerbs.geometry.boundingSphere = water.boundingSphere;
+  waterLevels.add(kerbs);   // drawn, and hidden in the pick pass, with their water
+}
 async function loadTerrain(base) {
   performance.mark('terrain-start');
   if (!TERRAIN) return;
   terrainState = 'loading';
   // a download that stalls (no answer, or no chunk of it, for FETCH_TIMEOUT_MS) is stopped, and the caller then loads
   // the flat land; a slow one that keeps arriving goes on
-  const file = withTimeout((signal, alive) => fetchGz(`${DATA}${TERRAIN.file}`, 2, signal, alive), FETCH_TIMEOUT_MS,
+  const own = (await streetsIn)?.ground, from = own ? `${STREETS}${own}` : `${DATA}${TERRAIN.file}`;   // the ground through every house's own foot (pipeline/s22_ground.py)
+  const file = withTimeout((signal, alive) => fetchGz(from, 2, signal, alive), FETCH_TIMEOUT_MS,
     TERRAIN.file);
   const [buf, waterBuf] = await Promise.all([file, base]);
+  askAttrs().catch(() => {});   // the line is free; the attributes' own step waits for the answer, and tells of a failure
   // a worker that errs, refuses the file or hangs (WORKER_TIMEOUT_MS) rejects: the caller then loads the flat land
   const m = await askWorker(new Worker(new URL('terrain-worker.js', import.meta.url), { type: 'module' }), { terrain: buf, water: waterBuf.slice(0),
     chunkCells: Math.round(TERRAIN.chunk / TERRAIN.cell), fadeM: FADE_M }, [buf]);
+  await groundReady;
   const g = m.grid, RMAX = reliefMax;
   uniforms.uTerrain.value.dispose();
   uniforms.uTerrain.value = dataTexture(m.tex, g.nx, g.nz, THREE.RGFormat, THREE.FloatType);
@@ -2003,12 +2303,22 @@ async function loadTerrain(base) {
   uniforms.uGridO.value.set(g.x0, g.z0);
   uniforms.uGridN.value.set(g.nx, g.nz);
   uniforms.uCell.value = g.cell;
+  // What the shadow walk reads: one height a node, blended by the sampler itself.
+  const hills = dataTexture(m.hills, g.nx, g.nz, THREE.RedFormat, THREE.HalfFloatType);
+  hills.magFilter = hills.minFilter = THREE.LinearFilter;
+  uniforms.uHgt.value?.dispose();
+  uniforms.uHgt.value = hills;
+  uniforms.uHgtN.value.set(g.nx, g.nz);
+  uniforms.uHgtO.value.set(g.x0 - g.cell / 2, g.z0 - g.cell / 2);
+  uniforms.uHgtCell.value = g.cell;
+  uniforms.uHgtOn.value = QUERY.get('shadows') === '0' ? 0 : 1;
   ground = makeGround({ ...g, tex: m.tex });   // the CPU reads the texture's own data: one copy of the grid
   const ground0 = terrainMaterial(GROUND_VERT, 'uLand', 0, false), ground1 = terrainMaterial(GROUND_VERT, 'uLand', 0, true);
   const add = (mesh, draw, pick, order) => {
     mesh.userData = { ...mesh.userData, draw, pick };
     mesh.renderOrder = order;   // after the buildings, so early depth rejects the ground they cover
     mesh.layers.set(1);         // #23: the pick pass renders layer 1 only (tiles and terrain)
+    mesh.layers.enable(HOUSE_LAYER);
     terrainGroup.add(mesh);
     terrainMeshes.push(mesh);
   };
@@ -2070,14 +2380,16 @@ async function loadTerrain(base) {
   waterLevels.geometry.boundingSphere = waterLevels.geometry.boundingBox.getBoundingSphere(new THREE.Sphere());
   waterLevels.renderOrder = 2;
   flat.add(waterLevels);            // hidden in the pick pass, as the flat water is
-  land.visible = water.visible = false;
+  land.visible = water.visible = sheet.visible = false;
   const waterPolys = parsePolygons(waterBuf);
   waterAt = (x, z) => levelAt(waterPolys, m.levels, x, z);
   for (const l of labels) if (l.mesh && l.L.water) l.mesh.material.userData.level.value = waterAt(l.x, l.z);
+  rimPools(waterPolys, m, geometryOf);
   terrainState = 'ready';
   performance.measure('terrain', 'terrain-start');
   setRelief(relief, true);          // the city rises (at once for a visitor who asked for less motion)
   terrainRoadGrid = { tex: m.tex, x0: g.x0, z0: g.z0, cell: g.cell, nx: g.nx, nz: g.nz };
+  openGround();
 }
 
 // The relief: uRelief eases to the slider's value, 1.2 s when the terrain first rises, 0.6 s on a move (from where it
@@ -2090,11 +2402,12 @@ function applyRelief(R) {
 }
 function setRelief(value, animate = true) {
   relief = Math.min(reliefMax, Math.max(0, Number(value) || 0));
-  invalidate(1400);   // the rise tween runs 600 or 1200 ms (#23)
   const to = terrainState === 'ready' ? relief : 0, from = uRelief.value;
-  const dur = reliefRisen ? 600 : 1200;
+  // The ground rises once, at the start; a device that needs a fifth of a second for a frame would show four of them.
+  const dur = reliefRisen ? 600 : 1200, slow = !reliefRisen && drawnMs > 200;
   if (terrainState === 'ready') reliefRisen = true;
-  reliefTween = animate && !calm.matches && from !== to ? { from, to, t0: performance.now(), dur } : null;
+  reliefTween = animate && !slow && !calm.matches && from !== to ? { from, to, t0: performance.now(), dur } : null;
+  if (reliefTween) invalidate(dur + 200); else arrive(150);   // (#23)
   if (!reliefTween) { applyRelief(to); roads?.relift?.(); }   // the streets ride uRelief; the lamps re-seat themselves
   switcher.markRelief();
 }
@@ -2127,7 +2440,7 @@ function updateLods() {
   for (const mesh of meshes) {
     const flat = mesh.userData.flat;
     if (!flat) continue;
-    const far = camera.position.distanceTo(mesh.userData.centre) > 3000;
+    const far = camera.position.distanceTo(mesh.userData.centre) > (quality.lite ? 1100 : 3000);
     mesh.visible = !far;
     flat.visible = far;
   }
@@ -2145,8 +2458,8 @@ function updateLods() {
 // water have no fog, so a nearer far plane would cut them off in plain view.
 const RIDE_S = 0.1;
 function followGround(dist, dt) {
-  // A ride (stepRide, below) sets the target and the camera itself, 7 m over the street: the target's gap and the
-  // floor would put both back down. Its near and far planes still follow the ride's distance.
+  // A ride (stepRide, below) sets the target and the camera itself, in a seat of the tram: the target's gap and the
+  // floor would move both. Its near plane is a hand's breadth from the eye, for the rail and the pane beside it.
   if (!flight && !ride) {
     const gap = surfaceAt(controls.target.x, controls.target.z) - controls.target.y;
     if (Math.abs(gap) > 1e-3) {
@@ -2157,12 +2470,11 @@ function followGround(dist, dt) {
   const { x, z } = camera.position, r = Math.max(30, 0.05 * dist);
   let under = surfaceAt(x, z);
   for (let k = 0; k < 8; k++) under = Math.max(under, surfaceAt(x + r * Math.cos(k * Math.PI / 4), z + r * Math.sin(k * Math.PI / 4)));
-  // A ride (stepRide, below) holds the camera 7 m over the street, under the floor a map view keeps off the ground:
-  // it has no floor.
+  // A ride has no floor but the tram's: it sits under the one a map view keeps off the ground.
   const floor = ride ? -Infinity : under + Math.max(20, 0.05 * dist);
   if (camera.position.y < floor) { camera.position.y = floor; camera.lookAt(controls.target); }
-  const near = THREE.MathUtils.clamp(dist * 0.02, 2, 400);
-  const far = terrainState === 'ready' ? Math.max(4000, dist * 4.5) : 60000;
+  const near = ride ? (ride.inside && !PLACES[ride.place]?.out ? 0.09 : 0.6) : THREE.MathUtils.clamp(dist * 0.02, 2, 400);
+  const far = ride ? 6500 : terrainState === 'ready' ? Math.max(4000, dist * 4.5) : 60000;
   if (Math.abs(near - camera.near) > 0.1 * camera.near || Math.abs(far - camera.far) > 0.1 * camera.far) {
     camera.near = near;
     camera.far = far;
@@ -2182,11 +2494,15 @@ const pickPixel = new Uint8Array(4);
 // layer 1, so they simply do not exist here (only what survived the pick's own masks ever moved to the mask list:
 // veg, labels, monuments, stories, faints, plaques, the metro, the weather, boats, trams and the highlight).
 let pickMask = -1;
+// A tile's far twin (flat roofs) wears the pick's paint too: left in its own, its colour would be read as a building.
+function pickDress(as) {
+  for (const m of meshes) { m.material = m.userData[as]; if (m.userData.flat) m.userData.flat.material = m.userData.flat.userData[as]; }
+  for (const m of terrainMeshes) m.material = m.userData[as];
+}
 function pickSetup(x, y) {
   const w = renderer.domElement.clientWidth, h = renderer.domElement.clientHeight;
   camera.setViewOffset(w, h, x, y, 1, 1);
-  for (const m of meshes) m.material = m.userData.pick;
-  for (const m of terrainMeshes) m.material = m.userData.pick;
+  pickDress('pick');
   pickMask = camera.layers.mask;
   camera.layers.set(1);
   renderer.setRenderTarget(pickTarget);
@@ -2197,8 +2513,7 @@ function pickSetup(x, y) {
 function pickRestore() {
   renderer.setRenderTarget(null);
   renderer.setClearColor(skyNow(), 1);
-  for (const m of meshes) m.material = m.userData.draw;
-  for (const m of terrainMeshes) m.material = m.userData.draw;
+  pickDress('draw');
   camera.layers.mask = pickMask;
   camera.clearViewOffset();
 }
@@ -2217,8 +2532,11 @@ async function pickAsync(x, y) {
   const w = renderer.domElement.clientWidth, h = renderer.domElement.clientHeight;
   if (x < 0 || y < 0 || x >= w || y >= h) return -1;
   pickSetup(x, y);
-  await renderer.readRenderTargetPixelsAsync(pickTarget, 0, 0, 1, 1, pickPixel);
+  // The read is on its way when the call returns; the map's own target, camera and materials go back at once, or a
+  // frame drawn before the answer would land in the one-pixel target and be lost.
+  const read = renderer.readRenderTargetPixelsAsync(pickTarget, 0, 0, 1, 1, pickPixel);
   pickRestore();
+  await read;
   return pickPixel[0] + pickPixel[1] * 256 + pickPixel[2] * 65536 - 1;
 }
 
@@ -2299,14 +2617,14 @@ function cardHtml(gid, pinned) {
   const band = unknown ? THEME.unknown : isEstimate(b) ? estColors[b.period] : p.color;
   const place = placeLine({ ...more, dist: districtOf(gid) }, T);   // the first address and the stadsdel
   const head = `
-    <header class="card-head" style="--band:${unknown ? unknownFill(THEME) : band};--band-ink:${inkOn(band)}">
+    <div class="card-head" style="--band:${unknown ? unknownFill(THEME) : band};--band-ink:${inkOn(band)}">
       <p class="lab-kicker" aria-hidden="true">${esc(T('ui.lab.record'))}</p>
       ${place || (pinned && !b.private) ? `<p class="place" id="card-place">${place ? `<span>${esc(place)}</span>` : ''}${pinned && !b.private ? mapsPin(b) : ''}</p>` : ''}
       ${more.name ? `<h3 id="card-title">${esc(more.name)}</h3>` : ''}
       ${more.en && LANG === 'en' ? `<p class="en">${esc(more.en)}</p>` : ''}
       <div class="when"><span class="y" ${more.name ? '' : 'id="card-title"'}>${approx(yearLine(b, label, T))}</span>
         ${unknown || b.yflag === YFLAG.PERIOD ? '' : `<span class="period">${esc(label)}</span>`}</div>
-    </header>`;
+    </div>`;
   const why = pinned && whyAnchor(b);   // the pinned card links About's explanation of its year
   // A shard that failed: say so, in place of "No open record dates this building yet", which it cannot tell
   const failed = pinned && cardOf.failed(gid);
@@ -2348,7 +2666,7 @@ function cardHtml(gid, pinned) {
   const links = cardLinks(more, b, T, config.links);
   // Undated includes a one-sided cadastre bound: it names a latest year, not a construction year, so a reader can
   // still supply evidence.
-  const yearCta = (unknown || boundClass(b)) && pinned ? `<section class="year-cta"><h3>${esc(T('card.year.cta'))}</h3><p>${yearIssueUrl(gid, more.addr || '')
+  const yearCta = (unknown || boundClass(b)) && pinned ? `<section class="year-cta"><h2>${esc(T('card.year.cta'))}</h2><p>${yearIssueUrl(gid, more.addr || '')
     ? `<a href="${esc(yearIssueUrl(gid, more.addr || ''))}" target="_blank" rel="noopener">${esc(T('card.year.link'))}</a>` : ''}</p></section>` : '';
   const picked = gid === forcedGid && hiddenByMap(b) ? `<p class="picked">${esc(T('card.picked'))}</p>` : '';
   return `
@@ -2398,8 +2716,10 @@ let slideAt = 0;                  // the pinned card's photo in the year strip (
 // a tall card (a photo and an excerpt) never covers them or a timeline handle; it scrolls inside when it is taller
 // than that room. The hover card follows the pointer anywhere; on a phone the card is a sheet (styles.css).
 function placeCard(x, y) {
+  // As it is has no timeline; the two things to do there take its place.
+  const foot = [hist, document.querySelector('.home-acts')].map(e => e.getBoundingClientRect()).filter(r => r.height > 0).map(r => r.top);
   const room = card.classList.contains('pinned') && !phone.matches
-    ? [document.querySelector('.corner').getBoundingClientRect().bottom + 8, hist.getBoundingClientRect().top - 8]
+    ? [document.querySelector('.corner').getBoundingClientRect().bottom + 8, Math.min(innerHeight, ...foot) - 8]
     : [12, innerHeight - 12];
   card.style.maxHeight = card.classList.contains('pinned') && !phone.matches ? `${Math.max(160, room[1] - room[0])}px` : '';
   const r = card.getBoundingClientRect();
@@ -2425,8 +2745,11 @@ function showCard(gid, x, y) {
 }
 // A pinned card is a non-modal dialog: it takes the keyboard focus (its close button) when it opens, and gives it
 // back when it closes, by its button or Escape.
+let pinSoon = null;      // a building picked before the attributes are in: its card opens when they are (loadAttrs)
 function pinCard(gid, x, y) {
   invalidate();
+  pinSoon = gid >= 0 && !attrs ? [gid, x, y] : null;
+  if (pinSoon) { uniforms.uSelected.value = gid; return; }
   if (gid >= 0) boatTip.hide();
   if (gid >= 0 && gid !== pinnedGid) { pickSeq++; slideAt = 0; }   // a new pin (not a redraw): a street's numbers
                                                          // still coming no longer move the camera; today's photo first
@@ -2557,10 +2880,10 @@ function pinFact(f, x, y) {
   card.innerHTML = `
     <button class="card-close" aria-label="${esc(T('card.close'))}">×</button>
     ${photo}
-    <header class="card-head" style="--band:var(--panel);--band-ink:var(--ink)">
+    <div class="card-head" style="--band:var(--panel);--band-ink:var(--ink)">
       <h3 id="card-title">${title}</h3>
       <div class="when"><span class="y">${esc(String(f.year))}</span><span class="period">${esc(f.place_hr || '')}</span></div>
-    </header>
+    </div>
     <section><p>${text}</p></section>
     ${links ? `<section class="sources"><h4>${esc(T('credit.sources'))}</h4><p>${links}</p></section>` : ''}`;
   card.classList.add('pinned', 'fact');
@@ -2607,7 +2930,7 @@ function pinMonument(m, x, y) {
     };
   }
   const renderMount = card.querySelector('.monument-render-mount');
-  try {
+  if (renderMount) try {
     const preview = monuments.renderCard(m);   // synchronous offscreen target + readback, only once per monument id
     preview.canvas.setAttribute('aria-label', T('monument.render'));
     preview.canvas.title = `${m.name || T(`monument.type.${m.kind}`)} · ${T('monument.render')}`;
@@ -2689,7 +3012,12 @@ canvas.addEventListener('pointerup', e => {
   dragging = false;
   if (!downAt || Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 5) return;
   if (postcard.on) return;   // while a postcard is framed a click opens nothing: the cards are out of the picture
-  if (ride) { endRide(); return; }   // a click on the map is the way out of a ride, and it opens nothing else
+  if (ride) {   // from a seat a click asks what house that is, and nothing else; a drag was a look round
+    if (rideLook.travel > 8 || !ride.inside) return;
+    const g = pick(e.clientX, e.clientY);
+    pinCard(g === pinnedGid ? -1 : g, e.clientX, e.clientY);
+    return;
+  }
   const station = stationUnder(e.clientX, e.clientY);
   if (station) { pinStation(station, e.clientX, e.clientY); return; }
   const fact = facts?.under(e.clientX, e.clientY);
@@ -2848,6 +3176,14 @@ function placeSearch() {
     searchRoot.style.top = `${modes.bottom + 8}px`;
     searchRoot.style.maxWidth = `${Math.max(180, modes.width)}px`;
   }
+}
+function stepOpening(now) {
+  if (opening.state === 'over' || !mapRevealed) return;
+  if (flight || ride || playing || postcard.on || realWant < 0.5) { opening.stop(); return; }
+  const k = opening.step(now, { cost: drawnMs, ready: uniforms.uFotoGround.value > 0.5 && terrainState === 'ready' && document.visibilityState === 'visible' });
+  if (k === null) return;
+  goHome(viewBetween({ ...HOME, y: surfaceAt(HOME.x, HOME.z) }, { ...OPENING, y: surfaceAt(OPENING.x, OPENING.z) }, k));
+  invalidate(200);
 }
 function stepFlight(now) {
   if (!flight) return;
@@ -3350,7 +3686,8 @@ for (const v of Object.values(config.histogramEst || {})) v.forEach((n, i) => es
 const estTotal = estTotals.reduce((a, b) => a + b, 0);
 // The legend's numbers follow the range, as the title and the count do (web/count.js periodCounts); at
 // "Today" with the from-handle at rest they are the periods' totals.
-const legendCounts = () => attrTally ? periodCounts(attrTally, uniforms.uYearFrom.value, uniforms.uYear.value, { est: estShown() }) : periods.map(() => 0);
+// Until the attributes are in, the build's own totals: the same sum, where a legend of zeros stood.
+const legendCounts = () => periodCounts(attrTally || config, uniforms.uYearFrom.value, uniforms.uYear.value, { est: estShown() });
 function syncLegendCounts() {
   // The headed bound rows live in the same legend body as the period swatches.
   syncBoundCounts(panel);
@@ -3586,7 +3923,10 @@ function setLayer(L) {
   renderPanel(); drawHist();
 }
 
+document.querySelector('.modes [data-real]').onclick = () => { if (playing) stopPlay(); setReal(true); };
+document.querySelector('.grow-open').onclick = () => openFilm();
 document.querySelectorAll('.modes button[data-mode]').forEach(b => b.onclick = () => {
+  if (realOn()) setReal(false);
   uniforms.uMode.value = +b.dataset.mode;
   // Only the period legend can show a period alone: any other mode lets go of it, so the map (uMask also applies in
   // Floors), the legend and the count agree.
@@ -3630,9 +3970,9 @@ function visibleCount() {
   if (shown.length) return layerCount(shown, Yf, Y);
   // The count's seed paints the total, then every redraw rewrites the span from visibleCount(). While the
   // attributes are still on the wire any count we'd compute reads 0 — an empty city, for minutes on a slow
-  // machine. The default view (every building, every year) is the one view the config can answer for, so hold
-  // its true total until real counting can start; year and period filters are untouched.
-  if (!attrTally) return config.stats?.buildings ?? 0;
+  // machine. The config can answer for the whole city, with the undated buildings or without them (a choice kept
+  // from an earlier visit), so hold that until real counting can start; year and period filters are untouched.
+  if (!attrTally) return (config.stats?.buildings ?? 0) - (unknownPref === 'hide' ? config.unknown ?? 0 : 0);
   return cityCount(attrTally, Yf, Y, i => uniforms.uMode.value !== MODE.period || maskTarget[i], unknownPref,
     { est: estShown() });
 }
@@ -3860,17 +4200,21 @@ filmNote.setAttribute('aria-live', 'off');
 document.getElementById('count').after(filmNote);
 let longPressTimer = null, longPressArmed = false, arrivalTimer = null;
 playBtn.title = T('ui.film.playHint');
-function playYear(t) { return filmYear(t, config.histogram, T0, config.yearMax); }
+// Two clocks: the colour look's follows the bars of its timeline, the real look's film keeps its own (web/film.js).
+const playYear = t => film?.open ? paceYear(t, config.yearMax) : filmYear(t, config.histogram, T0, config.yearMax);
+const playTime = y => film?.open ? paceTime(y) : filmTimeAtYear(y, config.histogram, T0, config.yearMax);
 const unknownFilmCount = () => config.unknown ?? config.stats?.unknown ?? 0;
 function datedFilmCount() {
   return countDatedAt(uniforms.uYear.value, config.histogram, config.histogramEst);
 }
 function showFilmArrival() {
-  invalidate(1000);   // the undated buildings' 0.88 s rise, plus scheduling slack (#25)
+  // the undated buildings fall in one wave from the middle of the view; who asks for less motion has them at once (#25)
+  if (!calm.matches) uniforms.uLast.value.set(controls.target.x, controls.target.z, 1);
+  invalidate(calm.matches ? 300 : WAVE_S * 1000 + 300);
   clearTimeout(arrivalTimer);
   filmNote.hidden = false;
   filmNote.textContent = T('ui.film.arrival');
-  arrivalTimer = setTimeout(() => { filmNote.hidden = true; }, 3000);
+  arrivalTimer = setTimeout(() => { filmNote.hidden = true; }, WAVE_S * 1000 + 600);
 }
 function startPlay(fromHandles = false) {
   const paused = !fromHandles && pausedFilm !== null &&
@@ -3885,10 +4229,11 @@ function startPlay(fromHandles = false) {
     uniforms.uYear.value = Math.max(T0, uniforms.uYearFrom.value + 1);
   }
   pausedFilm = null;
+  uniforms.uLast.value.z = 0;
   playing = true;
   // An idle frame sets frameDue to Infinity. Wake the scheduler, or Play stays at its first year forever.
   frameDue = -1;
-  playT0 = filmTimeAtYear(uniforms.uYear.value, config.histogram, T0, config.yearMax);
+  playT0 = playTime(uniforms.uYear.value);
   const resumedOrbit = paused ? filmOrbitFrame : null;
   const dx = camera.position.x - controls.target.x, dz = camera.position.z - controls.target.z;
   filmOrbitFrame = {
@@ -3948,6 +4293,108 @@ for (const name of ['pointercancel', 'pointerleave']) playBtn.addEventListener(n
   longPressArmed = false;
 });
 
+// ---------- The film in the real look ----------
+// "Watch the city grow": the same film with the city as it is (web/film.js), its own camera and its own controls.
+let film = null, filmDone = false, filmPath = null, filmDust = null;
+const FILM_REACH = 3200;                        // metres round the square where a landing raises dust
+const onScreen = new THREE.Vector3();
+function openFilm() {
+  film ??= makeFilm({ T, lang: () => LANG, building, from: T0, to: config.yearMax, number: fmt,
+    era: y => { const p = periods.find(p => y >= p.from && y <= p.to) ?? periods.at(-1); return { name: `${tr(p, 'label').replace(/^\d+\s*[–-]\s*\d+:\s*/, '')}`, color: p.color }; },
+    whenLine: b => b.yearFrom && b.yearTo && b.yearTo > b.yearFrom && b.yflag !== YFLAG.EXACT ? `${b.yearFrom}–${b.yearTo}` : yearLine(b, '', T),
+    at(gid, b) {
+      onScreen.set(b.x, surfaceAt(b.x, b.z) + b.height, b.z).project(camera);
+      return onScreen.z < 1 ? [(onScreen.x + 1) / 2 * innerWidth, (1 - onScreen.y) / 2 * innerHeight] : null;
+    },
+    toggle() { if (playing) stopPlay(true); else { if (filmDone) { filmDone = false; pausedFilm = null; filmPath = { from: null }; } startPlay(); } },
+    seek(year) {
+      filmDone = false; uniforms.uLast.value.z = 0;
+      if (playing) { playT0 = playTime(year); playStart = performance.now(); }
+      else { uniforms.uYear.value = year; pausedFilm = { year, orbitT: 0 }; }
+      frameDue = -1;
+    },
+    close: closeFilm });
+  if (ride) endRide();
+  pinCard(-1); flight = null;
+  setReal(true);
+  film.show(true);
+  filmDone = false; filmPath = { from: null }; pausedFilm = null;
+  startPlay();
+}
+function closeFilm() {
+  if (!film?.open) return;
+  stopPlay();
+  film.show(false);
+  filmDone = false; filmPath = null;
+  filmDust?.dispose(); filmDust = null;
+  uniforms.uTown.value.x = 0;
+  setHandle('uYearFrom', FROM_REST); setHandle('uYear', config.yearMax);
+  invalidate(1200);
+  document.querySelector('.grow-open').focus({ preventScroll: true });
+}
+// The camera eases from where it is onto the film's path; a hand on the map takes it back for good.
+function stepFilmPath(t, now) {
+  if (!filmPath) return;
+  if (!filmPath.from) {
+    const off = camera.position.clone().sub(controls.target), s = new THREE.Spherical().setFromVector3(off);
+    filmPath.from = { x: controls.target.x, z: controls.target.z, dist: s.radius, az: THREE.MathUtils.radToDeg(s.theta), el: 90 - THREE.MathUtils.radToDeg(s.phi) };
+    filmPath.at = now;
+  }
+  const p = pathAt(t), k = Math.min(1, (now - filmPath.at) / 2600), e = k * k * (3 - 2 * k), f = filmPath.from;
+  p.dist *= Math.min(2.2, Math.max(1, 0.95 * innerHeight / innerWidth));    // a tall screen steps back, as goHome does
+  p.az += 360 * Math.round((f.az - p.az) / 360);
+  for (const q of ['x', 'z', 'az', 'el']) p[q] = f[q] + (p[q] - f[q]) * e;
+  p.dist = Math.exp(Math.log(f.dist) + (Math.log(p.dist) - Math.log(f.dist)) * e);
+  const az = THREE.MathUtils.degToRad(p.az), up = THREE.MathUtils.degToRad(p.el);
+  controls.target.set(p.x, surfaceAt(p.x, p.z), p.z);
+  camera.position.set(p.x + p.dist * Math.cos(up) * Math.sin(az), controls.target.y + p.dist * Math.sin(up), p.z + p.dist * Math.cos(up) * Math.cos(az));
+  controls.update();
+}
+canvas.addEventListener('pointerdown', () => { filmPath = null; });
+canvas.addEventListener('wheel', () => { filmPath = null; }, { passive: true });
+// Half the width and half the depth of every building of the tiles that come within `reach` of the square, by its id.
+function footprints(reach) {
+  const out = new Map();
+  for (const m of tileMsgs) {
+    if (Math.hypot(Math.max(m.origin[0], -m.origin[0] - config.tileSize, 0), Math.max(m.origin[1], -m.origin[1] - config.tileSize, 0)) > reach) continue;
+    const box = new Float32Array(4 * m.nB).fill(Infinity);        // least x and z, and the least of both turned round
+    for (let v = 0; v < m.bld.length; v++) {
+      const b = 4 * m.bld[v], x = m.pos[3 * v], z = m.pos[3 * v + 2];
+      if (x < box[b]) box[b] = x; if (z < box[b + 1]) box[b + 1] = z; if (-x < box[b + 2]) box[b + 2] = -x; if (-z < box[b + 3]) box[b + 3] = -z;
+    }
+    for (let i = 0; i < m.nB; i++) out.set(m.attr[ATTR_FLOATS * i + 3], [-(box[4 * i] + box[4 * i + 2]) / 20, -(box[4 * i + 1] + box[4 * i + 3]) / 20]);
+  }
+  return out;
+}
+// Where dust can rise: every dated building of the centre, and as many of the undated near the middle as one sees fall.
+function raiseDust() {
+  if (filmDust || !attrs) return;
+  film.know();
+  const rows = [], rest = [], built = [], many = phone.matches ? 500 : 1400, half = TOWN.n * TOWN.cell / 2, sides = footprints(FILM_REACH);
+  for (let g = 0; g < config.stats.buildings; g++) {
+    const b = readAttrs(attrs, g, config.attrStride), unknown = b.yflag === YFLAG.UNKNOWN;
+    if (!unknown && Math.max(Math.abs(b.x), Math.abs(b.z)) < half) built.push([b.x, b.z, b.year]);
+    if (Math.hypot(b.x, b.z) > (unknown ? 620 : FILM_REACH)) continue;
+    (unknown ? rest : rows).push([b.x, surfaceAt(b.x, b.z), b.z, unknown ? 0 : b.year, g, ...(sides.get(g) ?? [6, 6])]);
+  }
+  if (!uniforms.uTownMap.value) {
+    const t = uniforms.uTownMap.value = new THREE.DataTexture(townMap(built, T0, config.yearMax), TOWN.n, TOWN.n, THREE.RedFormat, THREE.UnsignedByteType);
+    t.minFilter = t.magFilter = THREE.LinearFilter; t.unpackAlignment = 1; t.needsUpdate = true;
+  }
+  if (calm.matches) { filmDust = { step() {}, dispose() {} }; return; }
+  const every = Math.max(1, Math.ceil(rest.length / many));
+  rows.push(...rest.filter((r, i) => i % every === 0));
+  filmDust = makeDust({ THREE, uniforms, rows });
+  scene.add(filmDust.mesh);
+}
+function stepFilm(now) {
+  if (!film?.open) return;
+  raiseDust();
+  uniforms.uTown.value.set(uniforms.uTownMap.value && realOn() && (!filmDone || uniforms.uLast.value.z > 0.5) ? 1 : 0, T0, config.yearMax, uniforms.uYear.value);
+  filmDust?.step(uniforms.uReal.value > 0.5 && (playing || uniforms.uLast.value.z > 0.5));
+  film.step({ now, y: uniforms.uYear.value, rise: uniforms.uRise.value, mode: playing ? 'play' : filmDone ? 'end' : 'pause', known: datedFilmCount(), unknown: unknownFilmCount() });
+}
+
 // ---------- Buildings without a year ----------
 // Left alone they stand at "Today" and leave whenever the map shows the past: during Play, with the timeline dragged
 // back, or with the from-handle moved (web/unknown.js unknownShown). The legend's "Year unknown" row has a switch,
@@ -3960,6 +4407,9 @@ for (const name of ['pointercancel', 'pointerleave']) playBtn.addEventListener(n
 // back at once, as it does the other periods; so does a viewer who asks for less motion. The count takes them in
 // where they are drawn, and only at "Today" (web/count.js), so a flip redraws it.
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
+// The first look's glide (web/opening.js). A language or a debugging flag in the address asks for no other place.
+const opening = makeOpening({ asked: !location.search.replace(/^\?(lang=\w+)?$/, '') && !location.hash && !calm.matches });
+for (const e of ['pointerdown', 'wheel', 'keydown']) addEventListener(e, () => opening.stop(), { capture: true, passive: true });
 const store = () => localStorage;
 let unknownPref = readPref(store);
 function unknownNow() {
@@ -3979,7 +4429,8 @@ function stepUnknown(dt) {
     frameDue = -1;
   }
   if (solo !== unknownSolo || calm.matches) u.value = shown ? 1 : 0;
-  else u.value = easeShown(u.value, shown, dt);
+  else u.value = easeShown(u.value, shown, uniforms.uLast.value.z > 0.5 ? dt * UNKNOWN_IN_S / WAVE_S : dt);
+  if (u.value >= 1 || !shown) uniforms.uLast.value.z = 0;
   if (shown !== unknownWas || solo !== unknownSolo) syncUnknownSwitch();
   unknownSolo = solo; unknownWas = shown;
 }
@@ -4063,6 +4514,7 @@ function drawShot(kind = postcard.filter) {
   const outlined = highlight.mesh.visible, walk = walkGroup.visible, circle = ring.visible;
   uniforms.uHover.value = -1; uniforms.uSelected.value = -1; uniforms.uForce.value = -1;
   highlight.mesh.visible = false; walkGroup.visible = false; ring.visible = false;
+  castShadows();                                        // of what the shot shows: a building left out leaves no shadow behind
   if (kind === 'poster') {
     uniforms.uSnowEven.value = 1;
     posterPass.render(() => renderer.render(scene, camera), posterInks({ theme: THEME, sky: skyNow(), mode: posterMode(),
@@ -4190,147 +4642,196 @@ function stepTramTip() {
   if (tramTip.shown && !tramsTakePointer()) tramTip.hide();
 }
 // ---------- Riding a tram ----------
-// The ride is the driver's view: the camera stands just past the roof's front edge, 3.8 m up, looking down the line
-// and slightly up, so the street ahead and the buildings over it are in the picture rather than the floor. It closes
-// every frame on the place the layer draws the tram in (trams-layer.js list), so ZET's live position and the
-// timetable are followed the same way. The camera eases towards that place (RIDE_EASE_S) rather than snapping, since
-// a live vehicle may jump a hundred metres between two feeds. The controls are off for the ride, or their damping
-// would keep pulling the camera back to the orbit it had; the camera is put back exactly where it was when the ride
-// ends, by the Izađi button, by Escape, or by a click on the map.
-const RIDE_LEN = 32;          // metres the layer draws a tram long (trams-layer.js L)
-const RIDE_AHEAD = 1.75;      // metres in front of the roof's front edge
-const RIDE_UP = 3.8;          // metres above the street: the roof, not the street
-const RIDE_LOOK = 90;         // metres ahead the camera looks
-const RIDE_LOOK_UP = 12;      // metres up at that distance: a few degrees over the level, so the skyline reads
-const RIDE_CHASE_BACK = 25;   // chase view: this many metres behind the tram
-const RIDE_CHASE_UP = 12;     // and this much over it
+// Nobody drives: the visitor gets into a tram that is out there now, where ZET's live feed has it (or the timetable,
+// and the page says which), and sees the city from its seats (web/passenger.js), hung from the very frame the car is
+// drawn with. The way in is the button on the map (web/boarding.js) or a tram's own sheet; the way out is Izađi or
+// Escape, and the map's camera is put back exactly where it was. A drag turns the head; V or the seat button changes
+// places; a click on a building opens its card, for the ride is also the map: which house that is, and how old.
 const RIDE_GONE_MS = 12000;   // a tram the layer stops drawing (a trip that ended) ends its ride after this long
 const RIDE_FOG = 900;         // metres the fog is measured from while riding: 15 m would grey out the street ahead
+const RIDE_IN_MS = 1700, RIDE_DARK_MS = 320;   // the way down to the tram, and the blink as its doors shut
 const rideExit = document.getElementById('ride-exit');
-const hud = makeRideHud({ T });
+const rideSound = makeRideSound();
+const radio = makeRadio({ changed: s => { hud.radio(s); invalidate(); } });
+// ZET's file has white for most lines: the badge then wears the trams' own blue.
+const lineInk = c => (c && !/^#?f{3,6}$/i.test(c) ? c : '#1450b4');
+const RIDE_WEATHER = { none: 'rain', rain: 'snow', snow: 'none' };
+const hud = makeRideHud({ T, stations: STATIONS, on: {
+  seat: () => sitAt(ORDER[(ORDER.indexOf(ride?.place) + 1) % ORDER.length]),
+  sound: () => { rideSound.set(!rideSound.on); hud.sound(rideSound.on); },
+  weather: () => { looks.atmospheres.set(RIDE_WEATHER[weather.kind] ?? 'none'); hud.weather(weather.kind); },
+  station: id => radio.play(id),
+} });
 document.body.append(hud.el);
 hud.hide();
-const rideFrame = document.createElement('div');
+const rideFrame = document.createElement('div');   // the lens: its corners fall off a little, and it blinks at the door
 rideFrame.className = 'ride-frame';
 rideFrame.hidden = true;
 document.body.append(rideFrame);
+const rideLook = makeLook(canvas, { moved: () => invalidate() });
 let ride = null;
-const ridePos = new THREE.Vector3(), rideAim = new THREE.Vector3();
 function startRide(tram) {
-  if (ride || tram?.trip === undefined) return;
+  if (ride || tram?.trip === undefined || !trams?.on) return;
   flight = null;                       // a flight owns the camera until it lands; the ride takes it now
+  if (playing) stopPlay();
+  pinCard(-1);
+  const from = { pos: camera.position.clone(), target: controls.target.clone(), fov: camera.fov, real: realOn() };
   ride = {
     trip: tram.trip,                   // what the layer's list is looked up by: the feed may move it between frames
-    pos: camera.position.clone(),      // the ride's camera, eased towards the tram's place
-    aim: controls.target.clone(),
-    aimV: new THREE.Vector3(),         // the aim's spring's speed: the camera turns into a bend, never snaps
-    heading: Number.isFinite(tram.heading) ? tram.heading : 0,   // the way it was drawn, until the layer says again
-    from: { pos: camera.position.clone(), target: controls.target.clone() },   // where the ride gives it back
-    gone: 0,                           // when the layer last drew this trip
-    view: 'cab',                       // the front window; V toggles the chase
+    from,                              // where the ride gives the camera back, and the look the map had
+    at: performance.now(), inside: calm.matches,
+    place: null, seat: -1, head: makeHead(), course: null,
+    gone: 0, seen: { gid: -1, at: 0 }, told: '',
   };
   controls.enabled = false;
   controls._sphericalDelta.set(0, 0, 0);   // a drag's glide must not start the ride off course
   controls._panOffset.set(0, 0, 0);
+  document.body.classList.add('riding');
   rideExit.hidden = false;
-  hud.show();
+  hud.show(); hud.sound(rideSound.on); hud.weather(weather.kind); hud.radio(radio);
   rideFrame.hidden = false;
   tramTip.hide();   // the sheet's own click hides it too; this covers a ride started any other way
+  uniforms.uHover.value = -1; card.hidden = true;
+  if (!from.real) setReal(true, { remember: false });
+  trams.ride(ride.trip)?.catch(() => {});
+  sitAt('right');
+  rideSound.start();
+  hud.tip(T(phone.matches || coarse.matches ? 'ui.ride.tip.touch' : 'ui.ride.tip'), 9000);
 }
-function endRide() {
+// Take another place: a seat by a window, behind the driver, the aisle, or a look at the tram from outside.
+function sitAt(place) {
+  if (!ride || !PLACES[place]) return;
+  ride.place = place;
+  ride.seat = seatOf(place);
+  rideLook.start(PLACES[place].yaw, PLACES[place].pitch);
+  if (ride.inside && !calm.matches) blink();
+  hud.seat(place);
+  invalidate();
+}
+function blink() { rideFrame.classList.remove('blink'); void rideFrame.offsetWidth; rideFrame.classList.add('blink'); }
+function endRide(gone = false) {
   if (!ride) return;
-  const { pos, target } = ride.from;
+  const { pos, target, fov, real } = ride.from;
   ride = null;
+  rideLook.stop();
+  rideSound.stop();
+  radio.off();
+  trams?.ride(null);
+  weather.cabin(null);
+  if (eye.reset()) syncDaylight();
   rideExit.hidden = true;
   hud.hide();
   rideFrame.hidden = true;
+  rideFrame.classList.remove('blink');
+  document.body.classList.remove('riding');
+  pinCard(-1);
+  if (!real) setReal(false, { remember: false });
+  camera.fov = fov;
+  camera.up.set(0, 1, 0);
   camera.position.copy(pos);
   controls.target.copy(target);
+  camera.updateProjectionMatrix();
   controls._sphericalDelta.set(0, 0, 0);
   controls._panOffset.set(0, 0, 0);
   controls.enabled = true;
   controls.update();
+  if (gone === true) boarding?.open();   // the last stop: everyone out, and here are the trams that go on
 }
-// Where the ride's camera stands and where it looks, for trip entry t drawn along its shape at distance d.
-// The camera is ON the track (a point of the shape), its aim further along it, so curves are the view, not a heading.
-function ridePoint(t, d, ahead) {
-  const s = trams.net.trips[t * 5];
-  return trams.net.pointAt(s, d + ahead, undefined);
+const rideEye = new THREE.Vector3(), rideDir = new THREE.Vector3(), rideUp = new THREE.Vector3(), rideMid = new THREE.Vector3();
+// The view from outside: a turn about the tram's middle, its course eased so a bend swings the street and not the eye;
+// a house in the way brings it closer.
+function besideTram(pose, dt) {
+  const f = pose.sections[2], course = Math.atan2(f.fz, f.fx);
+  ride.course = ride.course === null || calm.matches ? course : ride.course + Math.atan2(Math.sin(course - ride.course), Math.cos(course - ride.course)) * (1 - Math.exp(-dt / 0.6));
+  const yaw = ride.course - rideLook.at.yaw, pitch = Math.min(0.5, rideLook.at.pitch), back = 23 * rideLook.at.zoom;
+  rideDir.set(Math.cos(yaw) * Math.cos(pitch), Math.sin(pitch), Math.sin(yaw) * Math.cos(pitch));
+  rideMid.set(f.x, f.y + 2.0, f.z);
+  let far = back;
+  for (let d = 5; d <= back; d += 1.5) {
+    const x = rideMid.x - rideDir.x * d, z = rideMid.z - rideDir.z * d, y = rideMid.y - rideDir.y * d;
+    if (life?.solid && y < surfaceAt(x, z) + life.solid.over(x, z)) { far = d - 1.5; break; }
+  }
+  ride.far = ride.far === undefined ? far : ride.far + (far - ride.far) * (1 - Math.exp(-dt / 0.25));
+  rideEye.copy(rideMid).addScaledVector(rideDir, -ride.far);
+  rideEye.y = Math.max(rideEye.y, surfaceAt(rideEye.x, rideEye.z) + 0.9);
+  rideUp.set(0, 1, 0);
 }
 function stepRide(dt, now = performance.now()) {
   if (!trams?.on) { endRide(); return; }        // the trams left the map (a year in the past): so does the ride
   const o = trams.list.find(t => t.trip === ride.trip);
-  if (!o) {
+  if (!o?.pose) {
     // A trip that ended, or one the feed dropped: hold the last view, then give the camera back.
-    if (!ride.gone) ride.gone = performance.now();
-    if (performance.now() - ride.gone > RIDE_GONE_MS) endRide();
+    if (!ride.gone) { ride.gone = now; hud.tip(T('ui.ride.last'), RIDE_GONE_MS); }
+    if (now - ride.gone > RIDE_GONE_MS) endRide(true);
     return;
   }
   ride.gone = 0;
-  const d = Number.isFinite(o.d) ? o.d : 0;   // delay-corrected along the shape for a live trip (trams-layer.js)
-  const chase = ride.view === 'chase';
-  // The camera's place on the track and its aim further along it (#26). In the cab the front edge clears the body;
-  // in the chase we hang behind and above.
-  const p = ridePoint(ride.trip, chase ? d - RIDE_CHASE_BACK : d, chase ? 0 : RIDE_LEN / 2 + RIDE_AHEAD);
-  const a = ridePoint(ride.trip, d, chase ? 0 : RIDE_LOOK);
-  const g1 = surfaceAt(p.x, p.z), g2 = surfaceAt(a.x, a.z);
-  const sway = (!calm.matches && !chase) ? Math.sin(now / 1000 * Math.PI * 2 * 1.3) * 0.03 : 0;
-  ridePos.set(p.x, Math.max(g1, surfaceAt(p.x, p.z)) + (chase ? RIDE_CHASE_UP : RIDE_UP) + sway, p.z);
-  rideAim.set(a.x, Math.max(g1, g2) + (chase ? RIDE_UP : RIDE_LOOK_UP), a.z);
-  // The exact critical spring stays bounded at the actual frame interval rather than
-  // diverging after a slow frame (k * dt > 2 in the previous explicit Euler integration).
-  if (calm.matches) {
-    ride.aim.copy(rideAim);
-    ride.aimV.set(0, 0, 0);
-  } else {
-    const next = advanceRideAim({ position: ride.aim, velocity: ride.aimV, target: rideAim, dt });
-    ride.aim.copy(next.position);
-    ride.aimV.copy(next.velocity);
+  rideLook.step(dt);
+  const place = PLACES[ride.place], f0 = o.pose.sections[place.s], v = o.speed || 0;
+  const head = ride.head.step({ dt, now, speed: v, forward: [f0.fx, f0.fy, f0.fz], along: o.d, still: calm.matches });
+  if (place.out || !ride.inside) besideTram(o.pose, dt);
+  else {
+    const e = eyeOf(o.pose, ride.place, rideLook.at, head);
+    rideEye.fromArray(e.eye); rideDir.fromArray(e.dir); rideUp.fromArray(e.up);
   }
-  ride.pos.lerp(ridePos, calm.matches ? 1 : 1 - Math.exp(-dt / 0.35));
-  camera.position.copy(ride.pos);
-  controls.target.copy(ride.aim);
-  camera.lookAt(ride.aim);   // the camera's up is the world's, so the horizon stays level whatever the street does
-  // The loop measures the fog from the camera's distance to its target, and a ride has none worth the name (15 m):
-  // from here it is measured from a street's, or the city would grey out a hundred metres ahead.
-  const [fogNear, fogFar] = weather.fog();
-  uniforms.uFog.value.set(RIDE_FOG * fogNear, RIDE_FOG * fogFar);
-  // The HUD: line, sign, the next stop by the profile, the speed, and live truth with the feed's minute.
-  const line = trams.net.lineOf(ride.trip);
-  const n = net_nextRide(ride.trip, d);
-  // The ETA while a live delay stands: the stop's timetable second plus the followed trip's delay (trams-layer.js).
-  const holdup = o.live ? (trams.liveDelay(ride.trip) || 0) : 0;
+  let fov = fovFor(place.fov * (place.out ? 1 : rideLook.at.zoom), camera.aspect);
+  if (!ride.inside) {
+    // Down from the map to the tram's side, a blink, and in.
+    const t = (now - ride.at) / RIDE_IN_MS, k = Math.min(1, t), s = k * k * k * (k * (6 * k - 15) + 10);
+    rideEye.lerpVectors(ride.from.pos, rideEye, s);
+    rideDir.copy(rideMid).lerp(ride.from.target, Math.max(0, 1 - 1.6 * s)).sub(rideEye).normalize();
+    rideUp.set(0, 1, 0);
+    fov = ride.from.fov + (46 - ride.from.fov) * s;
+    if (t > 1 - RIDE_DARK_MS / RIDE_IN_MS && !ride.dark) { ride.dark = true; blink(); }
+    if (t >= 1) { ride.inside = true; rideLook.start(place.yaw, place.pitch); }
+  }
+  camera.position.copy(rideEye);
+  camera.up.copy(rideUp);
+  controls.target.copy(rideEye).addScaledVector(rideDir, 60);
+  camera.lookAt(controls.target);
+  camera.up.set(0, 1, 0);
+  if (Math.abs(camera.fov - fov) > 0.01) { camera.fov = fov; camera.updateProjectionMatrix(); }
+  weather.cabin(o.pose.sections);
+  stepEye(dt, now);
+
+  // The HUD: line, sign, the next stop and when, the speed, and whether the tram's place is live.
+  const s = trams.statusOf(o), line = trams.net.lineOf(ride.trip);
   hud.update({
-    line: line?.short || line?.id || String(ride.trip),
-    colour: line?.colour,
-    headsign: o.next?.name || '',
-    next: n ? { name: n.name, sec: Math.max(0, n.sec - tramClock() + holdup) } : null,
-    speedKmh: ride_speedKmh(ride.trip, d),
-    live: !!o.live,
-    staleSec: trams.liveAt ? (Date.now() / 1000 - trams.liveAt) : null,
-    fetchedAt: trams.liveAt || null,
+    line: line?.short || line?.id || String(ride.trip), colour: lineInk(line?.colour), headsign: trams.net.headsignOf(ride.trip) || '',
+    next: s?.stop ? { name: s.stop, sec: s.standing ? s.leaves : s.arrives } : null, standing: !!s?.standing,
+    speedKmh: v * 3.6, live: !!o.live, staleSec: trams.liveAt ? (Date.now() / 1000 - trams.liveAt) : null, fetchedAt: trams.liveAt || null,
   });
+  rideSound.step({ v, along: o.d, notch: o.notch || 0, wet: weather.kind === 'rain' ? 1 : 0, outside: !!place.out, leaves: s?.standing ? s.leaves : null,
+    stop: s?.stop ? { id: `${s.stop}${Math.round(s.at)}`, words: s.standing ? null : T('ui.ride.say', { stop: s.stop }) } : null, low: radio.state === 'playing' });
+  lookOut(now);
 }
-// The next stop and its timetable second along the profile — the HUD's arrival minute (the pill says "in n min").
-function net_nextRide(t, d) {
-  const n = trams.net.nextStopAt(t, d);
-  if (!n) return null;
-  return { name: n.name, sec: n.sec };
+// The building in the middle of the view, a little above it: its name or address, and its year where a source has one.
+const RIDE_LOOK_MS = 900;
+function lookOut(now) {
+  const seen = ride.seen;
+  if (!ride.inside || pickBusy || now - seen.at < RIDE_LOOK_MS) return;
+  seen.at = now;
+  pickBusy = true;
+  pickAsync(canvas.clientWidth / 2, canvas.clientHeight * 0.42).then(gid => {
+    if (!ride) return;
+    if (gid < 0 || !attrs) { hud.building(null); return; }
+    const b = building(gid), more = cardOf(gid), p = periods[b.period] || periods[0];
+    const name = more.name || placeLine(more, T);
+    // a house nobody has dated says so rather than nothing: that is most of them
+    hud.building({ year: yearLine(b, tr(p, 'label') || `${p.from}–${p.to}`, T), name: name || '' });
+  }).catch(() => {}).finally(() => { pickBusy = false; });
 }
-// The run's speed at d: its own profile's speed at the same second of the day (a dwell reads 0, the brake reads what the brake reads).
-function ride_speedKmh(t, d) {
-  const run = trams.net.runAt(t, d);
-  if (!run?.inRun) return 0;
-  const elapsed = tramClock() - run.dep;
-  return run.prof.speed(Math.max(0, Math.min(run.arr - run.dep, elapsed))) * 3.6;
-}
-rideExit.addEventListener('click', endRide);
+rideExit.addEventListener('click', () => endRide());
 addEventListener('keydown', e => {
-  if (ride && e.key === 'Escape' && !(e.target instanceof Element && e.target.closest('dialog'))) endRide();
-  if (ride && (e.key === 'v' || e.key === 'V')) {
-    ride.view = ride.view === 'cab' ? 'chase' : 'cab';
-  }
+  if (!ride || (e.target instanceof Element && e.target.closest('dialog, input'))) return;
+  if (e.key === 'Escape') { if (pinnedGid >= 0) pinCard(-1); else endRide(); }
+  if (e.key === 'v' || e.key === 'V') sitAt(ORDER[(ORDER.indexOf(ride.place) + 1) % ORDER.length]);
 });
+// The way in (web/boarding.js): the button over the timeline, there once the trams are.
+const boarding = makeBoarding({ T, esc, rows: () => (trams?.on ? trams.boarding().map(r => ({ ...r, colour: lineInk(r.colour) })) : []), board: trip => startRide({ trip }),
+  at: () => (camera.position.distanceTo(controls.target) < 2500 ? controls.target : { x: 0, z: 0 }),
+  source: () => ({ live: !!trams?.live, time: trams?.liveAt ? new Date(trams.liveAt * 1000).toLocaleTimeString(LANG === 'hr' ? 'hr-HR' : 'en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Zagreb' }) : '' }),
+  loading: () => !trams && !tramsFailed, wakes: () => trams?.wakes() ?? null, home: document.querySelector('.home-acts') });
 function stepBoatTip() {
   const t = boatTip.shown;
   if (!t) return;
@@ -4354,7 +4855,7 @@ function resize() {
 addEventListener('resize', resize);
 function applyStaticText() {
   document.documentElement.lang = LANG;
-  document.querySelector('.dek').textContent = config.subtitle?.[LANG] || config.subtitle?.en || '';
+  document.querySelector('.dek').textContent = T('ui.dek');
   const labSummary = document.getElementById('lab-spec-summary');
   if (labSummary) labSummary.textContent = labSpecification(config, T);
   document.querySelector('meta[name="description"]')?.setAttribute('content', T('ui.description'));
@@ -4370,7 +4871,7 @@ function applyStaticText() {
   renderAbout();
   document.getElementById('credit').innerHTML = cornerHtml(config.attribution, T);   // the corner credit
   document.querySelector('.quests-open span').textContent = t('Quests');
-  document.querySelector('.tally-count').childNodes[1].textContent = ' ' + T('ui.buildings');
+  document.getElementById('count-word').textContent = T('ui.buildings');
   document.querySelector('.howto').textContent = t(howto(navigator));
   const ld = document.getElementById('loading');
   if (failedId) ld.textContent = T(failedId);   // a failed start keeps its message, in the new language
@@ -4382,6 +4883,8 @@ function applyStaticText() {
   sheetHandle.textContent = T(panelEl.classList.contains('collapsed') ? 'ui.legend.show' : 'ui.legend.hide');
   card.setAttribute('aria-label', T('card.label'));
   switcher.render();
+  boarding.text();
+  hud.text();
   searchBox?.applyText();
   document.getElementById('search-list').setAttribute('aria-label', T('search.list'));
   placeSearch();
@@ -4504,8 +5007,7 @@ function applyLook(name) {
   });
   weather.retheme(THEME);
   applySky();
-  land.material.color.set(THEME.land);
-  water.material.color.set(THEME.water);
+  paintFlat();
   uniforms.uLand.value.set(THEME.land);
   uniforms.uWater.value.set(THEME.water);
   uniforms.uQuay.value.set(THEME.quay);
@@ -4568,6 +5070,205 @@ function applyNightSky(night) {
 // the look switch and the Night reach it with no wiring of their own; the frame loop keeps it on the camera.
 const sky = makeSkyDome(THREE, { uniforms });
 scene.add(sky.mesh);
+
+// ---------- The real look (web/real.js) ----------
+// Plaster, stone and glass under the light over Zagreb now, or the colours of the periods: uReal dissolves between the
+// two. The facades' atlas (200 KB) is fetched the first time it is asked for.
+const REAL_KEY = 'zagreb-real';
+let realWant = 0, facadesAsked = false, marko = null, dolac = null, cafes = null, trg = null, banBox = -1, cathedral = null, column = null, churchBox = -1;
+const realOn = () => realWant === 1;
+// The map opens as the city is, unless the visitor last looked at it by year or the address asks for something that
+// only the coloured map shows. ?real=1 and ?real=0 say it outright.
+const COLOURED = ['layer', 'theme', 'photos', 'scene', 'hgtshow'];
+function opensReal() {
+  if (QUERY.has('real')) return QUERY.get('real') !== '0';
+  if (COLOURED.some(k => QUERY.has(k))) return false;
+  try { return localStorage.getItem(REAL_KEY) !== '0'; } catch { return true; }
+}
+// Ban Jelačić Square's own models (web/trg.js) in place of the city model's box and the small figures. Only the piece of
+// ground with the spring in it gets the shader that opens: a discard would cost the rest its early depth test.
+async function loadTrg() {
+  trg = await makeTrg({ THREE, uniforms, surfaceAt });
+  trg.group.children[0].layers.enable(SOLID_LAYER);        // nobody walks through the ban
+  await compiled(trg.group, 'both');
+  scene.add(trg.group);
+  monuments?.cede(trg.stands);
+  paveSquare();
+  openGround();
+  arrive(300);
+}
+const paveSquare = () => { if (trg) veg?.pave((x, z) => onSquare(x, z, 12), { x: 10, z: 0, r: 100 }); };
+function openGround() {
+  const piece = trg && chunkMeshes.find(m => { const { centre: c, radius: r } = m.userData, h = r / Math.SQRT2; return Math.abs(WELL.x - c.x) <= h && Math.abs(WELL.z - c.z) <= h; });
+  if (!piece) return;
+  const open_ = terrainMaterial(GROUND_VERT, 'uLand', 0, false, THREE.FrontSide, { PIT: 1 });
+  compiled(stageOf([open_])).then(() => { piece.material = piece.userData.draw = open_; arrive(300); });
+}
+// The cathedral (web/cathedral.js), in place of the city model's blank block, whose number and year the attributes tell.
+async function loadCathedral() {
+  cathedral = await makeCathedral({ THREE, uniforms, year: () => building(churchBox).year, invalidate: () => arrive(300) });
+  cathedral.group.children[0].layers.enable(SOLID_LAYER);
+  await compiled(cathedral.group, 'both');
+  scene.add(cathedral.group);
+  arrive(300);
+}
+// St Mark's (web/marko.js), whose number the monuments and the film already go by.
+async function loadMarko() {
+  marko = await makeMarko({ THREE, uniforms, year: () => building(MARKO.gid).year, invalidate: () => arrive(300), anisotropy: Math.min(8, renderer.capabilities.getMaxAnisotropy()) });
+  marko.group.children[0].layers.enable(SOLID_LAYER);
+  await compiled(marko.group, 'both');
+  scene.add(marko.group);
+  arrive(300);
+}
+// The Virgin Mary's column before its door (web/maria.js), in place of the small figure.
+async function loadColumn() {
+  column = await makeColumn({ THREE, uniforms, surfaceAt, invalidate: () => arrive(300) });
+  column.group.children[0].layers.enable(SOLID_LAYER);
+  await compiled(column.group, 'both');
+  scene.add(column.group);
+  monuments?.cede([COLUMN.id], COLUMN.tall);
+  arrive(300);
+}
+function boxOfChurch() {
+  if (churchBox < 0 && attrs) {
+    let best = 12;
+    for (let g = 0; g < config.stats.buildings; g++) {
+      const o = g * config.attrStride, d = Math.hypot(attrs.getFloat32(o + 12, true) - CATHEDRAL.centre[0], attrs.getFloat32(o + 16, true) - CATHEDRAL.centre[1]);
+      if (d < best && attrs.getUint16(o, true) > CATHEDRAL.tall * 10) { best = d; churchBox = g; }
+    }
+  }
+  return churchBox;
+}
+// The time on its clocks: Zagreb's, or the one the address sets the sun by.
+let clockAt = -1e9, clockHours = 12;
+function clockTime() {
+  if (performance.now() - clockAt > 5000) {
+    clockAt = performance.now();
+    const { hour: h, minute: m } = sunFor({ clock: QUERY.get('sun') }).when;
+    clockHours = h + m / 60;
+  }
+  return clockHours;
+}
+// The city model's box under the ban: the low building that stands where he does, once the attributes tell.
+function boxOfBan() {
+  if (banBox < 0 && attrs) {
+    for (let g = 0; g < config.stats.buildings && banBox < 0; g++) {
+      const o = g * config.attrStride;
+      if (Math.hypot(attrs.getFloat32(o + 12, true) - BAN.x, attrs.getFloat32(o + 16, true) - BAN.z) < 2 && attrs.getUint16(o, true) < 80) banBox = g;
+    }
+    if (banBox < 0) banBox = 1e9;
+  }
+  return banBox;
+}
+function setReal(on, { remember = true, now = false } = {}) {
+  realWant = on ? 1 : 0;
+  if (on && !facadesAsked) {
+    facadesAsked = true;
+    // at the start the plain city comes first, its facades with the rest that can wait
+    afterReveal.add('looksOfReal', () => Promise.all([loadFacades(THREE, 'models/', uniforms, { size: phone.matches ? 256 : 512, anisotropy: Math.min(4, renderer.capabilities.getMaxAnisotropy()) })
+      .then(() => arrive(300)).catch(optional('The facades')),
+    loadStreet(THREE, 'models/', uniforms, { size: phone.matches ? 256 : 512, anisotropy: Math.min(8, renderer.capabilities.getMaxAnisotropy()) }).then(() => arrive(300)).catch(optional('The street')),
+    loadShops(THREE, 'models/', uniforms, { size: phone.matches ? 256 : 512, anisotropy: Math.min(4, renderer.capabilities.getMaxAnisotropy()) }).then(() => arrive(300)).catch(optional('The shops')),
+    getJson('models/wall-kinds.json').then(k => {
+      seenLooks = readLooks(k);
+      dressTiles();
+      dolac = makeDolac({ THREE, uniforms }); compiled(dolac.mesh, 'both').then(() => { scene.add(dolac.mesh); arrive(300); });
+      if (STREETS) { cafes = makeCafes({ THREE, uniforms, surfaceAt, tables: cafeTables }); compiled(cafes.mesh, 'both').then(() => { scene.add(cafes.mesh); arrive(300); }); }
+    }).catch(optional('The looks')),
+    loadTrg().catch(optional('The square')), loadCathedral().catch(optional('The cathedral')), loadMarko().catch(optional('St Mark’s')), loadColumn().catch(optional('The column'))]));
+  }
+  if (now || calm.matches) uniforms.uReal.value = realWant;
+  document.body.classList.toggle('real', realOn());
+  document.querySelector('.modes [data-real]').setAttribute('aria-pressed', String(realOn()));
+  document.querySelectorAll('.modes [data-mode]').forEach(b => b.setAttribute('aria-pressed', String(!realOn() && +b.dataset.mode === uniforms.uMode.value)));
+  if (remember) try { localStorage.setItem(REAL_KEY, realOn() ? '1' : '0'); } catch {}
+  syncDaylight();
+  invalidate(900);
+}
+// A passenger's eye opens in a shaded street and closes in the sun (web/eye.js).
+const eye = makeEye();
+let eyeProbe = null;
+function stepEye(dt, now) {
+  const kind = weather?.kind;
+  eyeProbe ??= makeProbe({ THREE, renderer, uniforms });
+  if (eye.step(dt, now, { on: ride.inside && realOn(), dark: uniforms.uNight.value > 0.5, soft: kind === 'rain' || kind === 'snow', probe: eyeProbe, p: camera.position })) syncDaylight();
+}
+// The light follows the sun's mode and the weather; both looks share uSun, only this one has colours by the hour.
+// The land and the water before the terrain is in: the drawing's paper by year, the city's own ground in the real look.
+function paintFlat() {
+  const real = document.body.classList.contains('real'), night = uniforms.uNight.value > 0.5;
+  land.material.color.set(real ? (night ? 0x15171d : 0x9b9c93) : THEME.land);
+  water.material.color.set(real ? (night ? 0x0d1420 : 0x5f7480) : THEME.water);
+}
+function syncDaylight() {
+  paintFlat();
+  const kind = weather?.kind;
+  setDaylight(uniforms, daylight({ elevation: Math.max(-2, sunState?.elevation ?? 38), night: uniforms.uNight.value > 0.5,
+    overcast: kind === 'rain' ? 0.92 : kind === 'snow' ? 0.85 : 0 }), eye.gain);
+  uniforms.uOver.value = kind === 'rain' || kind === 'snow' ? 1 : 0;
+}
+function stepReal(dt) {
+  const u = uniforms.uReal;
+  if (u.value === realWant) return;
+  u.value = realWant > u.value ? Math.min(1, u.value + dt / 0.6) : Math.max(0, u.value - dt / 0.6);
+  invalidate();
+}
+// The shadows (web/real.js makeSunShadows): the standing city's map follows the point the visitor looks at, as wide as
+// the view is, and is drawn again only when that point, the sun or the city itself has moved on.
+const SHADOWS = QUERY.get('shadows') !== '0';
+function tilesAsDepth() { for (const m of meshes) { m.material = m.userData.depth; if (m.userData.flat) m.userData.flat.material = m.userData.depth; } }
+function tilesAsDrawn() { for (const m of meshes) { m.material = m.userData.draw; if (m.userData.flat) m.userData.flat.material = m.userData.draw; } }
+const sunShadows = makeSunShadows({ THREE, renderer, scene, uniforms, size: () => (quality.lite ? 1024 : phone.matches ? 1536 : 3072),
+  before: tilesAsDepth, after: tilesAsDrawn });
+// What the sky over the streets is measured from: the houses and the ground, in the pick pass's empty material.
+let groundDrawn = [];
+const skyMap = makeSkyMap({ THREE, renderer, scene, uniforms, size: () => (quality.lite ? 256 : phone.matches ? 512 : 1024),
+  before() { tilesAsDepth(); groundDrawn = terrainMeshes.map(m => m.material); for (const m of terrainMeshes) m.material = m.userData.pick ?? m.material; },
+  after() { tilesAsDrawn(); terrainMeshes.forEach((m, i) => { m.material = groundDrawn[i]; }); } });
+const shadowAt = new THREE.Vector3();
+let carpet = null;
+function layCarpet() {
+  const dist = ride ? 0 : camera.position.distanceTo(controls.target);
+  if (uniforms.uReal.value < 1 || dist > 1300 || !roads?.ways) { carpet?.off(); return; }
+  carpet ??= makeCarpet({ THREE, renderer, uniforms, ways: roads.ways, pts: roads.points, size: phone.matches ? 1024 : 2048 });
+  const at = ride ? camera.position : controls.target;
+  carpet.update(at.x, at.z, ride ? 130 : THREE.MathUtils.clamp(dist * 1.15, 130, 1400));
+}
+// The life in the streets (web/street.js): 1.3 MB of people and cars, fetched when the real look first comes down to
+// where they can be seen. ?life=0 leaves the streets empty.
+let life = null, lifeAsked = false;
+const lifeWanted = () => QUERY.get('life') !== '0' && uniforms.uReal.value === 1 && tramsShown() && !!roads?.ways && !!trams
+  && (!!ride || camera.position.distanceTo(controls.target) < 620);
+function stepLife(now) {
+  const want = lifeWanted();
+  if (want && !lifeAsked) {
+    lifeAsked = true;
+    makeStreet({ THREE, renderer, scene, uniforms, surfaceAt, ways: roads.ways, pts: roads.points, trams: () => trams,
+      before: tilesAsDepth, after: tilesAsDrawn, small: phone.matches,
+      hour: () => shownHour(sunMode, sunMode === 'live' ? sunState.when : new Date()) })
+      .then(async l => { await compiled(l.group); life = l; arrive(300); }).catch(optional('The life in the streets'));
+  }
+  life?.step(now, camera, ride ? camera.position : controls.target, { shown: want, riding: ride ? { trip: ride.trip, seat: ride.seat ?? -1 } : null });
+}
+function castShadows() {
+  const dist = ride ? 0 : camera.position.distanceTo(controls.target);
+  // The shadows come with the first picture anyone sees.
+  if (!SHADOWS || dist > 9000 || !meshes.length || !mapRevealed) { sunShadows.off(); skyMap.off(); return; }
+  if (ride) shadowAt.copy(camera.position); else shadowAt.copy(controls.target);
+  // While the film plays or tiles drop in, the city changes with every frame: once in a while is enough.
+  // Buildings that fall bring their shadows along where the machine can afford it (the sky's map follows more slowly).
+  const falls = playing || uniforms.uLast.value.z > 0.5, quick = falls && uniforms.uReal.value > 0.5 && frameRate(frameMs) > 40;
+  const settle = falls ? Math.floor(performance.now() / 700) : performance.now() < dirtyUntil ? Math.floor(performance.now() / 500) : 0;
+  const key = `${meshes.length},${meshes.reduce((n, m) => n + m.visible, 0)},${uniforms.uYear.value | 0},${uniforms.uForce.value},${uniforms.uGone.value.toArray()},${uniforms.uMode.value},${uRelief.value},${uniforms.uMask.value.join('')},${veg ? 1 : 0},${settle && !ride ? settle : 's'}`;
+  const lit = roads?.lampsAt(uniforms.uReal.value > 0.5, dist);
+  if (uniforms.uReal.value > 0) skyMap.draw({ centre: shadowAt, radius: ride ? 240 : THREE.MathUtils.clamp(dist * 0.9, 240, 3600),
+    lamps: uniforms.uNight.value > 0.5 ? lit ?? [] : null, key: `${key},${terrainMeshes.length},${uniforms.uNight.value},${roads ? 1 : 0}` });
+  if (uniforms.uNight.value > 0.5) { sunShadows.off(); return; }
+  sunShadows.still({ centre: shadowAt, radius: ride ? 260 : THREE.MathUtils.clamp(dist * 0.95, 260, 4200), sun: uniforms.uSun.value, key: quick ? `${key}|${Math.floor(performance.now() / 60)}` : key });
+  // The trams' own shadows run with them, so theirs is a small map drawn with every frame that shows any.
+  if (uniforms.uReal.value > 0 && dist < 900 && !quality.lite && (life?.busy || (trams?.on && trams.inView(camera)))) sunShadows.movers({ centre: shadowAt, radius: ride ? 90 : Math.max(110, dist * 0.8), sun: uniforms.uSun.value });
+  else sunShadows.stopMovers();
+}
 // What an atmosphere's start(ctx) gets to work with (web/look.js).
 looks.atmospheres.context = { scene, uniforms, camera, renderer, get theme() { return THEME; } };
 // ---------- Weather ----------
@@ -4595,11 +5296,13 @@ for (const [id, name] of Object.entries(WEATHER_NAMES)) {
 }
 looks.atmospheres.subscribe(kind => {
   document.documentElement.dataset.weather = kind;
+  syncDaylight();
   try { localStorage.setItem(WEATHER_KEY, kind); } catch {}
   history.replaceState(null, '', weatherHref(location.href, kind));
 });
 pageLookOnly(); // applyLook takes over, the page's own colours included
 looks.subscribe(applyLook);
+looks.subscribe(() => { if (realOn()) setReal(false); });   // a palette is picked to be seen
 
 applyStaticText();
 renderPanel();
@@ -4619,16 +5322,18 @@ if (vegDebug) document.body.appendChild(vegDebug);
 performance.mark('veg-start');
 async function loadTrees() {
   try {
-    const v = await makeVeg({ THREE, base: DATA, scene, uniforms, config, surfaceAt,
+    const v = await makeVeg({ THREE, renderer, compiled, base: DATA, scene, uniforms, config, surfaceAt, small: phone.matches, moved: (await streetsIn)?.trees,
       on: new URLSearchParams(location.search).get('veg') !== '0' });
     performance.measure('veg', 'veg-start');
-    veg = v;
+    veg = v; paveSquare();
     v.retheme(looks.current);
     // #33: the trees are the season the visitor arrives in, unless ?month= says otherwise, and the wind stills itself
     // under reduced motion or ?wind=0 (a map that never draws must never move).
     v.setSeason(Number(QUERY.get('month')) || undefined);
     v.setWind(QUERY.get('wind') === '0' || calm.matches ? 0 : undefined);
     syncVegNight();
+    plantGardens();
+    arrive(600);
     if (vegDebug) vegDebug.textContent = `veg: ${v.trees.toLocaleString()} trees, ${v.triangles.toLocaleString()} green tris, ${v.on ? 'ON' : 'OFF'}`;
   } catch (error) {
     if (vegDebug) vegDebug.textContent = `veg: FAILED ${error && error.message ? error.message : error}`;
@@ -4639,17 +5344,25 @@ async function loadTrees() {
 // ?tram=0 turns it off. They show by the boats' rule (boatsShown): at Today only, never while the years play or in a
 // story. No tram ran in 1850.
 const tramsOn = new URLSearchParams(location.search).get('tram') !== '0';
-const tramsShown = () => !!trams && boatsShown({ on: tramsOn, year: uniforms.uYear.value, yearMax: config.yearMax, playing,
+const tramsTime = () => boatsShown({ on: tramsOn, year: uniforms.uYear.value, yearMax: config.yearMax, playing,
   story: document.body.classList.contains('scene-on') });
+const tramsShown = () => !!trams && tramsTime();
+let tramsFailed = false;
+// The button is there from the start, so nothing moves under a finger when the trams come in; its sheet says so.
+const offerRide = () => boarding.show(!ride && (trams ? tramsShown() : !tramsFailed && tramsTime()));
+offerRide();
 async function loadTrams() {
   try {
-    trams = await makeTrams({ THREE, base: TRAMS_DATA, scene, camera, surfaceAt, on: tramsOn });
+    trams = await makeTrams({ THREE, base: TRAMS_DATA, scene, camera, surfaceAt, uniforms, on: tramsOn, compiled });
     window.__trams = () => trams;      // a dev hook: what the layer drew and what is under a point, for probes
     trams.setNight(!!uniforms.uNight.value);   // unlit materials glow in the Night mode without this
     trams.step(tramsShown());
+    arrive(300);
   } catch (error) {
+    tramsFailed = true;
     console.warn('The trams did not load.', error);
   }
+  offerRide();
 }
 // The streets (pipeline/s17_zagreb_roads.py): 95,754 ways and 5,821 lamps, laid under the buildings, and lit in the
 // Night mode. Their mesher is web/roads-worker.js (#27): it needs the terrain's (t, cut) texture to pin every
@@ -4660,10 +5373,14 @@ async function startRoads(baseGrid) {
   if (roadsStarted) return;
   roadsStarted = true;
   try {
-    roads = await makeRoads({ THREE, base: DATA, baseGrid, scene, surfaceAt, uniforms, config });
+    const doc = await streetsIn;
+    roads = await makeRoads({ THREE, compiled, base: doc ? STREETS : DATA, baseGrid, scene, surfaceAt, uniforms, config: doc ? { ...config, roads2: doc.roads2 } : config });
+    Object.assign(roads, withRails(roads, trams?.newRails ?? []));
     window.__roads = () => roads;
     roads.setNight(!!uniforms.uNight.value);
     console.log('streets', roads.drawn);
+    plantGardens();
+    arrive(300);
   } catch (error) {
     console.warn('The streets did not load.', error);
   }
@@ -4688,12 +5405,11 @@ function scheduleDeferredLayers() {
     }
   });
   // Attributes follow terrain; they must not wait for the visual layers below.
-  afterReveal.add('attributes', () => loadAttrs().catch(optional('The attributes')));
+  afterReveal.add('attributes', () => askAttrs().catch(optional('The attributes')));
   afterReveal.add('roads', () => startRoads(terrainRoadGrid));
   afterReveal.add('trees', loadTrees);
   if (looks.current === 'foto') afterReveal.add('foto', loadPhotoColours);
   if (looks.current === 'foto') afterReveal.add('ortho', loadClipmap);
-  afterReveal.add('cityHeight', () => loadCityHeight().catch(optional('The shadows')));
   afterReveal.add('monuments', () => loadMonuments().catch(optional('The monuments')));
   afterReveal.add('facts', () => loadFacts().catch(optional('The history facts')));
   afterReveal.add('funicular', () => loadFunicular().catch(optional('The funicular')));
@@ -4791,22 +5507,45 @@ if (new URLSearchParams(location.search).has('debug')) {
 }
 
 let frame = 0;
-let frameDue = -1, weatherMoved = false, lastDueAt = 0;   // #23 scheduling: timestamps belong to drawn frames
+let weatherMoved = false, lastDueAt = 0, due = 0;   // #23 scheduling: timestamps belong to drawn frames; due counts them, for the steps only some need
 // One drawn scene: the dome is the background at every distance, so it takes the camera's place before the draw.
 // The loop and a capture both come through here; a direct renderer.render would draw the dome where the last frame
 // left it, and a camera that moved since then (the home view's flight) would lose its sky.
 function drawScene() {
-  sky.step(camera, uniforms.uNight.value > 0.5);
+  sky.step(camera, uniforms.uNight.value > 0.5, renderer.toneMappingExposure);
+  layCarpet();
+  castShadows();
+  dolac?.step(camera); cafes?.step(camera);
+  trg?.step(camera, boxOfBan());
+  cathedral?.step(camera, boxOfChurch(), clockTime(), !quality.lite);
+  marko?.step(camera, attrs ? MARKO.gid : -1, clockTime(), !quality.lite);
+  column?.step(camera, renderer.domElement.clientHeight / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))), !quality.lite);
+  // From a seat the city wears no pins: the marks, names and years of the map step aside for the draw alone.
+  // The film in the real look keeps the names of its own, and the statues wait for its end.
+  const marks = ride || film?.open ? [labelGroup, plaqueGroup, facts?.group, metroLayer?.group, roofYears?.group, film?.open && !filmDone && monuments?.group].filter(g => g?.visible) : [];
+  for (const g of marks) g.visible = false;
   renderer.render(scene, camera);
+  for (const g of marks) g.visible = true;
 }
 renderer.setAnimationLoop(now => {
   frame++;
   const dt = lastFrameAt ? (now - lastFrameAt) / 1000 : 0;
   if (lastFrameAt) { frameMs.push(now - lastFrameAt); if (frameMs.length > 60) frameMs.shift(); }
+  if (drew) {   // what a drawn frame costs this device
+    drawnMs += (now - lastFrameAt - drawnMs) * 0.5; drew = false;
+  }
+  const took = stopwatch.back(now);
+  if (took !== null) {
+    if (took > drawnMs && took > 140) drawnMs = took;     // the next frame's start says little where the GPU is a frame behind
+    // While the city still arrives a good machine stumbles too: only frames of half a second count then.
+    const calmNow = settled && loaded === config.tiles.length;
+    if (mapRevealed && (calmNow || took > 440) && took < 12000 && document.visibilityState === 'visible') quality.cost(took, now);
+  }
   lastFrameAt = now;
 
   // The cheap steps: they move the camera or the compass only, and cost a handful of microseconds.
   stepFlight(now);
+  stepOpening(now);
   stepRelief(now);
   uniforms.uNow.value = now / 1000;
   uniforms.uMask.value = maskTarget;
@@ -4815,16 +5554,19 @@ renderer.setAnimationLoop(now => {
   north.draw(controls.getAzimuthalAngle());
   const dist = camera.position.distanceTo(controls.target);
   followGround(dist, dt);
-  if (ride) stepRide(dt);         // sets this vr's own camera; drawn at full rate by the ride tier below
+  stepReal(dt);
+  uniforms.uSkyT.value = uniforms.uSkyT2.value = calm.matches ? 0 : now / 1000;
+  if (ride) { trams?.step(tramsShown()); stepRide(dt, now); }   // the tram first: the seat hangs from where it is this very frame
   const [fogNear, fogFar] = weather.fog();
-  uniforms.uFog.value.set(dist * fogNear, dist * fogFar);
+  // A ride's target is only its line of sight, so its fog is measured from a street's length.
+  uniforms.uFog.value.set((ride ? RIDE_FOG : dist) * fogNear, (ride ? RIDE_FOG : dist) * fogFar);
   highlight.step(now, THEME.ui['--accent'], meshes);
 
   // The hover pick: a 1x1 render with all twelve decorative groups turned off costs a frame each, so it asks only
   // when the pointer has rested 60 ms after the last drawn change, caches on (x, y, tiles in), and reads through
   // pickAsync's fence — the CPU never parks on the GPU for a tooltip (#23). A controls change clears the cache
   // (the listener up in Scene), so a dragged map re-asks without the pointer moving.
-  if (pointer && !dragging && !postcard.on && !pickBusy) {
+  if (pointer && !dragging && !ride && !postcard.on && !pickBusy) {
     const [x, y] = pointer;
     const key = `${x},${y},${meshes.length}`;
     if (key !== pickKey && now - pickRestAt >= 60 && now >= dirtyUntil) {
@@ -4840,16 +5582,34 @@ renderer.setAnimationLoop(now => {
     }
   }
 
+  if (holdsPicture({ opened: mapRevealed ? frame - openedAt : -1, houses: meshes.length, ready: housesReady, cost: drawnMs })) return;
+
   // The rate decision (#23): how often what is drawn actually changes.
   const fast = now < dirtyUntil || playing || (typeof flight !== 'undefined' && !!flight) ||
-    (typeof reliefTween !== 'undefined' && !!reliefTween) || !!ride || postcard.on;
+    (typeof reliefTween !== 'undefined' && !!reliefTween) || !!ride || postcard.on || uniforms.uReal.value !== realWant;
+  // While the city loads, a slow device draws a quarter of the time and loads for the rest; a fast one never notices.
+  const loading = !settled || loaded < config.tiles.length;
+  // Before the map opens nobody waits for a picture, only for the city: a tenth of the time then.
+  const steady = drawnMs < 40 ? 0 : Math.min(20000, (mapRevealed ? 4 : 10) * drawnMs);
+  // What moves of its own accord never takes all of a slow device: two thirds of it stay for the cards and the buttons.
+  const ambient = ms => (drawnMs < 60 ? ms : Math.max(ms, Math.min(3000, 3 * drawnMs)));
   let tier;
-  if (fast) tier = 0;
-  else if (weatherMoved) tier = 33;              // snow falls, rain runs, the water shimmers: 30 fps
-  else if (trams && tramsShown() && trams.inView(camera)) tier = 50;   // a tram in frame keeps 20 fps
+  if (fast || (!loading && now < arrivedUntil)) tier = 0;
+  else if (loading && now < arrivedUntil) tier = steady;
+  else if (loading && (weatherMoved || life?.busy)) tier = mapRevealed ? Math.max(33, steady) : Infinity;   // the city first
+  else if (weatherMoved) tier = ambient(33);     // snow falls, rain runs, the water shimmers: 30 fps
+  else if (life?.busy && !calm.matches) tier = ambient(33);   // people walk past: 30 fps
+  else if (trams && tramsShown() && trams.inView(camera)) tier = ambient(50);   // a tram in frame keeps 20 fps
   else tier = Infinity;                          // a still map changes nothing: 0 fps, the GPU idles
-  if (now < frameDue) { stepHoverTips(); return; }   // a rest: nothing drawn changes until the next due frame
+  if (now < frameDue) {   // a rest: nothing drawn changes until the next due frame, unless a tram has come into the view
+    stepHoverTips();
+    if (frameDue === Infinity && frame % 60 === 0 && trams && tramsShown()) { trams.step(true); if (trams.inView(camera)) frameDue = -1; }
+    return;
+  }
   frameDue = now + tier;
+  drew = true;
+  due++;
+  const last = tier === Infinity;   // the map comes to rest with this frame: what is stepped only now and then is stepped now
   if (!quality.locked) quality.frame(now);   // drawn frames only: the ladder judges real cadence, not an idling vsync
   const dueDt = lastDueAt ? (now - lastDueAt) / 1000 : dt;   // the dt a due-frame step actually spans
   lastDueAt = now;
@@ -4857,25 +5617,33 @@ renderer.setAnimationLoop(now => {
   updateLods();
   stepClipmap();   // the tiles follow the camera: this frame draws them and uploads any canvas that changed
   roads?.update(camera);        // far tiles keep only their tertiary-and-up range
-  if (weather.step(dt, dist, controls.target)) applySky();   // the sky moves only while the weather eases
+  monuments?.thin();
+  if (weather.step(dt, ride ? 26 : dist, ride ? camera.position : controls.target)) applySky();   // the sky moves only while the weather eases
   weatherMoved = weather.kind !== 'none';
   // A name is sized and placed from that same distance, so a ride (stepRide) borrows the app's closest zoom, which is
   // the street view the ride is.
-  if (frame % 6 === 0) { updateLabels(ride ? controls.minDistance : dist); updatePlaqueMarkers(); updateMetro(dist); stepPick(); }
-  if (frame % 6 === 3) roofYears?.update();
-  if (monuments && frame % 20 === 9) { monuments.place(); monuments.group.visible = monumentsOn && !faintOn && !document.body.classList.contains('scene-on'); }
+  if (last || due % 6 === 0) { updateLabels(ride ? controls.minDistance : dist); updatePlaqueMarkers(); updateMetro(dist); stepPick(); }
+  if (last || due % 6 === 3) { roofYears?.update(); facts?.step(); }
+  if (monuments && (last || due % 20 === 9)) { monuments.place(); monuments.group.visible = monumentsOn && !faintOn && !document.body.classList.contains('scene-on'); }
   roofYears?.step(dueDt);
   ferries?.step(now / 1000, dist, boatsNow());
+  veg?.near(ride ? camera.position : controls.target, camera, ride ? 0 : dist);
   veg?.step(dueDt);       // the Sljeme cable car's cabins along the mapped line
-  trams?.step(tramsShown());   // the trams: the timetable now, or ZET's live position where the feed has one
+  if (!ride) trams?.step(tramsShown());   // the trams: the timetable now, or ZET's live position where the feed has one
+  if (last || due % 30 === 0) offerRide();
+  stepLife(now);               // people and cars, on the pavements and streets round the eye
   facts?.setYear(uniforms.uYear.value);   // an event appears once the timeline reaches its year
   if (playing) {
+    // A frame that took long (the first ones do, while the machine learns the shaders) stops the film's clock, not the show.
+    const late = film?.open ? Math.min(dueDt * 1000, now - playStart) - 400 : 0;
+    if (late > 0) playStart += late;
     // A click can land inside a frame whose rAF timestamp predates playStart. Never let that frame rewind the film.
     const t = Math.min(1, Math.max(playT0, playT0 + (now - playStart) / DURATION));
     uniforms.uYear.value = playYear(t);
-    // A flight lasts about 0.8 s on screen whatever the film's pace: as many years as the film covers in that time.
-    uniforms.uRise.value = Math.max(2, (playYear(Math.min(1, t + 800 / DURATION)) - playYear(t)));
-    if (!calm.matches) {
+    // A fall lasts as long on screen whatever the film's pace: as many years as the film covers in that time.
+    uniforms.uRise.value = calm.matches ? 0.01 : Math.max(2, playYear(Math.min(1, t + FALL_S * 1000 / DURATION)) - playYear(t));
+    if (film?.open) { if (!calm.matches) stepFilmPath(t, now); }
+    else if (!calm.matches) {
       filmOrbitFrame.orbitT = filmOrbitProgress(t, playT0, filmOrbitFrame.orbitT0);
       const azimuth = filmOrbitFrame.azimuth + filmOrbit(filmOrbitFrame.orbitT, false);
       camera.position.x = controls.target.x + filmOrbitFrame.horizontal * Math.sin(azimuth);
@@ -4885,10 +5653,13 @@ renderer.setAnimationLoop(now => {
     if (t >= 1) {
       stopPlay();
       showFilmArrival();
+      filmDone = true;
     }
     drawHist();
   }
-  if (postcard.on) { sky.step(camera, uniforms.uNight.value > 0.5); drawShot(); } else drawScene();
+  stepFilm(now);
+  if (postcard.on) { sky.step(camera, uniforms.uNight.value > 0.5, renderer.toneMappingExposure); layCarpet(); drawShot(); } else drawScene();
+  stopwatch.sent(now);
   // The poster's copy of the frame is as large as the screen's buffer: let go once the Poster is not on screen.
   if (!postcard.on || postcard.filter !== 'poster') posterPass.release();
   // Deferred loading is scheduled once, behind the reveal, by scheduleDeferredLayers.
@@ -4923,21 +5694,24 @@ function applyHover(x, y, gid) {
 
 // History scenes (web/scene-player.js): the Stories button and ?scene=<id>, both only with FEATURES.scenes. The year goes through the timeline's own
 // setHandle, the from-handle first to rest so the to-handle can reach the scene's year.
+setReal(opensReal(), { remember: false, now: true });
+let storyReal = false;                 // the look a story gives back: it is told in the colours of the years
 const scenePlayer = mountScenePlayer({ THREE, scene: storyGroup, faint: setFaint, camera, controls, origin: config.origin, surfaceAt, calm,
-  lang: () => LANG, setLang: FEATURES.lang ? setLang : null, stopFlight: () => { flight = null; },
+  lang: () => LANG, setLang: FEATURES.lang ? setLang : null, stopFlight: () => { flight = null; }, opening,
   layers: list => { storyLayers = new Set(list); if (metroLayer) metroLayer.group.visible = metroShown();
     updateMetro(camera.position.distanceTo(controls.target)); },
   button: document.querySelector('.stories-open'), enabled: !!FEATURES.scenes,
-  year: { save: () => [uniforms.uYearFrom.value, uniforms.uYear.value],
+  year: { save: () => { storyReal = realOn(); if (storyReal) setReal(false, { remember: false }); return [uniforms.uYearFrom.value, uniforms.uYear.value]; },
     set: y => { stopPlay(); setHandle('uYearFrom', FROM_REST); setHandle('uYear', y); },
-    restore: ([from, to]) => { stopPlay(); uniforms.uYearFrom.value = from; uniforms.uYear.value = to; drawHist(); } } });
+    restore: ([from, to]) => { stopPlay(); uniforms.uYearFrom.value = from; uniforms.uYear.value = to; drawHist(); if (storyReal) setReal(true, { remember: false }); } } });
 
-window.__dbg = { get veg() { return veg; }, get facts() { return facts; }, pinFact, setFacts, setSun,
+window.__dbg = { get settled() { return settled; },
+  filmAt(year) { playT0 = playTime(year); playStart = performance.now(); frameDue = -1; }, get veg() { return veg; }, get facts() { return facts; }, pinFact, setFacts, setSun,
   get sun() { return sunState; }, applySunMode, get sunMode() { return sunMode; },
-  get monuments() { return monuments; }, pinMonument, setMonuments, scenePlayer, renderer, stats, goHome, viewAt, pick, uniforms, camera, controls, setLayer, layers, pinCard, showCard, building, get attrTally() { return attrTally; }, setHideEst, setPhotoOnly, setPlaques, get plaquesOn() { return plaquesOn; }, setMetro, get metroOn() { return metroOn; }, get storyLayers() { return [...storyLayers]; }, metroLayer,
+  get monuments() { return monuments; }, pinMonument, setMonuments, scenePlayer, renderer, setReal, sunShadows, skyMap, get life() { return life; }, stepLife, stats, goHome, viewAt, pick, uniforms, camera, controls, setLayer, layers, pinCard, showCard, building, get attrTally() { return attrTally; }, setHideEst, setPhotoOnly, setPlaques, get plaquesOn() { return plaquesOn; }, setMetro, get metroOn() { return metroOn; }, get storyLayers() { return [...storyLayers]; }, metroLayer,
   get ferries() { return ferries; }, setBoats, get boatTip() { return boatTip.shown; }, get boatsOn() { return boatsOn; }, pinStation, plaqueGroup, get photoGids() { return photoGids; }, meshes, labelGroup, get labels() { return labels; }, flyTo, faceNorth, startPlay, questClick, startQuest, get quests() { return quests; },
-  get trams() { return trams; }, get tramTip() { return tramTip.shown; }, tramOver,
-  get riding() { return ride ? ride.trip : null; }, startRide, endRide,
+  get trams() { return trams; }, get roads() { return roads; }, get tramTip() { return tramTip.shown; }, tramOver,
+  get riding() { return ride ? ride.trip : null; }, startRide, endRide, sitAt, get ride() { return ride; }, rideLook, stepRide, boarding, radio,
   surfaceAt, setRelief, chooseRelief, get relief() { return relief; }, terrain: () => ({ state: terrainState, source: TERRAIN?.source, relief: uRelief.value, cutK: uCutK.value, chunks: chunkMeshes.length }),
   get timelineLabels() { return placedLabels; }, get pinned() { return pinnedGid; }, districtOf,
   get forced() { return forcedGid; }, force, scene, highlight: () => highlight.state(),
@@ -4950,14 +5724,14 @@ window.__dbg = { get veg() { return veg; }, get facts() { return facts; }, pinFa
   // issue #36: the orthophoto clipmap as scripts/ortho_probe.mjs reads it (null when the deploy has no tile base)
   get clipmap() { return clipmap; },
   set clipmap(v) { clipmap = v; },   // a probe's A/B: dropping the clipmap turns uClipOn to 0, exactly as a deploy without tiles
-  clipStats: () => (clipmap ? { ...clipmap.stats, on: uniforms.uClipOn.value,
-    levels: clipmap.levels.map(l => ({ at: l.at, res: l.res, span: l.span, cx: l.cx, cz: l.cz, tiles: l.index.keys.size, bytes: l.index.bytes })),
-    flying: clipmap.flying.size, cached: clipmap.bitmaps.size,
-    indexBytes: clipmap.index.bytes, tileBytes: clipmap.index.levels.reduce((n, l) => n + l.bytes, 0), credit: clipmap.index.credit } : null),
+  clipStats: () => (clipmap ? { ...clipmap.stats, on: uniforms.uClipOn.value, busy: clipmap.busy,
+    levels: clipmap.levels.map(l => ({ res: l.res, span: l.span, on: l.on, held: l.slots.filter(Boolean).length })) } : null),
+  stepClipmap,
   clipTilesOn: () => clipWanted(),
-  rate: () => (performance.now() < dirtyUntil || playing || (typeof flight !== 'undefined' && !!flight) ||
+  rate: () => (performance.now() < Math.max(dirtyUntil, arrivedUntil) || playing || (typeof flight !== 'undefined' && !!flight) ||
     (typeof reliefTween !== 'undefined' && !!reliefTween) || !!ride || postcard.on) ? 60
     : weatherMoved ? 30 : (trams && tramsShown() && trams.inView(camera)) ? 20 : 0,
+  get animDone() { return !flight; },   // the picture gate waits for a flight to land (scripts/shots.mjs)
   rendered: () => renderer.info.render.frame,
   northAzimuth: () => controls.getAzimuthalAngle(),
   treeCount: () => veg?.trees,   // the veg build's own count, not a scene walk

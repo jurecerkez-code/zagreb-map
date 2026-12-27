@@ -4,10 +4,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { parse, ATTR_FLOATS } from '../tile.js';
 
-let build;
+let build, sewn;
 before(async () => {
   globalThis.self ??= {}; // worker.js sets self.onmessage when it loads
-  ({ build } = await import('../worker.js'));
+  ({ build, sewn } = await import('../worker.js'));
 });
 
 const fixture = () => {
@@ -122,4 +122,116 @@ test('a laser tower is a second part of its building, not another building', () 
   assert.equal(plan(m), 200 * 400 + 30 * 30 + 100 * 100);
   // the culling box reaches the spire's tip
   assert.equal(m.top, 900);
+});
+
+// One building with a real roof, 20 x 10 m, its parts all on that outline: a ridge along the middle from x = 0 to 200,
+// eaves at 60 dm, ridge at 90.
+const pitched = (extra, heights = [9]) => {
+  const outline = [[0, 0], [200, 0], [200, 100], [0, 100]], n = heights.length;
+  const rxz = [0, 0, 200, 0, 200, 100, 0, 100, 0, 50, 200, 50], ry = [60, 60, 60, 60, 90, 90];
+  const rtri = [0, 1, 5, 0, 5, 4, 4, 5, 2, 4, 2, 3];
+  return {
+    v: 2, nB: 1, origin: [0, 0], gid: Uint32Array.of(9), year: Int16Array.of(1880), yflag: Uint8Array.of(0),
+    period: Uint8Array.of(4), floors: Uint8Array.of(2), ground: Int16Array.of(0), lay0: Uint32Array.of(0), lay1: Uint32Array.of(0),
+    partStart: Uint32Array.of(0, n), height: Float32Array.from(heights),
+    ringStart: Uint32Array.from({ length: n + 1 }, (_, i) => i), vertStart: Uint32Array.from({ length: n + 1 }, (_, i) => 4 * i),
+    hole: new Uint8Array(n), xz: Int16Array.from(heights.flatMap(() => outline.flat())),
+    roofs: [{ rxz: [...rxz, ...extra.rxz], ry: [...ry, ...extra.ry], rtri: [...rtri, ...extra.rtri] }],
+  };
+};
+const LID = { rxz: [0, 0, 200, 0, 200, 100, 0, 100], ry: [120, 120, 120, 120], rtri: [6, 7, 8, 6, 8, 9] };
+const NONE = { rxz: [], ry: [], rtri: [] };
+const drawnTop = m => Math.max(...[...m.idx].map(i => m.pos[3 * i + 1]));
+
+test('a flat plate hanging over a pitched roof is not drawn, nor a wall up to it', () => {
+  // The city model's fault over the Academy's palace and some 400 others: the whole footprint once more, flat, at full height
+  const with_ = build(pitched(LID, [12])), without = build(pitched(NONE, [12]));
+  assert.equal(drawnTop(with_), 90);
+  assert.equal(with_.idx.length, without.idx.length);
+  assert.equal(plan(with_), 200 * 100);
+});
+
+test('a flat roof with a small sloping one on it keeps its flat part', () => {
+  const t = pitched(NONE);
+  t.roofs = [{ rxz: [0, 0, 200, 0, 200, 100, 0, 100, 10, 10, 30, 10, 20, 30], ry: [90, 90, 90, 90, 60, 60, 80], rtri: [0, 1, 2, 0, 2, 3, 4, 5, 6] }];
+  assert.equal(drawnTop(build(t)), 90);
+});
+
+test('parts that repeat one outline stand one wall there, not one each', () => {
+  const one = build(pitched(NONE, [9])), five = build(pitched(NONE, [9, 9, 9, 9, 9]));
+  assert.equal(five.idx.length, one.idx.length);
+});
+
+test('a kiosk the pipeline cut out at 8 m where the model has it already is not drawn twice', () => {
+  const t = pitched(NONE), square = (a, b, s) => [[a, b], [a + s, b], [a + s, b + s], [a, b + s]].flat();
+  const two = (own, cut) => ({
+    ...t, v: 1, roofs: undefined, nB: 2, gid: Uint32Array.of(1, 2), year: Int16Array.of(0, 0), yflag: Uint8Array.of(0, 0), period: Uint8Array.of(0, 0),
+    floors: Uint8Array.of(1, 1), ground: Int16Array.of(0, 0), lay0: Uint32Array.of(0, 0), lay1: Uint32Array.of(0, 0), partStart: Uint32Array.of(0, 1, 2),
+    height: Float32Array.of(own, cut), ringStart: Uint32Array.of(0, 1, 2), vertStart: Uint32Array.of(0, 4, 8), hole: Uint8Array.of(0, 0),
+    xz: Int16Array.from([...square(0, 0, 70), ...square(2, 2, 72)]),
+  });
+  assert.equal(drawnTop(build(two(3, 8))), 30);
+  assert.equal(drawnTop(build(two(3, 8.4))), 84);
+  const apart = two(3, 8); apart.xz = Int16Array.from([...square(0, 0, 70), ...square(200, 0, 72)]);
+  assert.equal(drawnTop(build(apart)), 80);
+});
+
+// The open edges of a roof: those with a triangle on one side only.
+const openEdges = ({ rtri }) => {
+  const n = new Map();
+  for (let i = 0; i < rtri.length; i += 3) for (let k = 0; k < 3; k++) {
+    const e = [rtri[i + k], rtri[i + (k + 1) % 3]].sort((a, b) => a - b).join();
+    n.set(e, (n.get(e) ?? 0) + 1);
+  }
+  return [...n].filter(([, c]) => c === 1).length;
+};
+const roofOf = tris => {                                       // wound as the tiles are, every triangle with its own corners
+  const out = { rxz: [], ry: [], rtri: [] };
+  for (const t of tris) {
+    const [a, b, c] = t, turned = (b[0] - a[0]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[0] - a[0]) > 0;
+    for (const p of turned ? [a, c, b] : t) { out.rtri.push(out.ry.length); out.rxz.push(p[0], p[2]); out.ry.push(p[1]); }
+  }
+  return { rxz: Int16Array.from(out.rxz), ry: Uint16Array.from(out.ry), rtri: Uint16Array.from(out.rtri) };
+};
+// A round tower's cone, 12 sides, its foot at 100 dm and 50 dm out, cut off at 20 dm from the middle where it is 160 high.
+const cone = (skip = () => false) => {
+  const at = (k, r, y) => { const a = 2 * Math.PI * k / 12; return [Math.round(200 + r * Math.cos(a)), y, Math.round(200 + r * Math.sin(a))]; };
+  return Array.from({ length: 12 }, (_, k) => [
+    [at(k, 50, 100), at(k + 1, 50, 100), at(k + 1, 20, 160)], [at(k, 50, 100), at(k + 1, 20, 160), at(k, 20, 160)],
+  ]).flat().filter((_, i) => !skip(i));
+};
+
+test('a cone that lost its tip gets it back, as steep as the rest', () => {
+  const cut = roofOf(cone()), whole = sewn(cut, () => true);
+  assert.equal(whole.ry.length, cut.ry.length + 1);
+  const tip = whole.ry.length - 1;
+  assert.ok(Math.abs(whole.ry[tip] - 200) <= 4, `the tip at ${whole.ry[tip]}`);
+  assert.ok(Math.hypot(whole.rxz[2 * tip] - 200, whole.rxz[2 * tip + 1] - 200) < 2);
+  assert.equal(openEdges(whole), 12);                          // the eave, and nothing else
+});
+
+test('a yard in the outline stays a yard', () => {
+  const cut = roofOf(cone()), yard = (x, z) => Math.hypot(x - 200, z - 200) > 19;
+  assert.equal(sewn(cut, yard).ry.length, cut.ry.length);
+  assert.equal(openEdges(sewn(cut, yard)), 24);
+});
+
+test('the thin triangle a slope lost is put back', () => {
+  // two slopes side by side whose points along the shared edge do not match, a sliver between them missing
+  const roof = roofOf([[[0, 100, 0], [100, 100, 0], [100, 130, 60]], [[0, 100, 0], [98, 131, 64], [0, 150, 100]], [[98, 131, 64], [100, 150, 100], [0, 150, 100]]]);
+  const whole = sewn(roof, () => true);
+  assert.equal(whole.rtri.length / 3, 4);
+  assert.equal(openEdges(whole), 6);                           // the way round: no edge is open within
+});
+
+test('one slope a hand above the next is tiled down to it, with no wall between', () => {
+  // the ridge's two sides, the southern one lying 5 dm lower along the ridge
+  const t = pitched(NONE, [5]);
+  t.roofs = [roofOf([[[0, 60, 0], [200, 60, 0], [200, 90, 50]], [[0, 60, 0], [200, 90, 50], [0, 90, 50]], [[0, 85, 50], [200, 85, 50], [200, 60, 100]], [[0, 85, 50], [200, 60, 100], [0, 60, 100]]])];
+  const m = build(t), walls = [];
+  for (let k = 0; k < m.idx.length; k += 3) {
+    const p = [0, 1, 2].map(o => [0, 1, 2].map(c => m.pos[3 * m.idx[k + o] + c]));
+    if (p.every(q => Math.abs(q[2] - 50) < 5) && Math.max(...p.map(q => q[1])) === 90) walls.push(Math.min(...p.map(q => q[1])));
+  }
+  assert.ok(walls.length && walls.every(y => y > 80), `down to ${walls}`);
 });

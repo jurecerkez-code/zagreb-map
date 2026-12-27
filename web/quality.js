@@ -43,6 +43,45 @@ export function nextStep(i, fps, sinceChange) {
   return i;
 }
 
+// A device that takes a tenth of a second and more for one frame never fills the window above (two dozen frames in two
+// seconds), and frames over 250 ms read as a hidden tab there: the slowest machines of all were left at full scale for
+// good. They are judged by what a drawn frame costs, from its start to the GPU's word that it is done: three in a row,
+// and the slower, the further down at once. When the bottom step still crawls, `lite` asks the page for its cheaper
+// drawing (app.js goLite), and that stays for the visit.
+export const CRAWL_MS = 140, CRAWL_RUN = 3;
+export function crawlStep(i, costs) {
+  const run = costs.slice(-CRAWL_RUN);
+  if (run.length < CRAWL_RUN || Math.min(...run) < CRAWL_MS) return { step: i, lite: false };
+  const cost = run.sort((a, b) => a - b)[CRAWL_RUN >> 1], last = STEPS.length - 1;
+  return { step: Math.min(last, i + (cost > 440 ? last : cost > 220 ? 2 : 1)), lite: i === last || cost > 440 };
+}
+
+// Whether the picture waits while the page opens. Behind the loading screen a slow machine's time goes to the city, not to
+// pictures nobody sees, and no machine stops the page for a shader the driver is still learning. Then the page opens
+// first, its buttons with it: the first picture of the city can hold a slow machine for seconds.
+// opened: frames since the page opened, -1 before; houses: tiles in; ready: their shader is; cost: ms per drawn frame.
+export const holdsPicture = ({ opened, houses, ready, cost }) => (opened < 0 ? houses > 0 && (!ready || cost >= 25) : opened < 3);
+
+// Asks the GPU when it is done with a frame, without ever waiting for the answer: `sent` right after the frame's
+// draws, `back` at the start of every later one, which gives the frame's cost once and null otherwise.
+export function makeStopwatch(gl) {
+  let sync = null, from = 0;
+  return {
+    sent(started) {
+      if (sync || !gl.fenceSync) return;
+      from = started;
+      sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      gl.flush();
+    },
+    back(now) {
+      if (!sync || gl.getSyncParameter(sync, gl.SYNC_STATUS) !== gl.SIGNALED) return null;
+      gl.deleteSync(sync);
+      sync = null;
+      return now - from;
+    },
+  };
+}
+
 // The page's owner: call quality.frame(now) from the render loop each frame (issue #23: on a drawn frame, the idle
 // map does not feed it); it applies the scale itself and leaves a console line every time, honest about what it just
 // did. `base` is the start (min(devicePixelRatio, 1.5) with MSAA on, #23); `boost` is the full-dpr ceiling the ladder
@@ -50,13 +89,13 @@ export function nextStep(i, fps, sinceChange) {
 // `startStep` opens the ladder one notch down on GPUs whose own name says integrated (Intel, Mali, Adreno, ...).
 export function makeQuality({ renderer, base = Math.min(
     typeof window !== 'undefined' ? (window.devicePixelRatio || 1) : 1, 1.5), boost = Math.min(
-    typeof window !== 'undefined' ? (window.devicePixelRatio || 1) : 1, 2), startStep = 0, locked = false,
+    typeof window !== 'undefined' ? (window.devicePixelRatio || 1) : 1, 2), startStep = 0, locked = false, onLite = () => {},
   say = (...a) => console.info(...a) } = {}) {
   const gaps = [];
   let boosted = false;
   let i = Math.max(0, Math.min(STEPS.length - 1, startStep));
   let lastChange = -1e9;
-  let last = -1e9;
+  let last = -1e9, costs = [], lite = false;
 
   const scale = () => boosted ? boost : base * STEPS[i];
   const apply = fps => {
@@ -65,6 +104,16 @@ export function makeQuality({ renderer, base = Math.min(
   };
 
   return {
+    // What a drawn frame took (ms).
+    cost(ms, now) {
+      if (locked) return;
+      costs.push(ms);
+      if (costs.length > CRAWL_RUN) costs.shift();
+      const v = crawlStep(i, costs);
+      if (v.step !== i) { i = v.step; boosted = false; lastChange = now; costs = []; apply(1000 / ms); }
+      if (v.lite && !lite) { lite = true; say('quality: a slow device, drawing the plain way'); onLite(); }
+    },
+    get lite() { return lite; },
     frame(now) {
       if (last > 0) {
         gaps.push({ t: now, dt: now - last });

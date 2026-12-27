@@ -23,20 +23,25 @@ jobs:
         run: |
           current=$(python3 -c "import json;print(json.load(open('web/data/current.json'))['version'])")
           trams=$(python3 -c "import json;d=json.load(open('web/data/current.json'));print(d.get('trams_version') or d['version'])")
-          echo "serving $current, with tram timetable $trams"
+          streets=$(python3 -c "import json;d=json.load(open('web/data/current.json'));print(d.get('streets_version') or d['version'])")
+          echo "serving $current, with tram timetable $trams and streets $streets"
           for d in web/data/v*; do
             [ -d "$d" ] || continue
-            if [ "$(basename "$d")" != "$current" ] && [ "$(basename "$d")" != "$trams" ]; then
+            if [ "$(basename "$d")" != "$current" ] && [ "$(basename "$d")" != "$trams" ] && [ "$(basename "$d")" != "$streets" ]; then
               rm -rf "$d"
             fi
           done
           du -sh web
+      # The photographed ground and roofs are too many files for git: a release holds them (issue #36).
+      - name: Bring in the orthophoto's tiles
+        run: python3 scripts/fetch_ortho.py
+
       # Which commit the site is: the page shows it in the console and via __dbg.__build, so a stale tab stops
       # impersonating the latest deploy and "is it live?" stops needing a human answer.
       - name: Bundle deployed app and module workers (source stays build-free)
         run: |
           npx --yes esbuild@0.27.0 web/app.js --bundle --format=esm --minify --splitting --outdir=web/dist --external:./vendor/*
-          npx --yes esbuild@0.27.0 web/worker.js web/terrain-worker.js web/roads-worker.js --bundle --format=esm --minify --splitting --outdir=web/dist --external:./vendor/*
+          npx --yes esbuild@0.27.0 web/worker.js web/terrain-worker.js web/roads-worker.js web/ortho-worker.js --bundle --format=esm --minify --splitting --outdir=web/dist --external:./vendor/*
           node scripts/pages-dist.mjs
 
       - name: Stamp the build

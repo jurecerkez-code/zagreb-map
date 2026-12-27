@@ -61,7 +61,7 @@ REVALIDATE = "public, max-age=0, must-revalidate"
 WEEK = "public, max-age=604800"
 
 
-def headers(version: str, *, release: bool, trams_version: str | None = None) -> str:
+def headers(version: str, *, release: bool, trams_version: str | None = None, streets_version: str | None = None) -> str:
     """The _headers file. Every request gets the security headers (and noindex on a preview); each path gets
     Cache-Control from exactly one rule, because Cloudflare joins a header two matching rules both set.
 
@@ -75,7 +75,7 @@ def headers(version: str, *, release: bool, trams_version: str | None = None) ->
     blocks = [
         ("/*", everywhere),
         # City and timetable versions never change under their own names.
-        *(item for v in dict.fromkeys((version, trams_version or version)) for item in [
+        *(item for v in dict.fromkeys((version, trams_version or version, streets_version or version)) for item in [
             (f"/data/{v}/*", [f"Cache-Control: {IMMUTABLE}"]),
             (f"/data/{v}/*.gz", ["Content-Type: application/octet-stream"]),
         ]),
@@ -105,7 +105,7 @@ def named_version(web: Path, key: str = "version") -> str | None:
     if not current.is_file():
         raise SystemExit(f"build_dist: {current} is missing: build the data first (uv run python -m pipeline.run)")
     version = json.loads(current.read_text(encoding="utf-8")).get(key)
-    if version is None and key == "trams_version":
+    if version is None and key in ("trams_version", "streets_version"):
         return None
     if not isinstance(version, str) or not VERSION_RE.fullmatch(version):
         raise SystemExit(f"build_dist: {current} names {key} {version!r}, not a safe version folder name")
@@ -241,7 +241,8 @@ def build(out: Path = DIST, *, web: Path = WEB, data: Path = DATA, release: bool
                          f"local look, never a deploy):{listed}")
     version = current_version(web)
     trams_version = named_version(web, "trams_version")
-    versions = tuple(dict.fromkeys((version, trams_version or version)))
+    streets_version = named_version(web, "streets_version")
+    versions = tuple(dict.fromkeys((version, trams_version or version, streets_version or version)))
     prints = {v: fingerprint(web / "data" / v) for v in versions}
     for v in versions:
         check_unchanged(v, prints[v], web)
@@ -279,7 +280,7 @@ def build(out: Path = DIST, *, web: Path = WEB, data: Path = DATA, release: bool
         (out / "data" / "photos").mkdir()
     for key in photos:
         shutil.copy2(web / "data" / "photos" / key, out / "data" / "photos" / key)
-    (out / "_headers").write_text(headers(version, release=release, trams_version=trams_version), encoding="utf-8")
+    (out / "_headers").write_text(headers(version, release=release, trams_version=trams_version, streets_version=streets_version), encoding="utf-8")
 
     n, total, largest, size = check_limits(out)
     for v in versions:

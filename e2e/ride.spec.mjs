@@ -7,6 +7,9 @@
 import { test, expect } from '@playwright/test';
 import { settled } from './settled.mjs';
 
+// The ride shows the city as it is, which is how a new visitor finds the page.
+test.use({ storageState: { cookies: [], origins: [] } });
+
 // A background tab throttles rAF to about a frame a second, which is how a five-minute spec read four samples of
 // the page before: bring the page forward so frames and the idle tiers run at the page's own cadence.
 const boot = async page => {
@@ -54,10 +57,9 @@ test('the ride: on the track, at tram speed, and it really stops at stops', asyn
   // The trip with the EARLIEST next stop after now (a dwell the test can wait for), instead of an hour-of-day window
   // the suite happened to run at. The stop must NOT be the terminus: a trip ends at its last stop's arrival, the
   // ride ejects there, and the stand that follows belongs to nobody's window.
-  const picked = await page.evaluate(() => {
+  const picked = await page.evaluate(async () => {
     const trams = window.__dbg.trams;
-    const now = new Date();
-    const secNow = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
+    const secNow = (await import('/trams.js')).tramNow().sec;      // Zagreb's, wherever this browser stands
     let best = null, wait = Infinity;
     for (const e of trams.list) {
       if (e.live) continue;   // a live tram jitters with the feed's own noise even at a stand; the timetable twin stands bit-still
@@ -149,9 +151,9 @@ test('a live feed that jumps 150 m never steps the drawn position', async ({ pag
 
   // The jump must stay on its own tracks: pick a scheduled draw whose own next stop lies ≥ 300 m ahead, so both
   // snapshot points are inside the trip's own running section and the timetable's expectation is never null.
-    fixture = await page.evaluate(() => {
+  fixture = await page.evaluate(async () => {
     const n = window.__dbg.trams.net;
-    const nowSec = (new Date()).getHours() * 3600 + (new Date()).getMinutes() * 60 + (new Date()).getSeconds();
+    const nowSec = (await import('/trams.js')).tramNow().sec;      // Zagreb's, wherever this browser stands
     // "Stays in schedule" is the real question: a drawn expectation must exist through the whole test window —
     // ask positionAt 300 s ahead. (trips[t*5+2] is the shape's length in METRES; subtracting seconds from it once
     // made this check select by shape length instead of time.)
@@ -160,8 +162,8 @@ test('a live feed that jumps 150 m never steps the drawn position', async ({ pag
     if (!run) run = window.__dbg.trams.list.find(e => !e.live && Number.isFinite(e.d)
       && n.positionAt(e.trip, nowSec + 300)
       && n.pointAt(n.trips[e.trip * 5], e.d - 150 + 100, undefined));   // running with room for both snapshot points
-    // Something to fall back on when the city just ended its rush: trip 0, safely early in its shape.
-    const t = run ? run.trip : 0;
+    // Something to fall back on when the city just ended its rush: any trip of this date, safely early in its shape.
+    const t = run ? run.trip : n.runningAt(nowSec)[0] ?? 0;
     const d0 = run ? run.d - 150 : 10;
     // p1 must land before the trip's own last call: the delay model renders through the timetable's expectations,
     // and out-of-window readings are never eased.

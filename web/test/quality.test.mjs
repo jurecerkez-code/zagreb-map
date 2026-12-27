@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { medianFps, nextStep, shouldBoost, makeQuality, STEPS, BOOST_MS, LOW, HIGH, WINDOW_MS, COOLDOWN_MS } from '../quality.js';
+import { holdsPicture, medianFps, nextStep, shouldBoost, makeQuality, crawlStep, makeStopwatch, CRAWL_MS, STEPS, BOOST_MS, LOW, HIGH, WINDOW_MS, COOLDOWN_MS } from '../quality.js';
 
 // Frames of constant gaps at `fps`, ending at `now`.
 function gapsAt(fps, n = 60, now = 100000) {
@@ -95,4 +95,49 @@ test('startStep opens the ladder one notch down (weak GPUs), never below the bot
   assert.equal(makeQuality({ renderer, base: 1.5, startStep: 1 }).step, 1);
   assert.equal(makeQuality({ renderer, base: 1.5, startStep: 99 }).step, STEPS.length - 1);
   assert.equal(makeQuality({ renderer, base: 1.5, startStep: -3 }).step, 0);
+});
+
+test('a crawling device is judged by its frames\' cost: three in a row, further down the slower, then the plain drawing', () => {
+  const bottom = STEPS.length - 1;
+  assert.deepEqual(crawlStep(0, [900, 900]), { step: 0, lite: false }, 'two frames are no run');
+  assert.deepEqual(crawlStep(0, [900, CRAWL_MS - 1, 900]), { step: 0, lite: false }, 'a stall between good frames is a stall');
+  assert.deepEqual(crawlStep(0, [150, 160, 170]), { step: 1, lite: false });
+  assert.deepEqual(crawlStep(0, [250, 260, 270]), { step: 2, lite: false });
+  assert.deepEqual(crawlStep(0, [600, 700, 800]), { step: bottom, lite: true });
+  assert.deepEqual(crawlStep(bottom, [150, 160, 170]), { step: bottom, lite: true }, 'nothing left but to draw less');
+});
+
+test('one frame a second gets to half scale and the plain drawing at once, and is asked for it once', () => {
+  const scales = [], asked = [], q = makeQuality({ renderer: { setPixelRatio: s => scales.push(s) }, base: 1, say: () => {}, onLite: () => asked.push(1) });
+  for (let t = 1000; t < 12000; t += 1000) q.cost(1000, t);
+  assert.deepEqual(scales, [STEPS.at(-1)]);
+  assert.deepEqual([q.lite, asked.length], [true, 1]);
+  const held = makeQuality({ renderer: { setPixelRatio() { throw new Error('locked'); } }, base: 1, locked: true, say: () => {} });
+  for (let i = 0; i < 9; i++) held.cost(1000, i);
+  assert.deepEqual([held.step, held.lite], [0, false], 'a scale the address asks for stays');
+});
+
+test('the stopwatch asks the GPU without waiting, one frame at a time', () => {
+  let done = false, open = 0;
+  const gl = { SYNC_GPU_COMMANDS_COMPLETE: 1, SYNC_STATUS: 2, SIGNALED: 3, flush() {}, fenceSync: () => (open++, {}), deleteSync: () => open--, getSyncParameter: () => done ? 3 : 4 };
+  const w = makeStopwatch(gl);
+  assert.equal(w.back(5), null);
+  w.sent(10); w.sent(20);
+  assert.equal(open, 1, 'a second frame waits its turn');
+  assert.equal(w.back(30), null);
+  done = true;
+  assert.equal(w.back(310), 300);
+  assert.equal(w.back(320), null);
+  assert.equal(open, 0);
+  makeStopwatch({}).sent(1);                                           // an old context: no fences, no verdict, no error
+});
+
+test('while the page opens, the picture waits where it would cost the visitor time', () => {
+  const at = over => holdsPicture({ opened: -1, houses: 3, ready: true, cost: 16, ...over });
+  assert.equal(at({}), false, 'a quick machine shows the city arriving');
+  assert.equal(at({ cost: 200 }), true, 'a slow one loads instead');
+  assert.equal(at({ cost: 200, houses: 0 }), false, 'the empty sky costs nothing');
+  assert.equal(at({ ready: false }), true, 'nobody waits on the driver');
+  assert.equal(at({ opened: 0, cost: 200 }), true, 'the page first');
+  assert.equal(at({ opened: 3, cost: 200, ready: false }), false, 'then the city, whatever it costs');
 });

@@ -2,7 +2,7 @@
 // app.js wraps in three.js geometries. One message in ({terrain, water, chunkCells, fadeM}), one out. The shore cells
 // and the quay walls come in groups of two by two chunks, each with its own index range, box and height bounds (hMax,
 // hMin: see web/terrain.js), so they cull; each chunk carries the same bounds.
-import { ShapeUtils, Vector2 } from './vendor/three.core.js';
+import { DataUtils, ShapeUtils, Vector2 } from './vendor/three.core.js';
 import {
   chunkIndices, chunkVertices, edgeMesh, fadeField, heightTexture, parsePolygons, parseTerrain, wallMesh, waterMesh,
 } from './terrain.js';
@@ -22,14 +22,14 @@ export function buildTerrain(terrain, water, { chunkCells, fadeM }) {
   const groupCells = 2 * chunkCells;
   return {
     grid: { x0: T.x0, z0: T.z0, cell: T.cell, nx: T.nx, nz: T.nz, waterZ: T.waterZ }, source: T.source,
-    levels: T.levels, tex: heightTexture(T), fade: fadeField(T, fadeM),
+    levels: T.levels, tex: heightTexture(T), hills: Uint16Array.from(T.h, DataUtils.toHalfFloat), fade: fadeField(T, fadeM),
     verts, chunks: chunkIndices(T, chunkCells),
     edge: edgeMesh(T, triangulate, groupCells), water: waterMesh(polys, T.levels, triangulate),
     walls: wallMesh(polys, T.levels, T.shore, T, groupCells),
   };
 }
 
-export const transferables = m => [m.levels.buffer, m.tex.buffer, m.fade.buffer, m.verts.buffer,
+export const transferables = m => [m.levels.buffer, m.tex.buffer, m.hills.buffer, m.fade.buffer, m.verts.buffer,
   m.edge.xz.buffer, m.edge.idx.buffer, m.water.xz.buffer, m.water.idx.buffer, m.water.level.buffer,
   m.walls.xz.buffer, m.walls.top.buffer, m.walls.level.buffer, m.walls.idx.buffer,
   ...m.chunks.flatMap(c => [c.lod0.buffer, c.lod1.buffer])];

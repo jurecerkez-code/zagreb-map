@@ -38,6 +38,21 @@
   corner: {en: "© OpenStreetMap contributors", sv: "© OpenStreetMap contributors"}
   status: confirmed
 
+# Today's OpenStreetMap streets, passages (tunnel=building_passage), roofs on posts and squares for the city's box
+# (pipeline/overture.py), read by pipeline/s21_streets.py to keep houses out of the street. Overture's guides state ODbL
+# for the buildings and base themes and its release notes for transportation (read 2026-12-27). Not in a city build's own
+# zagreb.json: streets.json carries the credit, and the page adds it to About.
+- id: overture
+  url: https://docs.overturemaps.org/guides/buildings/
+  publisher: Overture Maps Foundation, OpenStreetMap contributors
+  product: Overture Maps 2026-12-16.0
+  dataset: Overture Maps
+  licence: ODbL-1.0
+  licence_url: https://opendatacommons.org/licenses/odbl/1-0/
+  attribution: Overture Maps 2026-12-16.0, © OpenStreetMap contributors, Microsoft's building detections, Overture Maps Foundation, ODbL (modified; streets, passages, covered ways, squares and which houses stand today)
+  modified: true
+  status: confirmed
+
 # Zagreb's trams (pipeline/s16_zagreb_trams.py): ZET's own GTFS, 19 lines, 105 shapes and 3,838 trips on 2026-11-03,
 # plus the live vehicle positions the page polls through scripts/serve.py. ZET's page
 # (preuzimanja/odredbe/datoteke-u-gtfs-formatu/669) states that both the static and the realtime feed, authored by
@@ -75,7 +90,7 @@
   dataset: Copernicus DEM GLO-30
   licence: LicenseRef-Copernicus
   licence_url: https://spacedata.copernicus.eu/documents/20123/121286/CSCDA_ESA_Mission-specific+Annex_31_Oct_22.pdf
-  attribution: Produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved (terrain away from buildings)
+  attribution: Produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved (terrain between and away from buildings)
   modified: true
   status: pending-O1   # check the GLO-30 licence's redistribution terms for derived terrain before a release
 
@@ -144,6 +159,8 @@
 # request sent the same morning: the service's imagery may be used as the texture of roofs and ground, credited
 # "Grad Zagreb"; local JPEG tiles may be kept; no other conditions. scripts/sample_ortho.py sampled roof and ground
 # colours for 297,013 of 298,675 buildings from it, and data/raw/ortho/ keeps the tiles that were read.
+# Publishing derived tiles (issue #36): the project's owner, who holds the City's email, confirmed on 26.12.2026 that the
+# permission covers it.
 - id: gz_orthofoto
   url: https://geoportal.zagreb.hr/Public/Ortofoto2022_Public/MapServer/WMSServer
   local_copy: data/raw/ortho
@@ -155,7 +172,7 @@
   licence_url: https://geoportal.zagreb.hr/Public/Ortofoto2022_Public/MapServer/WMSServer
   licence_note: {en: "email 29.10.2026", sv: "e-pošta 29.10.2026."}
   credit_as: {en: "Grad Zagreb", sv: "Grad Zagreb"}
-  terms: "Grad Zagreb, used with permission (email 29.10.2026, opendata@zagreb.hr): the public Ortofoto2022 WMS imagery may be used as the texture of roofs and ground, credited 'Grad Zagreb'; local JPEG tiles are allowed; no other conditions"
+  terms: "Grad Zagreb, used with permission (email 29.10.2026, opendata@zagreb.hr): the public Ortofoto2022 WMS imagery may be used as the texture of roofs and ground, credited 'Grad Zagreb'; local JPEG tiles are allowed; no other conditions. Publishing tiles derived from it: confirmed by the project's owner, 26.12.2026 (issue #36)"
   attribution: "Grad Zagreb orthophoto 2022, © Grad Zagreb, used with permission (email 29.10.2026); roof and ground colours sampled from the imagery (modified)"
   modified: true
   status: confirmed
@@ -195,5 +212,17 @@
   licence: CC-BY-4.0
   licence_url: https://creativecommons.org/licenses/by/4.0/
   attribution: World Settlement Footprint Evolution, DLR, CC BY 4.0 (modified; settlement years sampled per building)
+  modified: true
+  status: confirmed
+
+# The people on the streets and in the trams (blender/people.py), not a dataset of the city: bodies, clothes and hair.
+- id: makehuman
+  url: https://www.npmjs.com/package/ara3d-data/v/1.4.0
+  publisher: MakeHuman (Data Collection AB, Joel Palmius, Jonas Hauquier; suits by Margaret Toigo)
+  product: MakeHuman base mesh, targets and proxies, as packed by ara3d-data 1.4.0
+  dataset: MakeHuman assets
+  licence: CC0-1.0
+  licence_url: https://creativecommons.org/publicdomain/zero/1.0/
+  attribution: MakeHuman base mesh, clothes and hair, CC0 (modified; eight typical passers-by, none a real person)
   modified: true
   status: confirmed

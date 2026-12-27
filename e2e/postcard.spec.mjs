@@ -19,7 +19,8 @@ async function open(page, query = '') {
   await settled(page);
   // The tests compare shots taken moments apart: in a build with boats they would sail between two shots, and the water
   // would ripple, so both stand still here (the frames are what the postcard leaves out, not what moves).
-  await page.evaluate(() => { window.__dbg.ferries?.freeze(0); window.__dbg.pauseEffects(true); });
+  // The trees lean in the wind as well.
+  await page.evaluate(() => { window.__dbg.ferries?.freeze(0); window.__dbg.pauseEffects(true); window.__dbg.veg?.setWind(0); });
 }
 // What a history scene sets aside, and the search, the credit and the veils.
 const ASIDE = ['.masthead', '.modes', '.corner', '.panel', '.timeline', '.howto', '.credits', '.veil-top', '.veil-bottom'];

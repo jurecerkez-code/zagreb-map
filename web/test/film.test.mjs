@@ -28,14 +28,14 @@ function filmLifecycle(year = 1976.6, orbitT = 0.31) {
   const events = [], microtasks = [];
   const env = {
     events, microtasks,
-    uniforms: { uYear: { value: year }, uYearFrom: { value: 1199 }, uPlaying: { value: 1 }, uRise: { value: 2 } },
+    uniforms: { uYear: { value: year }, uYearFrom: { value: 1199 }, uPlaying: { value: 1 }, uRise: { value: 2 }, uLast: { value: { z: 1 } } },
     config: { histogram, yearMax: 2026 }, T0: 1200, FROM_REST: 1199,
     playing: true, playT0: 0.8,
     filmOrbitFrame: { azimuth: 0.1, horizontal: 500, orbitT0: 0, orbitT },
     camera: { position: { x: 300, z: 400 } },
     controls: { target: { x: 0, z: 0 }, getAzimuthalAngle: () => 0.4 },
     calm: { matches: false }, filmOrbit,
-    filmTimeAtYear: (...args) => { events.push('inverse'); return filmTimeAtYear(...args); },
+    playTime: year => { events.push('inverse'); return filmTimeAtYear(year, histogram, 1200, 2026); },
     playYear: t => { events.push('year'); return filmYear(t, histogram, 1200, 2026); },
     performance: { now: () => { events.push('now'); return 1000 + events.length; } },
     setHandle: (which, value) => { env.uniforms[which].value = value; },
@@ -44,7 +44,7 @@ function filmLifecycle(year = 1976.6, orbitT = 0.31) {
     queueMicrotask: callback => microtasks.push(callback),
   };
   const factory = new Function('env', `
-    const { uniforms, config, T0, FROM_REST, camera, controls, calm, filmOrbit, filmTimeAtYear, playYear,
+    const { uniforms, config, T0, FROM_REST, camera, controls, calm, filmOrbit, playTime, playYear,
       performance, setHandle, playIcon, playBtn, T, drawHist, clearTimeout, filmNote, queueMicrotask } = env;
     let playing = env.playing, playT0 = env.playT0, playStart = 0, pausedFilmYear = null, pausedFilm = null;
     let filmOrbitFrame = env.filmOrbitFrame, frameDue = 0, arrivalTimer = null;

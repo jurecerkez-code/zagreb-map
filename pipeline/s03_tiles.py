@@ -857,8 +857,9 @@ def current_payload(version: str, previous: dict | None = None) -> dict:
     """The data version a build switches current.json to; the tram timetable keeps its own version, so a new
     city build must carry the pointer over instead of silently leaving every live tram without a shape."""
     payload = {"version": version}
-    if isinstance(previous, dict) and isinstance(previous.get("trams_version"), str):
-        payload["trams_version"] = previous["trams_version"]
+    for key in ("trams_version", "streets_version"):
+        if isinstance(previous, dict) and isinstance(previous.get(key), str):
+            payload[key] = previous[key]
     return payload
 
 

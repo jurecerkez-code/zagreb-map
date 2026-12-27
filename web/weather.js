@@ -12,6 +12,7 @@
 // Remembered as localStorage hfh-weather; ?weather=snow|rain|fog in a link wins, and Clear takes it out of the address.
 // Pure helpers tested by web/test/weather.test.mjs; e2e/weather.spec.mjs checks the page.
 import { rgb, hex, luma } from './tone.js';
+import { writeFrame } from './tram-model.js';
 
 export const WEATHER_KEY = 'hfh-weather';
 
@@ -148,6 +149,8 @@ const FLAKE_VERT = /* glsl */`
   uniform vec3 uBoxMin, uBoxSize;
   uniform float uT, uRain, uSize, uPx, uPr, uNear, uSpeed0, uSpeed1;
   uniform vec2 uFog, uClamp, uPhase;
+  uniform mat4 uCar[5];       // a ridden tram's five sections, world to section: nothing falls inside it
+  uniform float uCabin;
   out float vAlpha;
   out float vSize;
   const float TAU = 6.2831853;
@@ -169,6 +172,10 @@ const FLAKE_VERT = /* glsl */`
     // None right at the camera (they would fill the screen), fewer and fainter with distance, gone in the fog.
     vAlpha = edge * smoothstep(uNear, 4.0 * uNear, z) * (1.0 - smoothstep(uFog.x, uFog.y, length(mv.xyz)))
       * clamp(px / uClamp.x, 0.0, 1.0);
+    if (uCabin > 0.5) for (int i = 0; i < 5; i++) {
+      vec3 l = abs((uCar[i] * vec4(w, 1.0)).xyz - vec3(0.0, 1.7, 0.0));
+      if (l.x < 3.9 && l.y < 1.75 && l.z < 1.18) vAlpha = 0.0;
+    }
     vSize = clamp(px, uClamp.x, uClamp.y) * uPr;
     gl_PointSize = vSize;
     gl_Position = projectionMatrix * mv;
@@ -230,6 +237,7 @@ export function makeWeather(THREE, { uniforms, camera, renderer, reduced = () =>
     uPhase: { value: new THREE.Vector2() }, uT: { value: 0 }, uRain: { value: 0 }, uSize: { value: 1 }, uPx: { value: 1 },
     uPr: { value: 1 }, uNear: { value: 1 },
     uSpeed0: { value: 3 }, uSpeed1: { value: 6 }, uClamp: { value: new THREE.Vector2(1, 6) }, uFog: uniforms.uFog,
+    uCar: { value: Array.from({ length: 5 }, () => new THREE.Matrix4()) }, uCabin: { value: 0 },
     uInk: { value: new THREE.Color('#ffffff') }, uAmount: { value: 0 }, uAlpha: { value: 1 },
   };
   const material = new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: FLAKE_VERT,
@@ -329,8 +337,15 @@ export function makeWeather(THREE, { uniforms, camera, renderer, reduced = () =>
     return moved;
   }
 
+  // The five frames (web/tram-model.js poseTram) of the tram the visitor rides, or null: nothing falls inside it.
+  const spot = new Float64Array(16);
+  function cabin(sections) {
+    u.uCabin.value = sections ? 1 : 0;
+    sections?.forEach((f, i) => { writeFrame(spot, 0, f); u.uCar.value[i].fromArray(spot).invert(); });
+  }
+
   return {
-    group, set, step, retheme,
+    group, set, step, retheme, cabin,
     get kind() { return kind; },
     sky: lookSky => skyAt(lookSky, { snow: smooth(levels.snow), rain: smooth(levels.rain), fog: smooth(levels.fog) }),
     fog: () => fogNow,

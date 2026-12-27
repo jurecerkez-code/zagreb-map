@@ -60,9 +60,10 @@ test('local module paths and every Pages bundle entry are explicit', async () =>
     readFile(new URL('../../.github/workflows/pages.yml', import.meta.url), 'utf8'),
   ]);
   assert.match(index, /<script type="module" src="app\.js"><\/script>/);
-  for (const [source, name] of [[app, 'worker.js'], [app, 'terrain-worker.js'], [roads, 'roads-worker.js']]) {
+  for (const [source, name] of [[app, 'worker.js'], [app, 'terrain-worker.js'], [roads, 'roads-worker.js'], [app, 'ortho-worker.js']]) {
     assert.ok(source.includes(`new Worker(new URL('${name}', import.meta.url)`), `${name} must resolve beside its module in source and dist layouts`);
   }
-  for (const name of ['web/app.js', 'web/worker.js', 'web/terrain-worker.js', 'web/roads-worker.js']) assert.ok(workflow.includes(name), `${name} is not bundled by Pages`);
+  for (const name of ['web/app.js', 'web/worker.js', 'web/terrain-worker.js', 'web/roads-worker.js', 'web/ortho-worker.js']) assert.ok(workflow.includes(name), `${name} is not bundled by Pages`);
   assert.ok(workflow.includes('node scripts/pages-dist.mjs'));
+  assert.ok(workflow.includes('python3 scripts/fetch_ortho.py'), 'the photograph is switched on where its tiles are brought in');
 });

@@ -14,12 +14,27 @@
 // the street, not one shifted by a laptop's time zone.
 export const ZONE = 'Europe/Zagreb';
 
-// Seconds since midnight in Zagreb, with the fraction of the second: the schedule counts in seconds of the day.
-export function tramClock(date = new Date(), zone = ZONE) {
-  const p = new Intl.DateTimeFormat('en-GB', { timeZone: zone, hour: '2-digit', minute: '2-digit', second: '2-digit',
-    hourCycle: 'h23' }).formatToParts(date);
-  const at = k => Number(p.find(x => x.type === k)?.value || 0);
-  return at('hour') * 3600 + at('minute') * 60 + at('second') + (date.getMilliseconds() || 0) / 1000;
+// Zagreb's date ("2026-12-27") and the seconds since its midnight, with the fraction of the second: the schedule counts
+// in seconds of the day, and what runs depends on the date.
+const clocks = new Map();
+export function tramNow(date = new Date(), zone = ZONE) {
+  if (!clocks.has(zone)) clocks.set(zone, new Intl.DateTimeFormat('en-GB', { timeZone: zone, year: 'numeric', month: '2-digit',
+    day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }));
+  const p = Object.fromEntries(clocks.get(zone).formatToParts(date).map(x => [x.type, x.value]));
+  return { day: `${p.year}-${p.month}-${p.day}`,
+    sec: p.hour * 3600 + p.minute * 60 + Number(p.second) + (date.getMilliseconds() || 0) / 1000 };
+}
+export const tramClock = (date, zone) => tramNow(date, zone).sec;
+
+// The kind of day a date is on ZET's own calendar ({ "2026-12-27": 3, … }). A date it does not have (the timetable has
+// run out) is taken for what its day of the week mostly is there.
+const utc = day => new Date(`${day}T12:00:00Z`);
+export const dayBefore = day => new Date(utc(day) - 86400000).toISOString().slice(0, 10);
+export function kindOfDay(calendar, day) {
+  if (calendar[day] !== undefined) return calendar[day];
+  const wd = utc(day).getUTCDay(), count = new Map();
+  for (const [d, k] of Object.entries(calendar)) if (utc(d).getUTCDay() === wd) count.set(k, (count.get(k) || 0) + 1);
+  return [...count].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
 }
 
 // ---------- The ride's pace (issue #26) ----------
@@ -55,6 +70,13 @@ export function runProfile(runSec, distM, P = RIDE_PROFILE) {
   return { v, ta, td, tc, at, speed };
 }
 
+// The fewest seconds a tram needs for L metres from stand to stand in a town.
+const BRISK = 50 / 3.6;
+export function quickest(L, P = RIDE_PROFILE) {
+  const inv = 1 / P.acc + 1 / P.dec, ramps = BRISK * BRISK / 2 * inv;       // metres to reach it and to brake from it
+  return L <= 0 ? 0 : L < ramps ? Math.sqrt(2 * L * inv) : L / BRISK + BRISK / 2 * inv;
+}
+
 // The dwell the profile gives a stay, never below 8 s and never above 20.
 export const dwellFor = ttStay => Math.max(RIDE_PROFILE.dwellMin, Math.min(RIDE_PROFILE.dwell, ttStay));
 
@@ -72,6 +94,8 @@ export function parseTrams(json) {
     shapes: json.shapes,
     rails: json.rails || { ways: 0, points: 0, index: [] },
     tripIds: json.trip_ids,
+    calendar: json.calendar || null,
+    byPattern: !!json.columns?.trips?.includes('pattern'),
     headsigns: json.headsigns,
     stopNames: json.stop_names,
     vehicle: { model: vehicle.model || '', length: Number(vehicle.length_m) || 0,
@@ -79,11 +103,35 @@ export function parseTrams(json) {
   };
 }
 
-// The schedule over the three binaries: shape points (x, z), trips (5 ints), stop calls (5 ints).
+// The packed file has each pattern of stops once, in seconds from a trip's start, and seven ints a trip: the last two are
+// its pattern and the kinds of day it runs on (a bit each). Written out: five ints a trip, its own stop calls, its days.
+function unpack(packed, calls) {
+  const n = packed.length / 7, trips = new Int32Array(n * 5), days = new Int32Array(n), from = [];
+  for (let c = 0; c < calls.length; c += 5) from[calls[c]] ??= c;
+  from.push(calls.length);
+  let size = 0;
+  for (let t = 0; t < n; t++) { const p = packed[t * 7 + 5]; size += from[p + 1] - from[p]; }
+  const stops = new Int32Array(size);
+  for (let t = 0, at = 0; t < n; t++) {
+    for (let k = 0; k < 5; k++) trips[t * 5 + k] = packed[t * 7 + k];
+    days[t] = packed[t * 7 + 6];
+    const p = packed[t * 7 + 5], start = trips[t * 5 + 1];
+    for (let c = from[p]; c < from[p + 1]; c += 5, at += 5) {
+      stops[at] = t;
+      stops[at + 1] = calls[c + 1] + start;
+      stops[at + 2] = calls[c + 2] + start;
+      stops[at + 3] = calls[c + 3];
+      stops[at + 4] = calls[c + 4];
+    }
+  }
+  return { trips, stops, days };
+}
+
+// The schedule over the three binaries: shape points (x, z), trips and stop calls (five ints each, once unpacked).
 export function makeNet(trams, shapeBuf, tripBuf, stopBuf) {
   const pts = new Float32Array(shapeBuf);
-  const trips = new Int32Array(tripBuf);
-  const stops = new Int32Array(stopBuf);
+  const { trips, stops, days } = trams.byPattern ? unpack(new Int32Array(tripBuf), new Int32Array(stopBuf))
+    : { trips: new Int32Array(tripBuf), stops: new Int32Array(stopBuf), days: null };
   const nTrips = trips.length / 5;
   const nShapes = trams.shapes.length;
 
@@ -110,14 +158,30 @@ export function makeNet(trams, shapeBuf, tripBuf, stopBuf) {
   }
   for (let t = 0; t < nTrips; t++) stopStart[t + 1] += stopStart[t];
 
+  // The feed's "0_4_1501_15_10007" is trip "1501_15_10007" on service 0_4; the file has the trip's own part.
   const tripByExternalId = new Map();
   trams.tripIds.forEach((id, i) => tripByExternalId.set(id, i));
+  const tripOf = id => tripByExternalId.get(id) ?? tripByExternalId.get(String(id).replace(/^\d+_\d+_/, ''));
 
   const shapeOf = t => trips[t * 5];
   const startOf = t => trips[t * 5 + 1];
   const endOf = t => trips[t * 5 + 2];
   const lineOf = t => trams.lines[trips[t * 5 + 3]] || null;
   const headsignOf = t => trams.headsigns[trips[t * 5 + 4]] || '';
+
+  // The timetable counts the hours of a service day, so a night tram leaves at 24:30 or 25:10. Before noon such a trip's
+  // clock is the day's plus twenty-four hours: at ten past midnight it reads 24:10. An answer put in again stays itself.
+  const clockOf = (t, sec) => (sec < 43200 && endOf(t) > 86400 ? sec + 86400 : sec);
+
+  // Which trips the date has: until setDay is called, all of them. A trip on its second day (24:10) is the day before's.
+  let today = -1, yesterday = -1;
+  const bitOf = day => { const k = kindOfDay(trams.calendar, day); return k === null ? 0 : 1 << k; };
+  function setDay(day) {
+    if (!trams.calendar) return;
+    today = bitOf(day);
+    yesterday = bitOf(dayBefore(day));
+  }
+  const runs = (t, sec) => !days || (days[t] & (clockOf(t, sec) >= 86400 ? yesterday : today)) !== 0;
 
   // The point, and the direction of travel, `d` metres along shape s. The direction is the segment's, so a tram
   // always points the way its shape runs; on the last point it keeps the last segment's. `along` is the distance the
@@ -144,9 +208,9 @@ export function makeNet(trams, shapeBuf, tripBuf, stopBuf) {
   // the depot, or has arrived). Issue #26: between two stops the distance follows the ride's speed profile
   // (accelerate at 1.0 m/s², cruise at most 70 km/h, brake at 1.2 m/s², arrival unchanged), and the dwell is the
   // timetable's own clamped into 8–20 s. Where the timetable says the tram stands at a stop, it stands.
-  // Per-call dwell gates, with the issue's dwell rule baked in: every stop stands between 8 and 20 seconds
-  // (dwellFor), never below 8; a shorter timetable stand is taken whole, a longer one capped, and the slip lands
-  // downstream (never an arrival before its own time; a 5 s stand at 8 means this trip runs 3 s late).
+  // Every stop stands between 8 and 20 seconds (dwellFor), and the timetable gives most of them none. Those seconds come
+  // off the ride to the next stop, so a tram is there when the timetable says; only a ride that would then be faster than
+  // a tram goes through a town (BRISK) arrives late, and the rides after it win that back.
   const runsOf = t => {
     if (!runsOf._cache) runsOf._cache = new Map();
     let runs = runsOf._cache.get(t);
@@ -155,15 +219,11 @@ export function makeNet(trams, shapeBuf, tripBuf, stopBuf) {
     const n = stopStart[t + 1] - stopStart[t];
     if (!n) { runsOf._cache.set(t, runs); return runs; }
     const c0 = stopStart[t] * 5, last = c0 + (n - 1) * 5;
-    let slip = 0;   // the trip's lateness so far: each stop's effective departure carries it forward
     const calls = [];
     for (let c = c0; c <= last; c += 5) {
-      const arr = stops[c + 1] + slip;
-      const arrEff = Math.max(arr, stops[c + 1]);
-      const dwellEff = dwellFor(stops[c + 2] - stops[c + 1]);
-      const dep = arrEff + dwellEff;
-      slip = Math.max(slip, dep - stops[c + 2]);   // a clamp never makes the depart earlier than it was
-      calls.push({ arr: arrEff, dep, d: stops[c + 3] / 100 });
+      const d = stops[c + 3] / 100, was = calls[calls.length - 1];
+      const arr = was ? Math.max(stops[c + 1], was.dep + quickest(d - was.d)) : stops[c + 1];
+      calls.push({ arr, dep: arr + dwellFor(stops[c + 2] - stops[c + 1]), d });
     }
     for (let i = 0; i + 1 < calls.length; i++) {
       const dep = calls[i].dep, arr = calls[i + 1].arr;
@@ -175,6 +235,7 @@ export function makeNet(trams, shapeBuf, tripBuf, stopBuf) {
   // Where trip t is at second `sec` of the day on the ADJUSTED calls (the dwell rule lands here too): null outside
   // its [start,end] window.
   function positionAt(t, sec) {
+    sec = clockOf(t, sec);
     const s = startOf(t), e = endOf(t);
     if (sec < s || sec > e) return null;
     const n = stopStart[t + 1] - stopStart[t];
@@ -184,7 +245,6 @@ export function makeNet(trams, shapeBuf, tripBuf, stopBuf) {
     const runs = runsOf(t);
     let d;
     if (sec <= stops[first + 1]) d = stops[first + 3] / 100;
-    else if (sec >= stops[last + 1]) d = stops[last + 3] / 100;
     else {
       const run = runs.find(r => sec < r.arr);
       if (!run) d = stops[last + 3] / 100;
@@ -200,6 +260,7 @@ export function makeNet(trams, shapeBuf, tripBuf, stopBuf) {
   // The call window standing around `d` (for the delay model and the HUD): the tram stands between the previous
   // run's adjusted arrive and its adjusted depart; call windows are how a standing tram reads on the map.
   function standAt(t, sec) {
+    sec = clockOf(t, sec);
     const n = stopStart[t + 1] - stopStart[t];
     if (!n) return null;
     const runs = runsOf(t);
@@ -213,6 +274,24 @@ export function makeNet(trams, shapeBuf, tripBuf, stopBuf) {
     const c0 = stopStart[t] * 5, last = c0 + (n - 1) * 5;
     for (const r of runsOf(t, n, c0, last)) if (d < r.d1 - 1e-9) return { ...r, inRun: true };
     return null;
+  }
+
+  // The second of the day at which trip t is `d` metres along its shape by its own profile: positionAt the other way
+  // round. In a stop's stand, where one place holds for many seconds, it is the middle of the stand.
+  function secondAt(t, d) {
+    const runs = runsOf(t);
+    if (!runs.length) return startOf(t);
+    if (d <= runs[0].d0 + 0.5) return runs[0].dep - 4;
+    for (let i = 0; i < runs.length; i++) {
+      const r = runs[i];
+      if (d < r.d1 - 0.5) {
+        let a = 0, b = r.arr - r.dep;
+        for (let k = 0; k < 24; k++) { const m = (a + b) / 2; if (r.prof.at(m) < d - r.d0) a = m; else b = m; }
+        return r.dep + (a + b) / 2;
+      }
+      if (d <= r.d1 + 0.5) return i + 1 < runs.length ? (r.arr + runs[i + 1].dep) / 2 : r.arr;
+    }
+    return runs[runs.length - 1].arr;
   }
 
   // The nearest point of the trip's own shape to (x, z), with the direction there: a live vehicle reports a point,
@@ -249,28 +328,207 @@ export function makeNet(trams, shapeBuf, tripBuf, stopBuf) {
     return n ? { name: trams.stopNames[stops[c + 4]] || '', d: stops[c + 3] / 100, sec: stops[c + 1], index: n - 1 } : null;
   }
 
-  // Every trip running at second `sec`: the schedule's own answer to how many trams are on the street.
+  // Every trip running at second `sec` of the day: the schedule's own answer to how many trams are on the street.
   function runningAt(sec) {
     const out = [];
-    for (let t = 0; t < nTrips; t++) if (sec >= startOf(t) && sec <= endOf(t)) out.push(t);
+    for (let t = 0; t < nTrips; t++) { const own = clockOf(t, sec); if (own >= startOf(t) && own <= endOf(t) && runs(t, sec)) out.push(t); }
     return out;
   }
 
   // The most trams that can ever be running at once, from the starts and ends alone: the capacity of one
   // InstancedMesh, so a busy second never writes past it.
   function peakRunning() {
-    const events = [];
-    for (let t = 0; t < nTrips; t++) { events.push([startOf(t), 1], [endOf(t), -1]); }
-    events.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-    let n = 0, peak = 0;
-    for (const [, k] of events) { n += k; peak = Math.max(peak, n); }
-    return Math.max(1, peak);
+    let peak = 1;
+    for (const kind of trams.calendar ? new Set(Object.values(trams.calendar)) : [null]) {
+      const events = [];
+      for (let t = 0; t < nTrips; t++) if (kind === null || !days || days[t] & 1 << kind) events.push([startOf(t), 1], [endOf(t), -1]);
+      events.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+      let n = 0;
+      for (const [, k] of events) { n += k; peak = Math.max(peak, n); }
+    }
+    return peak;
   }
 
   return {
-    trams, trips, nTrips, tripByExternalId,
-    lineOf, headsignOf, pointAt, positionAt, projectAt, nextStopAt, runningAt, peakRunning, runAt,
+    trams, trips, nTrips, tripByExternalId, tripOf, setDay, runs,
+    lineOf, headsignOf, pointAt, positionAt, projectAt, nextStopAt, runningAt, peakRunning, runAt, secondAt, clockOf,
+    shapeOf, startOf, endOf, lengthOf: t => shapeLength[shapeOf(t)],
   };
+}
+
+// ---------- The live feed on the timetable ----------
+// ZET's feed names a trip of the day's own service, and while this map's timetable is the one ZET drives by, that is the
+// trip. ZET publishes a new one every few weeks and numbers its trips anew, so the name is taken only when the tram is on
+// that trip's line, on its track and not far off its time. Otherwise a live tram is put on a trip by what can be checked:
+// its line, the track it stands on, the way it moves, and then the smallest difference in time. What the trip lends it is
+// the way from stop to stop; where it is, comes from the feed.
+// The timetable lets two trams stand at one stop in the same minute, and a feed's fixes are only so exact; on the rails
+// one of them waits behind the other. spaceOut moves the later of two trams on one track back until GAP metres lie
+// between their middles, and lets it go on when the first has left. list: { trip, d, x, z, heading } each, changed in
+// place (and `held`, the metres it waits behind its own time); place(trip, d) puts a tram on its track; state is kept
+// between calls. No tram ever rolls back or leaps: it stands until its place is free, then catches up at CATCH m/s.
+//
+// That rule knows a queue on one straight track. Where two tracks join, cross or bend, the trams themselves are asked:
+// ELEVEN points along each, and if any two come closer than TOUCH (two tracks lie 3 m apart) the one that runs in with its
+// nose stands back until it is clear of the other.
+export const GAP = 35.5, CATCH = 15, TOUCH = 2.4;
+const ELEVEN = 11, HALF = 15.5;
+export const bodyOf = (place, trip, d) => Array.from({ length: ELEVEN }, (_, i) => place(trip, Math.max(0, d + HALF - i * 2 * HALF / (ELEVEN - 1))));
+// Where two trams come nearer than `near`: how many points behind its nose each first does, or null. Trams that pass
+// head on are on tracks of their own, however near those were drawn.
+export function touching(a, b, near = TOUCH) {
+  let i0 = ELEVEN, j0 = ELEVEN;
+  const against = (p, q, hit) => {                              // every point of p against every span of q
+    for (let i = 0; i < ELEVEN; i++) for (let j = 0; j < ELEVEN - 1; j++) {
+      if (Math.cos(p[i].heading - q[j].heading) < -0.3) continue;
+      const x = q[j].x, z = q[j].z, ex = q[j + 1].x - x, ez = q[j + 1].z - z, px = p[i].x - x, pz = p[i].z - z;
+      const t = Math.max(0, Math.min(1, (px * ex + pz * ez) / (ex * ex + ez * ez || 1)));
+      if ((px - t * ex) ** 2 + (pz - t * ez) ** 2 < near * near) hit(i, j + t);
+    }
+  };
+  against(a, b, (i, j) => { i0 = Math.min(i0, i); j0 = Math.min(j0, j); });
+  against(b, a, (j, i) => { i0 = Math.min(i0, i); j0 = Math.min(j0, j); });
+  return i0 < ELEVEN ? [i0, j0] : null;
+}
+export const spacing = () => ({ behind: new Map(), yields: new Map(), last: new Map() });
+export function spaceOut(list, place, state, dt) {
+  const cells = new Map(), key = (x, z) => Math.floor(x / 80) * 8192 + Math.floor(z / 80), of = new Map(list.map(e => [e.trip, e]));
+  const put = (e, d) => { e.d = Math.max(0, d); const p = place(e.trip, e.d); e.x = p.x; e.z = p.z; e.heading = p.heading; };
+  // Where a tram was drawn last, unless its own time jumped (a new clock, a new fix) or the page slept.
+  const before = e => { const w = state.last.get(e.trip); return w && dt > 0 && dt < 1.5 && Math.abs(e.due - w.due) < 40 ? w : null; };
+  for (const e of list) {
+    e.due = e.d;
+    const w = before(e);
+    if (w && w.held > 0.05 && w.d + CATCH * dt < e.due) put(e, w.d + CATCH * dt);        // who waited goes on from where it stood
+    const k = key(e.x, e.z);
+    if (cells.has(k)) cells.get(k).push(e); else cells.set(k, [e]);
+  }
+  // How o lies from e: metres ahead along e's track, metres aside, and whether both go the same way.
+  const seen = (e, o) => {
+    const c = Math.cos(e.heading), s = Math.sin(e.heading), dx = o.x - e.x, dz = o.z - e.z, t = o.heading - e.heading;
+    return { ahead: dx * c + dz * s, aside: Math.abs(dz * c - dx * s), same: Math.cos(t) > 0.76 };
+  };
+  for (const [a, b] of state.behind) {
+    const e = of.get(a), o = of.get(b), q = e && o && seen(e, o);
+    if (!q || !q.same || q.aside > 5 || Math.abs(q.ahead) > GAP * 2) state.behind.delete(a);
+  }
+  for (const [a, b] of state.yields) {
+    const e = of.get(a), o = of.get(b);
+    if (!e || !o || Math.hypot(o.x - e.x, o.z - e.z) > GAP * 1.5) state.yields.delete(a);
+  }
+  const bodies = new Map(), body = e => {
+    const had = bodies.get(e.trip);
+    if (had?.d === e.d) return had.at;
+    const at = bodyOf(place, e.trip, e.d);
+    bodies.set(e.trip, { d: e.d, at });
+    return at;
+  };
+  // e runs into o's side, or into its tail in a bend: where on its track it is clear of it, or null if it need not wait.
+  const clearOf = (e, o) => {
+    const hit = touching(body(e), body(o));
+    if (!hit) return null;
+    if (state.yields.get(e.trip) !== o.trip) {
+      if (hit[0] > hit[1] || (hit[0] === hit[1] && e.trip < o.trip)) return null;        // o runs into e: o will see it so
+      state.yields.set(e.trip, o.trip);
+    }
+    const w = before(e);
+    if (w && w.d < e.d && !touching(bodyOf(place, e.trip, w.d), body(o))) return w.d;
+    let d = e.d;
+    do d -= 1; while (d > 0 && e.d - d < 2 * GAP && touching(bodyOf(place, e.trip, d), body(o)));
+    return d;
+  };
+  for (let turn = 0, moved = true; moved && turn < 6; turn++) {
+    moved = false;
+    for (const e of list) {
+      const cx = Math.floor(e.x / 80), cz = Math.floor(e.z / 80);
+      for (let i = cx - 1; i <= cx + 1; i++) for (let j = cz - 1; j <= cz + 1; j++) for (const o of cells.get(i * 8192 + j) ?? []) {
+        if (o === e || state.behind.get(o.trip) === e.trip || state.yields.get(o.trip) === e.trip) continue;
+        const q = seen(e, o);
+        if (!q.same || q.aside > 1.7) {
+          if ((o.x - e.x) ** 2 + (o.z - e.z) ** 2 > 34 * 34 || e.d <= 0) continue;
+          const d = clearOf(e, o);
+          if (d !== null) { put(e, d); moved = true; }
+          continue;
+        }
+        if (q.ahead >= GAP - 0.01 || q.ahead <= -GAP) continue;
+        if (state.behind.get(e.trip) !== o.trip) {
+          if (q.ahead < -0.5 || (q.ahead < 0.5 && e.trip < o.trip)) continue;        // e leads: o will see it so
+          state.behind.set(e.trip, o.trip);
+        }
+        put(e, e.d - (GAP - q.ahead));
+        moved = true;
+      }
+    }
+  }
+  for (const e of list) {
+    const w = before(e);
+    if (w && e.d < w.d && e.d < e.due) put(e, Math.min(w.d, e.due));                      // and nobody rolls back
+    e.held = Math.max(0, e.due - e.d);
+  }
+  state.last = new Map(list.map(e => [e.trip, { d: e.d, due: e.due, held: e.held }]));
+  return list;
+}
+
+export const LIVE = { offTrack: 45, staleS: 600, moved: 35, maxShiftS: 5400, namedS: 2700 };
+
+// vehicles: the feed's trams ({ id, trip, route, x, z, ts }); fixSec(v): the second of the day of its fix; was: the last
+// answer's Map by vehicle id, for the way it moves and to keep a tram on its trip. Answers Map id -> { trip, d, late,
+// x, z, ts, from }: late is how many seconds behind that trip's own timetable the fix is.
+export function matchLive(net, vehicles, fixSec, was = new Map()) {
+  const byLine = new Map();
+  for (let t = 0; t < net.nTrips; t++) {
+    const line = net.lineOf(t), key = line?.short || line?.id;
+    if (!byLine.has(key)) byLine.set(key, []);
+    byLine.get(key).push(t);
+  }
+  const out = new Map(), taken = new Set(), wanted = [];
+  for (const v of vehicles) {
+    const old = was.get(v.id), day = fixSec(v);
+    let from = old?.from ?? null;                               // where it was, once it has moved enough to say which way
+    if (old && Math.hypot(v.x - old.x, v.z - old.z) > LIVE.moved) from = { x: old.x, z: old.z };
+    const shapes = new Map();                                    // one projection a shape: a line runs a handful of them
+    const place = t => {
+      const s = net.shapeOf(t);
+      if (!shapes.has(s)) {
+        const p = net.projectAt(t, v.x, v.z);
+        let ok = p.off <= LIVE.offTrack;
+        if (ok && from) ok = (v.x - from.x) * Math.cos(p.heading) + (v.z - from.z) * Math.sin(p.heading) > 0 || Math.hypot(v.x - from.x, v.z - from.z) < 1;
+        shapes.set(s, ok ? p : null);
+      }
+      return shapes.get(s);
+    };
+    const named = net.tripOf(v.trip);
+    const keep = [named, old?.trip].find(t => {
+      if (t === undefined || taken.has(t) || !net.runs(t, day) || !place(t)) return false;
+      if (t !== named || t === old?.trip) return true;
+      const line = net.lineOf(t);
+      return (!v.route || [line?.short, line?.id].includes(String(v.route)))
+        && Math.abs(net.clockOf(t, day) - net.secondAt(t, place(t).d)) < LIVE.namedS;
+    });
+    if (keep !== undefined) {
+      const p = place(keep);
+      taken.add(keep);
+      out.set(v.id, { trip: keep, d: p.d, late: net.clockOf(keep, day) - net.secondAt(keep, p.d), x: v.x, z: v.z, ts: v.ts, from });
+      continue;
+    }
+    for (const t of byLine.get(String(v.route)) ?? []) {
+      if (!net.runs(t, day)) continue;
+      const sec = net.clockOf(t, day);
+      if (sec < net.startOf(t) - LIVE.maxShiftS || sec > net.endOf(t) + LIVE.maxShiftS) continue;
+      const p = place(t);
+      if (!p) continue;
+      const late = sec - net.secondAt(t, p.d);
+      // Early is rarer than late, and a metre off the track says more than a second off the clock.
+      wanted.push({ cost: (late < 0 ? -1.4 * late : late) + p.off * 6, v, t, p, late, from });
+    }
+  }
+  wanted.sort((a, b) => a.cost - b.cost);
+  for (const { v, t, p, late, from } of wanted) {
+    if (out.has(v.id) || taken.has(t)) continue;
+    taken.add(t);
+    out.set(v.id, { trip: t, d: p.d, late, x: v.x, z: v.z, ts: v.ts, from });
+  }
+  return out;
 }
 
 // Everything the tooltip says about one tram, in T's language: which line, where it is headed, and its next stop.

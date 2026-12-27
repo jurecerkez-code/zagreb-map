@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Screenshots the map at three views (home, near at 400 m over Trg bana Jelačića, far at 20 km) in the foto theme by
-// day, and measures each picture's luminance (mean and std-dev, Rec. 709 on the sRGB bytes) into a JSON file.
+// day, then home again as the page opens, in the real look, and measures each picture's luminance (mean and std-dev, Rec. 709 on the sRGB bytes) into a JSON file.
 //   node scripts/shots.mjs [url] --out shots.json            # shots to ./shots/, numbers to shots.json
 //   node scripts/shots.mjs [url] --baseline                  # the baseline: e2e/__screenshots__/ + baseline.json
 import { chromium } from 'playwright';
@@ -24,9 +24,23 @@ const browser = await chromium.launch({
 const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
 page.on('console', m => { if (m.type() === 'warning' || m.type() === 'error') console.log('[capture-console]', m.text()); });
 page.on('pageerror', e => console.log('[capture-pageerror]', e.message));
+// What a slow runner waits for: any GL call that holds the page for two seconds says which one it was.
+await page.addInitScript(() => {
+  const P = WebGL2RenderingContext.prototype;
+  for (const k of ['drawElements', 'drawArrays', 'drawElementsInstanced', 'drawArraysInstanced', 'getProgramParameter', 'getProgramInfoLog',
+    'getUniformLocation', 'getActiveUniform', 'readPixels', 'texImage2D', 'texSubImage2D', 'generateMipmap', 'bufferData', 'clientWaitSync']) {
+    const call = P[k];
+    P[k] = function (...a) {
+      const t = performance.now(), r = call.apply(this, a), ms = performance.now() - t;
+      if (ms > 2000) console.warn(`${k} held the page for ${(ms / 1000).toFixed(1)} s (programs ${window.__dbg?.renderer.info.programs.length}, frame ${window.__dbg?.renderer.info.render.frame})`);
+      return r;
+    };
+  }
+});
 // The tram layer draws live vehicles whose positions differ between runs; the picture gate measures the renderer's
 // own light, so it asks for the same city with the trams switched off.
-await page.goto(`${url}?theme=foto&sunmode=day&date=2026-06-21&veg=1&tram=0&quality=0`);
+// The City's photograph comes in tile by tile, whenever the network brings it: a gate that counts to the percent goes without.
+await page.goto(`${url}?theme=foto&sunmode=day&date=2026-06-21&month=6&veg=1&tram=0&quality=0&ortho=off`);
 await page.waitForFunction(() => document.getElementById('loading')?.hidden, null, { timeout: 180000 });
 // The Foto colour pack is loaded after the reveal, and uFoto stays 0 until it lands. On a slow runner the first
 // screenshot used to catch the period-colour fallback and the next view the real texture, which read as a tone
@@ -51,6 +65,7 @@ const views = [
   ['home', () => window.__dbg.goHome(), 6000],
   ['near', () => window.__dbg.flyTo(0, 0, null, 400), 9000],
   ['far', () => { window.__dbg.goHome(); window.__dbg.viewAt(20000); }, 6000],
+  ['real', () => { document.querySelector('.modes [data-real]').click(); window.__dbg.goHome(); }, 25000],
 ];
 const result = {};
 const lum = async file => {
@@ -71,6 +86,12 @@ const settle = () => page.waitForFunction(() => {
   const s = window.__dbg?.stats();
   return s && s.assets === 0 && window.__dbg.animDone !== false;
 }, null, { timeout: 120000, polling: 1000 }).catch(() => {});
+// The flight has landed; the roofs and trees near the camera are chosen by the loop's next frame, not by the shot's own draw.
+const landed = async () => {
+  await settle();
+  const from = await page.evaluate(() => { window.__dbg.invalidate(100); return window.__dbg.rendered(); });
+  await page.waitForFunction(n => window.__dbg.rendered() >= n + 2, from, { timeout: 120000, polling: 250 }).catch(() => {});
+};
 const shoot = async name => {
   const file = join(dir, `${name}.png`);
   // Not page.screenshot: the software compositor never finishes a page capture at this draw cost. One explicit
@@ -95,8 +116,10 @@ const shoot = async name => {
 };
 for (const [name, go, wait] of views) {
   await page.evaluate(go);
+  const t0 = Date.now(), frames = await page.evaluate(() => window.__dbg.rendered());
   await page.waitForTimeout(wait);
-  await settle();
+  await landed();
+  console.log(`[capture] ${name}: ${await page.evaluate(n => window.__dbg.rendered() - n, frames)} frames in ${((Date.now() - t0) / 1000).toFixed(0)} s`);
   let shot = await shoot(name);
   if (shot.stddev < 1) {
     console.log(name, 'frame uniform, settling before a re-shoot');

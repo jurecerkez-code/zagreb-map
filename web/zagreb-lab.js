@@ -118,7 +118,10 @@ export function mountLabChrome(doc = document) {
   more.querySelector('.lab-more-close')?.addEventListener('click', close);
   more.addEventListener('close', () => {
     moreOpen.setAttribute('aria-expanded', 'false');
-    moreOpen.focus({ preventScroll: true });
+    // The browser hands the focus back at once and tells of it a moment later: by then the visitor may be in the next
+    // panel, which closes when it loses the focus.
+    const at = doc.activeElement;
+    if (!at || at === doc.body || more.contains(at)) moreOpen.focus({ preventScroll: true });
   });
   more.addEventListener('click', e => { if (e.target === more) close(); });
   layers.addEventListener('click', () => {

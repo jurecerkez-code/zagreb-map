@@ -63,10 +63,14 @@ jobs:
       - name: Fetched files committed
         run: uv run python scripts/checks/site_fetches.py
 
+      # The photographed ground and roofs are too many files for git: a release holds them (issue #36).
+      - name: Bring in the orthophoto's tiles
+        run: python3 scripts/fetch_ortho.py
+
       - name: Bundle the deployed build exercised by every browser gate
         run: |
           npx --yes esbuild@0.27.0 web/app.js --bundle --format=esm --minify --splitting --outdir=web/dist --external:./vendor/*
-          npx --yes esbuild@0.27.0 web/worker.js web/terrain-worker.js web/roads-worker.js --bundle --format=esm --minify --splitting --outdir=web/dist --external:./vendor/*
+          npx --yes esbuild@0.27.0 web/worker.js web/terrain-worker.js web/roads-worker.js web/ortho-worker.js --bundle --format=esm --minify --splitting --outdir=web/dist --external:./vendor/*
           node scripts/pages-dist.mjs
 
       - name: Chromium for the boot smoke
@@ -108,8 +112,3 @@ jobs:
             shots.json
             shots/*.png
             shots/load-8684.json
-
-      # Live trams die softly: the map falls back to the timetable and nothing says so. Read the published
-      # snapshot the page reads, and fail if it is stale, empty or tram-less.
-      - name: Live trams snapshot probe
-        run: node scripts/trams_probe.mjs

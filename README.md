@@ -2,17 +2,19 @@
 
 [Open the map](https://jurecerkez-code.github.io/zagreb-map/) · [Source on GitHub](https://github.com/jurecerkez-code/zagreb-map)
 
-![Zagreb, building by building](web/og.png)
+![Zagreb, building by building](web/og.jpg)
 
 An interactive 3D map of Zagreb: buildings, streets, terrain and trams. Built from public data and served as a static page on GitHub Pages.
 
 ## Use it
 
-- Move through **1200 to 2026** on the timeline, with **six construction-period classes**. Unknown stays explicitly unknown.
+- The map opens **as it is**: facades, roofs from the city's model, shadows, trees by season, rain and snow.
+- **Ride a tram** as a passenger. Pick one that is at a stop now, look out at the real streets, and switch a radio on. The tram follows ZET's live positions; without them it follows ZET's timetable for that very date, holidays included, and the screen says so.
+- **By year**: move through **1200 to 2026** on the timeline, with **six construction-period classes**. Unknown stays explicitly unknown.
 - Click a building for its recorded year or period, source, height, floors and available address details.
 - Search streets, addresses, districts and known buildings.
 - Switch between English and Croatian, or use `?lang=en` and `?lang=hr`.
-- Open history scenes and monuments, follow live trams, and download a postcard.
+- Watch the city grow, open history scenes and monuments, follow live trams, and download a postcard.
 - Move with drag, turn with Ctrl-drag or right-drag, zoom with the wheel or `+` and `−`, and use arrow keys to pan.
 
 No account or application server is required for normal map use. The viewer is `web/` plus data packs. No frontend build step or bundler is needed.
@@ -33,7 +35,23 @@ The checked-in build is `web/data/v20261110-roofs2/`: the whole city with 3,824 
 
 A period is not an exact construction year. Where reliable records are absent, the building is marked **Unknown** instead of inventing one. The city does not record exact construction years for most buildings.
 
+The streets and the ground under the houses have a small version of their own, `web/data/v20261227-streets/`, made by `pipeline/overture.py`, `pipeline/s21_streets.py` and `pipeline/s22_ground.py`. It keeps the city's houses out of the street: a street moves to the middle of the room the houses leave it, a mapped passage is cut through its house, cafe awnings and roofs on posts lose the walls the city model gives them, and houses that are gone today are not drawn. The ground runs through the lowest corner of every house.
+
 Heights come from the city's 3D model and OSM attributes. The project uses real roof geometry rather than estimating every building as a box of a single height.
+
+## What is real and what is typical
+
+Footprints, heights and roofs are measured. Seen from the air, roofs and ground take their colours from the City's orthophoto of 2022, and show the photograph itself where its tiles are published; in the central 5 × 4 km each roof is moved back over its house, its shadow is lifted, and the strip of ground it hid is filled in from beside it. That day's passers-by and a building site are taken off the main square. The height of an arch over a passage, the posts under a roof and the tables under an awning are typical. Up close the streets are drawn. No facade is photographed: each building gets walls and windows typical of its age and size, and about a hundred have their colour from a photo. Shop signs name a trade, never a business, and the rooms behind the glass are typical too. The Ban's statue, the Manduševac fountain, and the gable and turrets on the square are modelled by eye from the photographs credited on their cards. So are the cathedral, as it stood until the earthquake of March 2020, the column of the Virgin Mary before it, and St Mark's Church. The windows along the cathedral's sides, its lights at night and the poses of two of the four angels are typical, because no photograph shows them; so are St Mark's west and north sides. At night, streets where OpenStreetMap has no lamps get typical ones. Trees in woods and gardens fill what the map and the photo show as green. People and cars are simulated. Trams are real while ZET's live feed answers.
+
+## The models
+
+The tram, the facades, the people and the cars are built by scripts in [`blender/`](blender/), with no hand-made step. They run on Blender's Python module (`pip install bpy`), for example:
+
+```bash
+python blender/tmk2200.py --out web/models --ao 1024 --samples 64
+```
+
+The people come from MakeHuman's CC0 data. So do the bodies under the robes of the column's gilded figures; Blender's cloth simulation lets the robes fall.
 
 ## Run the current build locally
 

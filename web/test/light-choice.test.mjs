@@ -37,6 +37,6 @@ test('roads also receive the scene sun and shadows through the same palette', ()
     assert.match(roads, new RegExp(`${key}: uniforms\\.${key}`));
   }
   assert.match(roads, /vec3 lighting\(vec3 n, float visibility\)/);
-  assert.match(roads, /float visibility = mix\(0\.58, 1\.0, sunShadow\(vWorld\)\);/);
-  assert.match(roads, /c \*= lighting\(n, visibility\);/);
+  assert.match(roads, /float sunlit = sunShadow\(vWorld, n\);/);
+  assert.match(roads, /c \*= lighting\(n, mix\(0\.58, 1\.0, sunlit\)\);/);
 });

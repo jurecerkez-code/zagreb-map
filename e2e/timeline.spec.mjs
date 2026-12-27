@@ -1,20 +1,8 @@
 // The timeline: the handles as keyboard sliders that never move the map, the legend's numbers
 // following the range, and the landmark labels that fly to their building.
 import { test, expect } from '@playwright/test';
+import { watchErrors } from './errors.mjs';
 
-function watchErrors(page) {
-  const errors = [];
-  const optional = url => url && ['/rt', '/build.json'].includes(new URL(url).pathname);
-  page.on('pageerror', e => errors.push(`pageerror: ${e.message}`));
-  page.on('console', m => {
-    const url = m.location().url;
-    if (m.type() === 'error' && !optional(url)) errors.push(`console: ${m.text()} (${url})`);
-  });
-  page.on('response', r => {
-    if (r.status() >= 400 && !optional(r.url())) errors.push(`HTTP ${r.status()}: ${r.url()}`);
-  });
-  return errors;
-}
 const config = page => page.evaluate(async () => {
   const { version } = await (await fetch('data/current.json')).json();
   return (await fetch(`data/${version}/zagreb.json`)).json();

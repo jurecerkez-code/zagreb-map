@@ -1,0 +1,93 @@
+/* The tram ride (web/ride-hud.js, web/boarding.js): the button on the map, the sheet of trams, and the few things a
+   passenger reads over the street. Dark glass in every look, since what lies under it is always the city itself. */
+.board-open { display: inline-flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 24px 0 18px; border: 0; border-radius: 999px; cursor: pointer;
+  background: #1450b4; color: #fff; font: 700 16px/1 var(--font, inherit); letter-spacing: -.005em;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, .22) inset, 0 8px 28px rgba(6, 16, 50, .42); transition: background .15s, transform .15s; }
+.board-open[hidden] { display: none; }
+.board-open svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.board-open:hover { background: #1a60d2; transform: translateY(-1px); }
+.board-open:focus-visible, .ride-hud button:focus-visible, .ride-exit:focus-visible, .board button:focus-visible { outline: 3px solid #ffd34d; outline-offset: 2px; }
+
+.board { width: min(520px, calc(100vw - 24px)); }
+.board h2 { margin: 0 40px 4px 0; font-size: 22px; line-height: 1.2; }
+.board .board-src { margin: 0 0 12px; font-size: 13px; color: var(--muted); }
+.board .board-src.live::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 7px; border-radius: 50%; background: #2fbf5b; }
+.board-stops { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
+.board-stops button { min-height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--ink); font: 500 13px/1 inherit; font-family: inherit; cursor: pointer; }
+.board-stops button[aria-pressed="true"] { background: #1450b4; border-color: #1450b4; color: #fff; }
+.board ul { list-style: none; margin: 0; padding: 0; }
+.board li + li { border-top: 1px solid var(--line); }
+.board li button { display: grid; grid-template-columns: 40px 1fr auto; gap: 12px; align-items: center; width: 100%; min-height: 56px; padding: 8px 6px; border: 0;
+  background: transparent; color: var(--ink); text-align: left; font: inherit; cursor: pointer; border-radius: 8px; }
+.board li button:hover { background: color-mix(in srgb, var(--ink) 9%, transparent); }
+.board li i { display: grid; place-items: center; height: 30px; border-radius: 8px; color: #fff; font: 700 15px/1 inherit; font-family: inherit; }
+.board li b { display: block; font-size: 15px; font-weight: 650; line-height: 1.25; }
+.board li small { display: block; margin-top: 2px; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.board li em { font: 600 12px/1 inherit; font-family: inherit; color: var(--muted); white-space: nowrap; }
+.board li em.here { padding: 6px 9px; border-radius: 999px; background: #1f7a36; color: #fff; }
+.board-none { margin: 18px 0 8px; }
+
+/* While riding the map's own furniture is put away; the sources stay, small. */
+.riding .masthead, .riding .modes, .riding .search, .riding .corner, .riding .panel, .riding .timeline, .riding .howto, .riding .veil, .riding .quest,
+.riding .crosshair { display: none !important; }
+.riding #scene { cursor: grab; touch-action: none; }
+.riding #scene:active { cursor: grabbing; }
+.riding .credits { bottom: calc(env(safe-area-inset-bottom, 0px) + 4px); right: 10px; opacity: .72; font-size: 10px; }
+.riding .credits .credit-line { font-size: 10px; background: none; }
+.riding #card { z-index: 14; }
+
+.ride-frame { position: fixed; inset: 0; z-index: 4; pointer-events: none; background: radial-gradient(ellipse at 50% 48%, transparent 58%, rgba(4, 6, 10, .34) 118%); }
+.ride-frame[hidden] { display: none; }
+.ride-frame::after { content: ""; position: absolute; inset: 0; background: #05070a; opacity: 0; }
+.ride-frame.blink::after { animation: ride-blink .74s ease-in-out; }
+@keyframes ride-blink { 0% { opacity: 0; } 42%, 56% { opacity: 1; } 100% { opacity: 0; } }
+
+.ride-hud { position: fixed; z-index: 13; left: 0; right: 0; bottom: calc(env(safe-area-inset-bottom, 0px) + 26px); display: flex; flex-direction: column; align-items: center; gap: 10px;
+  padding: 0 14px; pointer-events: none; color: #fff; font: 500 14px/1.25 var(--font, inherit); }
+.ride-hud[hidden], .ride-hud [hidden] { display: none !important; }
+.ride-bar, .ride-radio, .ride-view, .ride-tip, .ride-exit { background: rgba(12, 16, 22, .74); backdrop-filter: blur(14px) saturate(1.3); -webkit-backdrop-filter: blur(14px) saturate(1.3);
+  border: 1px solid rgba(255, 255, 255, .13); box-shadow: 0 8px 30px rgba(0, 0, 0, .34); }
+.ride-bar { display: flex; align-items: center; gap: 14px; max-width: min(860px, 100%); padding: 8px 8px 8px 14px; border-radius: 18px; pointer-events: auto; }
+.ride-facts { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1 1 auto; }
+.ride-line { flex: none; display: grid; place-items: center; min-width: 38px; height: 38px; padding: 0 8px; border-radius: 10px; font: 800 18px/1 inherit; font-family: inherit; }
+.ride-head { display: flex; flex-direction: column; min-width: 0; }
+.ride-dest { font-weight: 700; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ride-next { font-size: 13px; color: rgba(255, 255, 255, .82); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.ride-speed { flex: none; min-width: 58px; text-align: right; font-variant-numeric: tabular-nums; color: rgba(255, 255, 255, .86); }
+.ride-live { flex: none; padding: 4px 8px; border-radius: 7px; font-size: 11px; font-weight: 800; letter-spacing: .04em; background: #7a5a08; color: #fff; }
+.ride-live.ride-live-on { background: #1f7a36; }
+.ride-live.ride-live-stale { background: #a02c22; }
+.ride-tools { display: flex; gap: 4px; flex: none; }
+.ride-tools button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-width: 66px; min-height: 50px; padding: 4px 6px; border: 0; border-radius: 12px;
+  background: transparent; color: #fff; font: 600 11px/1.1 inherit; font-family: inherit; cursor: pointer; white-space: nowrap; }
+.ride-tools button:hover, .radio-list button:hover { background: rgba(255, 255, 255, .13); }
+.ride-tools [data-do="seat"] { min-width: 104px; }
+.ride-tools svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.ride-tools [data-do="sound"] .mute { display: none; }
+.ride-tools [data-do="sound"][aria-pressed="false"] .mute { display: inline; }
+.ride-tools [data-do="sound"][aria-pressed="false"] .waves { display: none; }
+.ride-tools [data-do="radio"].playing { background: #1f7a36; }
+.ride-radio { max-width: min(560px, 100%); padding: 10px 12px 12px; border-radius: 16px; pointer-events: auto; }
+.ride-radio p { margin: 0 0 8px; font-size: 13px; color: rgba(255, 255, 255, .86); }
+.radio-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.radio-list button { min-height: 38px; padding: 0 14px; border: 1px solid rgba(255, 255, 255, .24); border-radius: 999px; background: transparent; color: #fff; font: 600 13px/1 inherit; font-family: inherit; cursor: pointer; }
+.radio-list button[aria-pressed="true"] { background: #fff; color: #10151c; }
+.radio-list .radio-off { border-style: dashed; }
+.ride-view { display: flex; align-items: baseline; gap: 9px; max-width: min(560px, 100%); padding: 7px 14px; border-radius: 999px; font-size: 13px; }
+.ride-view b { font-size: 15px; font-weight: 750; white-space: nowrap; }
+.ride-view span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: rgba(255, 255, 255, .84); }
+.ride-view span:empty { display: none; }
+.ride-tip { order: -1; margin: 0; padding: 9px 15px; border-radius: 12px; font-size: 14px; text-align: center; max-width: min(560px, 100%); }
+.ride-exit { position: fixed; z-index: 13; right: 14px; top: calc(env(safe-area-inset-top, 0px) + 14px); min-height: 44px; padding: 0 20px; border-radius: 999px;
+  color: #fff; font: 700 14px/1 var(--font, inherit); cursor: pointer; }
+.ride-exit:hover { background: rgba(40, 48, 60, .9); }
+.ride-exit[hidden] { display: none; }
+
+@media (max-width: 760px) {
+  .ride-hud { bottom: calc(env(safe-area-inset-bottom, 0px) + 24px); padding: 0 8px; }
+  .ride-bar { flex-direction: column; align-items: stretch; gap: 6px; width: 100%; padding: 10px; }
+  .ride-tools { justify-content: space-between; }
+  .ride-tools button { flex: 1 1 0; min-width: 0; }
+  .ride-live { font-size: 10px; }
+}
+@media (prefers-reduced-motion: reduce) { .ride-frame.blink::after { animation: none; } .board-open { transition: none; } }

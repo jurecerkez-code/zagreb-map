@@ -58,7 +58,9 @@ jobs:
             else
               failures=$((failures + 1))
               echo "snapshot failed ($failures in a row)"
-              [ "$failures" -ge 8 ] && exit 1
             fi
             sleep 90
           done
+          # ZET's server can be down for days. The run keeps asking to its end, so the trams are live again minutes after
+          # it answers and not at the next schedule; a run that ends without an answer is still red.
+          [ "$failures" -lt 8 ]

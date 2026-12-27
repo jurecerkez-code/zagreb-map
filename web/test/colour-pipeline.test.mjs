@@ -36,13 +36,29 @@ test('every real ShaderMaterial writes the required ordered display tail', () =>
     ['roads-layer.js', 'fragmentShader:', 'new THREE.ShaderMaterial', 1, 'gl_FragColor'],
     ['roofyears.js', 'fragmentShader:', 'new THREE.ShaderMaterial', 1, 'gl_FragColor'],
     ['monuments.js', 'fragmentShader:', 'new THREE.ShaderMaterial', 1, 'gl_FragColor'],
+    // the real street (web/real.js): everything on it is lit in linear light and ends in the same film tail
+    ['people.js', 'const FRAG =', ': FRAG }', 1, 'gl_FragColor'],
+    ['cars.js', 'const FRAG =', ': FRAG(n) }', 1, 'gl_FragColor'],
+    ['trees.js', 'const NEAR_FRAG =', 'fragmentShader: NEAR_FRAG', 1, 'gl_FragColor'],
+    ['wires.js', 'const WIRE_FRAG =', 'fragmentShader: WIRE_FRAG', 1, 'o'],
+    ['wires.js', 'const POLE_FRAG =', 'fragmentShader: POLE_FRAG', 1, 'o'],
+    ['people.js', 'const PHONE_FRAG =', 'fragmentShader: PHONE_FRAG', 1, 'o'],
+    ['dolac.js', 'const FRAG =', 'fragmentShader: FRAG', 1, 'o'],
+    ['cafe.js', 'const FRAG =', 'fragmentShader: FRAG', 1, 'o'],
+    ['dust.js', 'const FRAG =', 'fragmentShader: FRAG', 1, 'o'],
+    ['trg.js', 'const FRAG =', 'fragmentShader: FRAG', 1, 'o'],
+    ['cathedral.js', 'const FRAG =', 'fragmentShader: FRAG', 1, 'o'],
+    // the tram's body, its lit signs and its glass share one tail by name, checked below
+    ['tram-model.js', 'const TAIL =', 'fragmentShader: BODY', 1, 'gl_FragColor'],
     // #33: the sky dome is the background, drawn in display sRGB already (it replaces the clear colour, which carries no
     // tone curve either), so it is a raw display-byte pass like the poster's: no tail, and its horizon is the fog colour
     // itself.
     ['air.js', 'const SKY_FRAG =', 'fragmentShader: SKY_FRAG', 0, 'gl_FragColor'],
   ];
   // Discover new shader-bearing files, not just new include calls. Raw display-byte passes are registered explicitly.
-  const covered = new Set([...blocks.map(b => b[0]), 'poster.js']);
+  // street.js draws no colour of its own: a depth copy for the kerbs and the black of a contact shadow. eye.js: one pixel, read back as a number.
+  // real.js: the map of the open sky, heights and shares.
+  const covered = new Set([...blocks.map(b => b[0]), 'poster.js', 'street.js', 'eye.js', 'real.js']);
   for (const file of readdirSync(new URL('..', import.meta.url)).filter(f => f.endsWith('.js'))) {
     if (read(file).includes('new THREE.ShaderMaterial')) assert.ok(covered.has(file), `${file}: register each shader/raw pass here`);
   }
@@ -63,9 +79,11 @@ test('every real ShaderMaterial writes the required ordered display tail', () =>
       `${file}/${marker}: ordered tone + sRGB pairs with no raw-pass pollution`);
     for (const include of shader.matchAll(/#include <tonemapping_fragment>/g)) {
       const before = shader.slice(0, include.index);
-      assert.ok(before.lastIndexOf(`${destination} =`) >= 0, `${file}/${marker}: colour written before its display tail`);
+      assert.ok(marker === 'const TAIL =' || before.lastIndexOf(`${destination} =`) >= 0, `${file}/${marker}: colour written before its display tail`);
     }
   }
+  const tram = read('tram-model.js'), tails = [...tram.matchAll(/gl_FragColor = [^;]+;\s*(\$\{TAIL\})?/g)];
+  assert.ok(tails.length >= 3 && tails.every(m => m[1]), 'every colour the tram writes goes through the shared tail at once');
   const building = shaders.get('app.jsconst FRAG =');
   const pick = building.slice(building.indexOf('#ifdef PICK'), building.indexOf('#elif defined(FAINT)'));
   assert.match(pick, /outColor = vec4\(mod\(id, 256\.0\)/);

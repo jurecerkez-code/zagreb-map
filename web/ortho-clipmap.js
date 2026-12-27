@@ -1,253 +1,182 @@
-// The orthophoto clipmap (issue #36): real photograph tiles from the pipeline's quadtree, laid into three canvases the
-// terrain and roof shaders sample. No three.js here, so node --test can drive the maths (web/test/ortho-clipmap.test.mjs).
+// The orthophoto clipmap (issue #36): the City's photograph in tiles (pipeline/s18_zagreb_ortho_tiles.py), laid into the layers
+// of one texture that the ground and the roofs sample. No three.js here, so node --test can drive the maths.
 //
-// Why a clipmap: the city is 41 km wide and the photograph is 1.17 m/px, so one texture is out of the question and a
-// single level is either mush up close or a blur of 20 MB. Three levels, each four times the last one's span and twice
-// its texel, cover 512 m at 1 m/px, 2 km at 2 m/px and 8 km at 4 m/px for 21 MB of texture: the near ground keeps the
-// photograph's own detail, the far city keeps its pattern, and everything beyond 8 km keeps the sampled mean colour.
+// Each layer is a square window of the city, twice as wide as the one before (the last four times), at half its detail:
+// 25 cm a texel round the point the map looks at, 4 m out to four kilometres. What lies further keeps the mean colours.
 //
-// Why a wrapping canvas: a level's picture repeats every `span` metres, so following the camera is only a matter of
-// where tiles are drawn, never of re-cutting a rectangle out of a bigger image (the texture is RepeatWrapping, and
-// `uv = (world - centre) / span + 0.5` is all the shader needs). The level's centre snaps to SNAP_M metres, which
-// divides every level's texel and every tile, so a tile always lands on whole texels: filtering never blurs a tile
-// into its neighbour. The canvas is filled exactly once (the plan's tiles cover it, and a tile at the edge is clipped
-// to it) and is a torus only in how it is sampled — canvas x = px is x = 0, which is what carries the photograph
-// across its own edge without a seam when the camera crosses the level's boundary.
-//
-// Every tile is fetched and decoded once (web/ortho-worker.js) and kept as an ImageBitmap; a level redraw is a handful
-// of drawImage calls from that cache, and a tile that arrives mid-flight is blitted into its own slot alone.
-
-// The three levels: span in metres, canvas side in pixels, and the pipeline level each one reads (res m/px). A level's
-// centre snaps to its own `snap` — a tenth of its span, which is always a whole number of its texels and a divisor of its
-// tiles — so following a moving camera redraws the small level often and the big one rarely, instead of re-uploading
-// 21 MB of canvas for every 64 m of travel.
+// A layer wraps: the tile at (tx, tz) always lands in the slot (tx mod SIDE, tz mod SIDE), so following the camera never
+// moves a pixel — a window that steps on by a tile only writes the row that came in. `w / span` is all the shader needs
+// to find a point, and because the pattern repeats, its derivatives and with them its mipmaps are right everywhere.
 export const LEVELS = Object.freeze([
-  { span: 512, px: 512, res: 1, snap: 64 },
-  { span: 2048, px: 1024, res: 2, snap: 256 },
-  { span: 8192, px: 2048, res: 4, snap: 1024 },
+  { span: 512, res: 0.25 },
+  { span: 1024, res: 0.5 },
+  { span: 2048, res: 1 },
+  { span: 8192, res: 4 },
 ]);
-// A tile is TILE_PX texels of its level (pipeline/s18_zagreb_ortho_tiles.py TILE_PX): 256, 512 and 1024 m here.
-export const TILE_PX = 256;
-// Bitmaps kept decoded across levels; the wanted set is 84 tiles, so this only holds on to what is still in view.
-export const CACHE_TILES = 200;
+export const TILE_PX = 512;
+export const SIDE = 4;                 // tiles across a layer
+export const PER_FRAME = 2;            // tiles handed to the graphics card in one frame: a megabyte each
+export const AT_ONCE = 6;              // and asked for at a time
+export const tileM = level => level.span / SIDE;
 
-export const texelM = level => level.span / level.px;
-export const tileM = level => TILE_PX * texelM(level);
-
-// The index (web/data/ortho/index.json, pipeline/s18_zagreb_ortho_tiles.py): the pyramid's levels and which tiles of
-// each exist. Everything the client needs to avoid asking for a tile that was never cut.
+// index.json: which tiles were cut. Everything the client needs to avoid asking for one that was not.
 export function parseIndex(doc, base = '') {
-  if (!doc || doc.format !== 'zagreb-ortho-tiles' || !Array.isArray(doc.levels) || !doc.levels.length) {
-    throw new Error('ortho index: not a zagreb-ortho-tiles index');
-  }
-  if (!Number.isSafeInteger(doc.tilePx) || doc.tilePx !== TILE_PX) {
-    throw new Error(`ortho index: tiles are ${doc.tilePx} px, this build reads ${TILE_PX}`);
-  }
-  const levels = doc.levels.map(l => {
-    if (!(l.res > 0) || !Array.isArray(l.tiles) || !Number.isSafeInteger(l.level)) {
-      throw new Error(`ortho index: level ${l.level} has no tiles`);
-    }
-    return {
-      level: l.level, res: l.res, tileM: l.tileM ?? TILE_PX * l.res, bytes: l.bytes ?? 0,
-      keys: new Set(l.tiles.map(([tx, tz]) => `${tx}_${tz}`)),
-    };
-  });
-  return { base: base.endsWith('/') ? base : `${base}/`, tilePx: doc.tilePx, origin: doc.origin,
-    bytes: doc.bytes ?? 0, credit: doc.credit ?? '', levels };
-}
-
-// The clipmap's three levels paired with the index levels that hold their tiles, deepest first. A build whose
-// resolution ladder is not 1/2/4 m per pixel is not something these three levels can read.
-export function readLevels(index) {
-  return LEVELS.map((spec, at) => {
-    const found = index.levels.find(l => Math.abs(l.res - spec.res) < 1e-9);
-    if (!found) throw new Error(`ortho index: no ${spec.res} m/px level for clipmap level ${at}`);
-    if (found.tileM !== TILE_PX * spec.res) throw new Error(`ortho index: ${spec.res} m/px tiles are ${found.tileM} m`);
-    return { ...spec, at, index: found };
-  });
-}
-
-// The centre a level is drawn around: its own snap, so every tile lands on whole texels of the canvas.
-export function snap(level, x, z) {
-  return { x: Math.round(x / level.snap) * level.snap, z: Math.round(z / level.snap) * level.snap };
-}
-
-// The tiles a level needs to fill its canvas around `centre`, half-open ([x0, x1) covers exactly the span): 2 or 3
-// across per axis, 4 to 9 tiles, and their union is the canvas with no gap and no overlap.
-export function tilesOf(level, centre) {
-  const t = tileM(level), half = level.span / 2;
-  const x0 = centre.x - half, z0 = centre.z - half, x1 = centre.x + half, z1 = centre.z + half;
-  const out = [];
-  for (let tz = Math.floor(z0 / t); tz * t < z1; tz++) {
-    for (let tx = Math.floor(x0 / t); tx * t < x1; tx++) out.push({ tx, tz, key: `${tx}_${tz}` });
-  }
-  return out;
-}
-
-// Where a tile lands on the canvas, in pixels: {x, y, size}. Whole numbers whenever the centre is snapped, which is
-// what keeps a level free of sub-texel blur. x and y can be negative or past the canvas: a tile at the level's edge
-// hangs off it, and `clipRect` keeps the part that is on it.
-export function rectOf(level, centre, tx, tz) {
-  const t = tileM(level), px = level.px;
+  if (doc?.format !== 'zagreb-ortho-tiles' || !Array.isArray(doc.levels)) throw new Error('ortho index: not a zagreb-ortho-tiles index');
+  if (doc.tilePx !== TILE_PX) throw new Error(`ortho index: tiles are ${doc.tilePx} px, this build reads ${TILE_PX}`);
   return {
-    x: Math.round((tx * t - centre.x) / level.span * px + px / 2),
-    y: Math.round((tz * t - centre.z) / level.span * px + px / 2),
-    size: TILE_PX,
+    base: base.endsWith('/') ? base : `${base}/`, ext: doc.ext ?? 'avif', true: doc.true ?? [0, 0, 0, 0],
+    levels: LEVELS.map(({ res }) => {
+      const found = doc.levels.find(l => l.res === res);
+      if (!found || !Array.isArray(found.tiles)) throw new Error(`ortho index: no ${res} m level`);
+      return { dir: found.dir, keys: new Set(found.tiles.map(([x, z]) => `${x}_${z}`)) };
+    }),
   };
 }
 
-// The part of a tile's rect that is on the canvas, with where it starts inside the tile, or null if none of it is.
-// Every tile of the level is drawn exactly once, and the tiles the plan gives fill the canvas exactly once: the canvas
-// is a torus only in how it is sampled (RepeatWrapping, so canvas x = px is x = 0), never in how it is filled.
-export function clipRect(level, centre, tx, tz) {
-  const r = rectOf(level, centre, tx, tz), px = level.px;
-  const x0 = Math.max(0, r.x), y0 = Math.max(0, r.y);
-  const x1 = Math.min(px, r.x + r.size), y1 = Math.min(px, r.y + r.size);
-  if (x1 <= x0 || y1 <= y0) return null;
-  return { sx: x0 - r.x, sy: y0 - r.y, x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+// The window of a level round (x, z): its first tile. It holds the point at least a tile and a half from its edge.
+export const windowAt = (level, x, z) => ({ tx: Math.round(x / tileM(level) - SIDE / 2), tz: Math.round(z / tileM(level) - SIDE / 2) });
+export const slotOf = t => ((t % SIDE) + SIDE) % SIDE;
+export const tileUrl = (index, at, tx, tz) => `${index.base}${index.levels[at].dir}/${tx}_${tz}.${index.ext}`;
+
+// Which tiles the levels show, which of them are in, and what to ask for next: the coarse levels first (they cover
+// everything), then outwards from the point the map looks at.
+export class Clipmap {
+  // load(url) resolves with a picture; put(at, slotX, slotZ, picture|null) writes a slot, null clears it.
+  constructor({ index, load, put, levels = LEVELS }) {
+    Object.assign(this, { index, load, put });
+    this.levels = levels.map((l, at) => ({ ...l, at, tx: null, tz: null, on: false, slots: new Array(SIDE * SIDE).fill(null) }));
+    this.flying = new Set();
+    this.failed = new Set();           // asked for once, not every frame
+    this.ready = [];                   // decoded, waiting for their frame
+    this.blank = [];                   // slots that hold another place's picture
+    this.queue = [];
+    this.stats = { asked: 0, loaded: 0, bytes: 0, failed: 0 };
+  }
+
+  // Stand the levels round a point; `finest` is the texel in metres the view can tell, so a finer level is not fetched.
+  update(x, z, finest = 0) {
+    if (!Number.isFinite(x) || !Number.isFinite(z)) return false;
+    let moved = false;
+    for (const level of this.levels) {
+      const w = windowAt(level, x, z), on = level.res * 2 > finest || level.at === this.levels.length - 1;
+      if (level.tx === w.tx && level.tz === w.tz && level.on === on) continue;
+      Object.assign(level, w, { on });
+      moved = true;
+      for (let i = 0; i < SIDE * SIDE; i++) {
+        const held = level.slots[i];
+        if (held && held.key !== this.keyAt(level, i)) { level.slots[i] = null; this.blank.push([level.at, i]); }
+      }
+    }
+    if (moved || this.x === undefined) this.plan(x, z);
+    this.x = x; this.z = z;
+    return moved;
+  }
+
+  // The tile that belongs into slot i of a level where its window stands now.
+  tileAt(level, i) {
+    const sx = i % SIDE, sz = Math.floor(i / SIDE);
+    return { tx: level.tx + slotOf(sx - level.tx), tz: level.tz + slotOf(sz - level.tz) };
+  }
+  keyAt(level, i) { const { tx, tz } = this.tileAt(level, i); return `${tx}_${tz}`; }
+
+  plan(x, z) {
+    this.queue = [];
+    for (const level of [...this.levels].reverse()) {
+      if (!level.on) continue;
+      const m = tileM(level), wanted = [];
+      for (let i = 0; i < SIDE * SIDE; i++) {
+        const { tx, tz } = this.tileAt(level, i), key = `${tx}_${tz}`;
+        if (level.slots[i] || !this.index.levels[level.at].keys.has(key)) continue;
+        wanted.push({ at: level.at, i, tx, tz, key, far: Math.hypot((tx + 0.5) * m - x, (tz + 0.5) * m - z) });
+      }
+      this.queue.push(...wanted.sort((a, b) => a.far - b.far));
+    }
+    this.ask();
+  }
+
+  ask() {
+    while (this.flying.size < AT_ONCE && this.queue.length) {
+      const t = this.queue.shift(), url = tileUrl(this.index, t.at, t.tx, t.tz);
+      if (this.flying.has(url) || this.failed.has(url) || this.ready.some(r => r.url === url)) continue;
+      this.flying.add(url);
+      this.stats.asked++;
+      this.load(url).then(({ bmp, bytes = 0 }) => {
+        this.stats.loaded++;
+        this.stats.bytes += bytes;
+        this.ready.push({ ...t, url, bmp });
+      }, () => { this.failed.add(url); this.stats.failed++; }).then(() => { this.flying.delete(url); this.ask(); });
+    }
+  }
+
+  // Once a frame: at most `most` pictures to the card. True when anything was written.
+  step(most = PER_FRAME) {
+    let wrote = false;
+    while (this.blank.length) {
+      const [at, i] = this.blank.pop();
+      if (!this.levels[at].slots[i]) { this.put(at, i % SIDE, Math.floor(i / SIDE), null); wrote = true; }
+    }
+    while (most > 0 && this.ready.length) {
+      const t = this.ready.shift(), level = this.levels[t.at];
+      if (this.keyAt(level, t.i) === t.key && !level.slots[t.i]) {      // the window may have moved on since
+        this.put(t.at, t.i % SIDE, Math.floor(t.i / SIDE), t.bmp);
+        level.slots[t.i] = { key: t.key };
+        wrote = true; most--;
+      }
+      t.bmp?.close?.();
+    }
+    return wrote;
+  }
+
+  get busy() { return this.ready.length > 0 || this.flying.size > 0 || this.queue.length > 0; }
+  // For the shader: a level's middle and its width. A level that is not fetched for this height covers nothing.
+  place(at) {
+    const l = this.levels[at], m = tileM(l);
+    return l.tx === null ? [0, 0, 0] : [(l.tx + SIDE / 2) * m, (l.tz + SIDE / 2) * m, l.span];
+  }
 }
 
-// The tile's URL under the index's base: l<level>/<tx>_<tz>.webp, exactly as s18 writes them.
-export function tileUrl(index, level, tx, tz) {
-  return `${index.base}l${level.index.level}/${tx}_${tz}.webp`;
-}
+// The ground's photograph shows every house of today from above. While the map holds one back (a range of years, the film,
+// the houses without a year put away) the ground is drawn instead, and once the last house stands the photograph comes in.
+export const wholeCity = ({ from, to, first, last, unknown, playing }) => from <= first && to >= last && unknown > 0.99 && !playing;
+const LAND_S = 0.9;                                           // seconds from one to the other
+export const fadeLand = (land, whole, seconds) => Math.min(1, Math.max(0, land + (whole ? 1 : -1) * Math.min(0.5, seconds) / LAND_S));
 
-// The GLSL both shaders include (app.js FRAG and TERRAIN_FRAG). Sampling is by plan position: the orthophoto is
-// orthorectified, so the roof at (x, z) was photographed at (x, z) and a wall reads its own footprint's ground.
-// The levels nest, so compositing fine over coarse leaves the coarse level showing only past the fine one's edge, and
-// the coarsest level's own edge fades to coverage 0 (the caller's mean colour, which is the old foreground).
-// texture() is called unconditionally on all three levels, out of uniform control flow (uClipOn gates the callers):
-// the tiles have no mipmaps, so their implicit derivatives select nothing and a level boundary cannot shimmer.
+// The GLSL both shaders include (app.js FRAG and TERRAIN_FRAG). gx, gy: the derivatives of w, taken outside any branch.
+// The finest level that covers a point answers; where it ends or a tile is not in yet the next one shows through. An
+// empty slot is 0 in all four channels, so what a mipmap blurs over its edge stays a premultiplied colour.
 export const CLIPMAP_GLSL = /* glsl */`
-  uniform sampler2D uClip0, uClip1, uClip2;
-  uniform vec2 uClipC0, uClipC1, uClipC2;
-  uniform float uClipS0, uClipS1, uClipS2;
+  uniform highp sampler2DArray uClip;
+  uniform vec3 uClipAt[${LEVELS.length}];     // each layer's middle x, z and its width, metres
+  uniform vec4 uClipTrue;                      // x0, z0, x1, z1: where the photograph has its roofs back over their houses
   uniform float uClipOn;
-  // How much of a level shows at m metres from its centre: all of it inside 90% of the span, then out to nothing.
-  float clipRim(float m, float span) { return 1.0 - smoothstep(span * 0.45, span * 0.5, m); }
-  // The photographed colour at plan position w: alpha is coverage, 0 where there is no tile (water, a neighbouring
-  // municipality, outside the mosaic) and so the caller keeps its mean colour there.
-  vec4 orthoAt(vec2 w) {
-    vec2 d0 = w - uClipC0, d1 = w - uClipC1, d2 = w - uClipC2;
-    vec4 c0 = texture(uClip0, d0 / uClipS0 + 0.5);
-    vec4 c1 = texture(uClip1, d1 / uClipS1 + 0.5);
-    vec4 c2 = texture(uClip2, d2 / uClipS2 + 0.5);
-    float a2 = c2.a * clipRim(length(d2), uClipS2);
-    vec4 out_ = vec4(c2.rgb, a2);
-    float a1 = c1.a * clipRim(length(d1), uClipS1);
-    out_ = vec4(mix(out_.rgb, c1.rgb, a1), max(out_.a, a1));
-    float a0 = c0.a * clipRim(length(d0), uClipS0);
-    out_ = vec4(mix(out_.rgb, c0.rgb, a0), max(out_.a, a0));
-    return out_;
+  uniform float uClipLand;                     // how far the ground shows it: not while the map holds houses back
+  vec4 orthoAt(vec2 w, vec2 gx, vec2 gy) {
+    vec4 sum = vec4(0.0);
+    for (int i = 0; i < ${LEVELS.length}; i++) {
+      float span = max(uClipAt[i].z, 1.0);
+      vec2 e = abs(w - uClipAt[i].xy) / span;
+      float rim = (1.0 - smoothstep(0.44, 0.495, max(e.x, e.y))) * step(1.5, uClipAt[i].z);
+      if (rim <= 0.0) continue;
+      sum += (1.0 - sum.a) * rim * textureGrad(uClip, vec3(w / span, float(i)), gx / span, gy / span);
+      if (sum.a > 0.995) break;
+    }
+    return vec4(sum.rgb / max(sum.a, 1e-3), sum.a);
+  }
+  // Elsewhere a roof leans off its house in the photograph, the more the higher it stands: a tower keeps its mean colour.
+  float roofTrue(vec2 w, float high) {
+    vec2 in_ = min(w - uClipTrue.xy, uClipTrue.zw - w);
+    return max(smoothstep(0.0, 20.0, min(in_.x, in_.y)), 1.0 - smoothstep(5.0, 13.0, high));
   }
 `;
 
-// The clipmap itself: three canvases, the centre each was drawn around, and the decoded bitmaps every level shares.
-// makeCanvas(w, h) returns {canvas, ctx} (document.createElement in app.js, a stub in a test); load(url) resolves with
-// {bmp, bytes} (the worker in app.js). update() is called with the camera's plan position and returns whether any level
-// redrew; the caller then marks that level's texture for upload.
-export class Clipmap {
-  constructor({ index, makeCanvas, load, cacheTiles = CACHE_TILES }) {
-    this.index = index;
-    this.load = load;
-    this.cacheTiles = cacheTiles;
-    this.bitmaps = new Map();       // 'at/tx_tz' -> ImageBitmap, oldest first
-    this.flying = new Set();        // URLs asked for and not yet answered
-    this.failed = new Set();        // URLs that 404'd or would not decode: asked once, not every frame
-    this.wanted = new Set();
-    this.stats = { asked: 0, loaded: 0, bytes: 0, failed: 0 };
-    this.levels = readLevels(index).map(level => {
-      const { canvas, ctx } = makeCanvas(level.px, level.px);
-      return { ...level, canvas, ctx, cx: null, cz: null, dirty: false, tex: null };
-    });
+// The real look's far ground (needs uWet and uSnow): the photograph under today's weather and season. It was taken with the leaves out.
+export const FAR_GROUND_GLSL = /* glsl */`
+  uniform float uLeafy;
+  float farGround(float d) { return smoothstep(80.0, 260.0, d); }
+  vec3 groundPhoto(vec3 c) {
+    float lum = dot(c, vec3(0.3, 0.59, 0.11)), green = smoothstep(0.02, 0.22, (c.g - max(c.r, c.b)) / max(lum, 0.01));
+    c = mix(c, vec3(1.22, 1.02, 0.74) * lum * 1.12, green * 0.80 * (1.0 - uLeafy));
+    c *= 1.0 - 0.42 * uWet;
+    return mix(c, vec3(0.84, 0.87, 0.92), uSnow * mix(0.92, 0.55, (1.0 - smoothstep(0.04, 0.25, lum)) * (1.0 - green)));
   }
-
-  // Move the levels to a plan position. A level only redraws when its own snapped centre changed: walking 64 m inside a
-  // level costs nothing, and a level is at most its tiles of drawImage calls from the bitmap cache.
-  update(x, z) {
-    if (!Number.isFinite(x) || !Number.isFinite(z)) return false;
-    const moved = [];
-    for (const level of this.levels) {
-      const c = snap(level, x, z);
-      if (c.x === level.cx && c.z === level.cz) continue;
-      level.cx = c.x;
-      level.cz = c.z;
-      moved.push(level);
-    }
-    if (!moved.length) return false;
-    this.refreshWanted();
-    for (const level of moved) {
-      this.drawLevel(level);
-      level.dirty = true;
-    }
-    return true;
-  }
-
-  // The tiles the three levels need where they stand now: what an arriving bitmap is checked against before it is
-  // drawn (a level that has moved on ignores a tile it no longer shows).
-  refreshWanted() {
-    this.wanted.clear();
-    for (const level of this.levels) {
-      for (const t of tilesOf(level, { x: level.cx, z: level.cz })) this.wanted.add(`${level.at}/${t.key}`);
-    }
-  }
-
-  // A level's canvas, filled from whatever of its tiles is decoded; the rest are asked for once and drawn when they
-  // arrive. Returns nothing: `dirty` tells the caller to re-upload.
-  drawLevel(level) {
-    const { ctx, px } = level;
-    ctx.clearRect(0, 0, px, px);
-    for (const { tx, tz, key } of tilesOf(level, { x: level.cx, z: level.cz })) {
-      const bmp = this.bitmaps.get(`${level.at}/${key}`);
-      if (bmp) {
-        this.blit(level, bmp, tx, tz);
-        continue;
-      }
-      if (!level.index.keys.has(key)) continue;      // never cut: water, or outside the city
-      this.ask(level, tx, tz, key);
-    }
-  }
-
-  // Ask the loader for one tile, once: a 404 or a broken image is remembered so a level redraw never re-asks.
-  ask(level, tx, tz, key) {
-    const url = tileUrl(this.index, level, tx, tz);
-    if (this.flying.has(url) || this.failed.has(url)) return;
-    this.flying.add(url);
-    this.stats.asked++;
-    this.load(url).then(({ bmp, bytes = 0 }) => {
-      this.flying.delete(url);
-      this.stats.loaded++;
-      this.stats.bytes += bytes;
-      this.remember(`${level.at}/${key}`, bmp);
-      // only draw it if its level is still centred where it was asked for, and the tile is still in view
-      if (level.cx !== null && this.wanted.has(`${level.at}/${key}`)) {
-        this.blit(level, bmp, tx, tz);
-        level.dirty = true;
-      }
-    }).catch(() => {
-      this.flying.delete(url);
-      this.failed.add(url);
-      this.stats.failed++;
-    });
-  }
-
-  // One tile onto a level's canvas, the part that is on it: a 1:1 copy, never a scale.
-  blit(level, bmp, tx, tz) {
-    const r = clipRect(level, { x: level.cx, z: level.cz }, tx, tz);
-    if (!r) return;
-    level.ctx.drawImage(bmp, r.sx, r.sy, r.w, r.h, r.x, r.y, r.w, r.h);
-  }
-
-  // Keep the newest `cacheTiles` bitmaps, dropping the oldest that no level is drawing now.
-  remember(key, bmp) {
-    this.bitmaps.delete(key);
-    this.bitmaps.set(key, bmp);
-    if (this.bitmaps.size <= this.cacheTiles) return;
-    for (const [k, v] of this.bitmaps) {
-      if (this.bitmaps.size <= this.cacheTiles) break;
-      if (this.wanted.has(k)) continue;
-      this.bitmaps.delete(k);
-      v.close?.();
-    }
-  }
-}
+`;

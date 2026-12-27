@@ -18,6 +18,9 @@ export async function settled(page, { terrain = true } = {}) {
       return t.state === 'ready' && Math.abs(t.relief - window.__dbg.relief) < 1e-6;
     }), { timeout: 120_000 }).toBe(true);   // software GL + the tile stream can hold the relief up for a minute
   }
+  // Everything the start leaves for later (the streets, the trees, the monuments, the trams) is in, or has failed: a
+  // layer that arrives between two shots is a difference no test means to measure.
+  await expect.poll(() => page.evaluate(() => window.__dbg.settled), { timeout: 120_000 }).toBe(true);
   // #23: an idle map draws nothing until it is asked — the settle is the moment after the last change, so ask for
   // the frames any test's "before" count or screenshot waits on. Without this a measured idle page reads as 0 fps.
   await page.evaluate(() => window.__dbg.invalidate(2000));

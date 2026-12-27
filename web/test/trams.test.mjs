@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { parseTrams, makeNet, tramClock, tramInfo, tramHtml, ZONE, RIDE_PROFILE, runProfile, dwellFor } from '../trams.js';
+import { parseTrams, makeNet, matchLive, tramClock, tramNow, kindOfDay, dayBefore, tramInfo, tramHtml, ZONE, RIDE_PROFILE, runProfile, dwellFor } from '../trams.js';
 import { makeT } from '../i18n.js';
 
 const I18N = Object.fromEntries(['en', 'hr'].map(l => [l, JSON.parse(readFileSync(new URL(`../i18n/${l}.json`, import.meta.url), 'utf8'))]));
@@ -39,7 +39,8 @@ test('a trip stands at its first stop before it leaves, and between two stops th
   // Issue #26: the hop runs by the ride's own profile (acc 1.0, brake 1.2, arrival unchanged) — a tram just gone
   // has covered only metres. The first call stands its clamped minimum (a 0 s stand reads as 8 before the run).
   const run = net.runAt(0, 1);
-  const prof = runProfile(200, 100);
+  assert.equal(run.arr, 200, 'the seconds of the stand come off the ride: it arrives when the timetable says');
+  const prof = runProfile(run.arr - run.dep, 100);
   assert.equal(run.dep - run.d0, run.dep, 'run starts after the dwell window');
   const go = net.positionAt(0, 10);
   assert.ok(Math.abs(go.x - prof.at(10 - run.dep)) < 0.01, `just gone by the profile, got x=${go.x}`);
@@ -49,7 +50,7 @@ test('a trip stands at its first stop before it leaves, and between two stops th
   assert.ok(Math.abs(mid.heading) < 1e-6, 'east along the shape');
   // its invariants, tested without the map: never faster than the cap, exact arrival, never backwards
   assert.ok(prof.v <= RIDE_PROFILE.cruise + 1e-9, 'cruise capped at 70 km/h');
-  assert.ok(Math.abs(prof.at(200) - 100) < 1e-6, 'arrives on time, on the metre');
+  assert.ok(Math.abs(prof.at(200 - run.dep) - 100) < 1e-6, 'arrives on time, on the metre');
   let last = -1;
   for (let s = 0; s <= 200; s += 7) { const d = prof.at(s); assert.ok(d >= last - 1e-9, `monotone at ${s}`); last = d; }
 });
@@ -64,6 +65,22 @@ test('a tram stands still while it is at a stop, and the trip is over at its end
   assert.equal(net.positionAt(0, 500).x, 200, 'arrived at the last stop');
   assert.equal(net.positionAt(0, 601), null, 'after its end it is not on the street');
   assert.equal(net.positionAt(0, -1), null, 'nor before its start');
+});
+
+test('a tram never leaps: twenty stops without a stand in the timetable, and it still rides into its last one', () => {
+  const n = 20, calls = [], L = 400;
+  for (let i = 0; i <= n; i++) calls.push(0, i * 60, i * 60, i * L * 100, 0);
+  calls[5 * 7 + 1] = calls[5 * 7 + 2] = 6 * 60 + 5;                  // and one ride of 400 m in five seconds
+  const long = makeNet(parseTrams({ ...JSON_T, trip_ids: ['t'], shapes: [{ shape: 's', offset: 0, count: 2, length_m: n * L }] }),
+    f32([0, 0, n * L, 0]), i32([0, 0, n * 60 + 60, 0, 0]), i32(calls));
+  let was = 0;
+  for (let t = 0; t <= n * 60; t++) {
+    const { d } = long.positionAt(0, t);
+    assert.ok(d >= was - 1e-6 && d - was < 50 / 3.6 + 0.01, `${(d - was).toFixed(1)} m in the second to ${t}`);
+    was = d;
+  }
+  assert.ok(Math.abs(was - n * L) < 0.01, `at its last stop on time, not at ${was}`);
+  assert.ok(Math.abs(long.positionAt(0, 600).d - 10 * L) < 0.01, 'and at the tenth');
 });
 
 test('the ride itself: dwell is clamped into 8–20 s, the delay is seconds of the segment\'s slope, short trips triangulate', () => {
@@ -143,4 +160,62 @@ test('the tooltip\'s HTML is escaped and leaves out the lines with nothing to sa
   assert.ok(html.includes('tram-title'));
   assert.ok(!html.includes('tram-next'), 'no next stop, no line');
   assert.equal(tramHtml({ ...bare, route: '<b>x</b>' }, esc).includes('&lt;b&gt;'), true);
+});
+
+test('after midnight the night trams run: the timetable writes them 24:30, the clock says 0:30', () => {
+  const night = makeNet(parseTrams(JSON_T), f32(shapes), i32([0, 86000, 87000, 0, 0, 1, 90000, 90200, 0, 1]),
+    i32([0, 86000, 86000, 0, 0, 0, 87000, 87000, 20000, 2, 1, 90000, 90000, 0, 0, 1, 90200, 90200, 8000, 1]));
+  assert.deepEqual(night.runningAt(86200), [0], 'ten to midnight and a bit');
+  assert.deepEqual(night.runningAt(300), [0], 'the same tram, five past midnight');
+  assert.deepEqual(night.runningAt(3700), [1], '25:01:40 is 1:01:40');
+  assert.deepEqual(night.runningAt(43300), [], 'noon knows no night tram');
+  assert.ok(night.positionAt(0, 300).d > night.positionAt(0, 86200).d, 'it keeps going');
+  assert.equal(night.clockOf(0, night.clockOf(0, 300)), 86700, 'put in again it stays itself');
+  const [m] = matchLive(night, [{ id: 'v', trip: 'x', route: '17', x: 40, z: 0, ts: 0 }], () => 300).values();
+  assert.equal(m.trip, 0, 'the feed finds it too');
+  assert.ok(Math.abs(m.late) < 900, `late by ${m.late} s, not by a day`);
+});
+
+// One pattern of three calls on shape 0, driven by three trips: a weekday's at 100 s, a Sunday's at 200 s, and one that
+// leaves at 23:58:20 on both and arrives after midnight.
+const PACKED = { ...JSON_T, trip_ids: ['1501_15_1', '1501_15_2', '1501_15_3'], calendar: { '2026-12-25': 1, '2026-12-27': 1, '2026-12-28': 0,
+  '2026-12-29': 0, '2027-01-03': 1, '2027-01-04': 0 }, columns: { trips: ['shape', 'start_s', 'end_s', 'line', 'headsign', 'pattern', 'days'] } };
+const packed = () => makeNet(parseTrams(PACKED), f32(shapes), i32([0, 100, 700, 0, 0, 0, 1, 0, 200, 800, 0, 0, 0, 2, 0, 86300, 86900, 0, 0, 0, 1]),
+  i32([0, 0, 0, 0, 0, 0, 200, 220, 10000, 1, 0, 600, 600, 20000, 2]));
+
+test('each date has its own trips, and a tram past midnight still belongs to the day it left on', () => {
+  const n = packed();
+  assert.deepEqual(n.runningAt(300), [0, 1, 2], 'no date yet: every trip of the file');
+  n.setDay('2026-12-28');
+  assert.deepEqual(n.runningAt(300), [0], 'a Monday; the night tram would be Sunday\'s, and Sunday has none');
+  assert.deepEqual(n.runningAt(86350), [2]);
+  n.setDay('2026-12-29');
+  assert.deepEqual(n.runningAt(300), [0, 2], 'Monday\'s night tram is still out in Tuesday\'s first minutes');
+  n.setDay('2027-01-03');
+  assert.deepEqual(n.runningAt(300), [1], 'a Sunday');
+  assert.equal(n.nextStopAt(1, 50).sec, 400, 'the pattern\'s seconds count from the trip\'s own start');
+  assert.equal(n.peakRunning(), 1, 'the most of one kind of day, not of all together');
+});
+
+test('a date ZET has not planned is taken for what its day of the week mostly is', () => {
+  const { calendar } = PACKED;
+  assert.equal(kindOfDay(calendar, '2026-12-25'), 1, 'Christmas, a Friday');
+  assert.equal(kindOfDay(calendar, '2027-06-07'), 0, 'a Monday after the timetable has run out');
+  assert.equal(kindOfDay(calendar, '2027-06-06'), 1, 'and a Sunday');
+  assert.equal(dayBefore('2027-01-01'), '2026-12-31');
+  assert.equal(dayBefore('2027-03-29'), '2027-03-28', 'across the change of the clock');
+});
+
+test('the date and the second are Zagreb\'s', () => {
+  assert.deepEqual(tramNow(new Date('2026-12-26T23:30:05.250Z')), { day: '2026-12-27', sec: 1805.25 });
+  assert.equal(tramNow(new Date('2027-06-06T22:00:00Z')).day, '2027-06-07');
+});
+
+test('the feed\'s name of a trip is taken only for the day\'s own trip, on its line and near its time', () => {
+  const n = packed(), v = trip => ({ id: 'v', trip, route: '17', x: 50, z: 0, ts: 0 });
+  n.setDay('2026-12-28');
+  assert.equal(n.tripOf('0_5_1501_15_1'), 0, 'the service in front of it does not matter');
+  assert.equal(matchLive(n, [v('0_5_1501_15_1')], () => 250).get('v').trip, 0);
+  assert.equal(matchLive(n, [v('0_5_1501_15_2')], () => 250).get('v').trip, 0, 'trip 1 is a Sunday\'s: the tram finds the Monday\'s own');
+  assert.equal(matchLive(n, [v('0_5_1501_15_3')], () => 250).get('v').trip, 0, 'a tram of the late evening does not run at 0:04');
 });

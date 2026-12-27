@@ -60,6 +60,14 @@ export function sunVector({ elevation, azimuth }) {
 }
 
 // Explicit Night, or Live after its sun has dropped below the city-lighting limit. Other modes keep their own light.
+// The hour the light on the map tells, for all that depends on it but the sun itself, such as how many people are out:
+// the golden look is an afternoon and Day is noon whatever the clock says; at Night it is the evening, or the night it is.
+export function shownHour(mode, now = new Date()) {
+  if (mode === 'golden') return 15;
+  if (mode === 'day') return 12;
+  const { hour, minute } = now instanceof Date ? sunFor({ now }).when : now, h = hour + minute / 60;
+  return mode === 'night' && h > 5 && h < 19 ? 21 : h;
+}
 export const sunIsNight = (mode, elevation) => mode === 'night' || (mode === 'live' && elevation < 6);
 
 // Zagreb, and the clock Croatia keeps: UTC+2 between the last Sunday of March and the last Sunday of October, UTC+1
