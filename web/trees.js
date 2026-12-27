@@ -133,6 +133,11 @@ const SPRAY = /* glsl */`
 `;
 // What bark and leaves look like; n is the piece's own round normal.
 const WOOD = /* glsl */`
+  float barkHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+  float barkNoise(vec2 p) {
+    vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(barkHash(i), barkHash(i + vec2(1.0, 0.0)), f.x), mix(barkHash(i + vec2(0.0, 1.0)), barkHash(i + vec2(1.0, 1.0)), f.x), f.y);
+  }
   vec3 barkOf(float hue, float up) { return mix(vec3(0.150, 0.125, 0.100), vec3(0.215, 0.195, 0.165), hue) * mix(0.75, 1.1, up); }
   vec3 leafOf(float hue, float green) { return mix(mix(vec3(0.200, 0.110, 0.038), vec3(0.260, 0.165, 0.055), hue), mix(vec3(0.080, 0.140, 0.032), vec3(0.120, 0.175, 0.050), hue), green); }
 `;
@@ -153,6 +158,17 @@ const NEAR_FRAG = /* glsl */`
     if (vHow.x > 0.5 && noLeaf(vUv, vHow.y + vHow.z)) discard;
     vec3 n = vHow.x > 0.5 ? normalize(vBall + normalize(vFacing) * 0.4) : normalize(vAcross * vUv.x + vFacing * sqrt(max(0.05, 1.0 - vUv.x * vUv.x)));
     vec3 c = vHow.x > 0.5 ? leafOf(vHow.y, uGreen) * (0.75 + 0.35 * vHow.z) : barkOf(vHow.y, 0.5 + 0.5 * n.y);
+    float close = vHow.x < 0.5 ? 1.0 - smoothstep(25.0, 70.0, distance(vWorld, cameraPosition)) : 0.0;
+    if (close > 0.0) {
+      // Bark, near enough to see it: a plane tree sheds it in pale patches, the others' is cracked along the trunk.
+      vec2 q = vec2(atan(n.z, n.x), vWorld.y);
+      float fine = barkNoise(q * vec2(9.0, 26.0) + vHow.y * 40.0), patches = smoothstep(0.50, 0.60, barkNoise(q * vec2(2.4, 5.0) + vHow.y * 90.0) * 0.7 + 0.3 * fine);
+      float crack = barkNoise(q * vec2(7.0, 2.6) + vec2(fine * 0.5, vHow.y * 60.0));
+      vec3 plane = mix(c * 0.85, vec3(0.34, 0.33, 0.25), patches) * (0.88 + 0.24 * fine);
+      vec3 rough = c * mix(0.42, 1.35, smoothstep(0.30, 0.62, crack)) * (0.8 + 0.4 * fine);
+      c = mix(c, vHow.y > 0.5 ? plane : rough, close);
+      n = normalize(n + vec3(dFdx(crack), 0.0, dFdy(crack)) * (vHow.y > 0.5 ? 0.0 : 1.2) * close);
+    }
     if (vHow.x < 0.5) c = mix(c, vec3(0.82, 0.85, 0.90), uSnow * smoothstep(0.25, 0.7, n.y) * 0.95);
     c *= 1.0 - 0.35 * uWet;
     float vis = mapShadow(vWorld + uSun * 1.2, n).x;
