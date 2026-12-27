@@ -1,252 +1,157 @@
-"""Zagreb: the permitted orthophoto cut into a quadtree of WebP tiles the client can page in (issue #36).
+"""Zagreb: the City's orthophoto, made true, cut into the tiles the map lays under and over its houses (issue #36).
 
     uv run python -m pipeline.run s18_zagreb_ortho_tiles
-    uv run python -m pipeline.run s18_zagreb_ortho_tiles -- --out web/data/ortho --quality 84
+    uv run python -m pipeline.run s18_zagreb_ortho_tiles -- --only 0,0 --out /tmp/ortho      # one square kilometre
 
-Input (both already on disk from earlier steps):
+Source: Ortofoto 2022, the City of Zagreb's public WMS (layer ZG_CDOF2022, EPSG:3765), used and passed on in tiles with
+the City's permission (pipeline/sources.yml). What is fetched is kept under data/raw/ortho2022, so a second run asks
+the City's server for nothing.
 
-  data/raw/ortho/t_<e0>_<n0>_<e1>_<n1>_2048.jpg   the Ortofoto2022 WMS tiles scripts/sample_ortho.py read
-                                                 (2400 m at 2048 px = 1.171875 m/px, EPSG:3765)
-  data/land_zagreb.geojson                        the city's land polygons: everything outside them is left out
+Three pictures, each wider and coarser than the last:
+  the centre   5 x 4 km at 25 cm, every roof put back over its house and the shadows lifted (pipeline/true_ortho.py)
+  the trams    19 x 13 km at 1 m, as photographed, in the same tones
+  the city     all of it at 4 m
 
-Output (OUTSIDE git: web/data is ignored, and issue #36 forbids publishing tiles until a human records the
-permission; #37 moves the directory to release assets or object storage):
-
-  web/data/ortho/index.json            the pyramid's metadata: levels, resolutions, which tiles exist, total bytes
-  web/data/ortho/l<L>/<tx>_<tz>.webp   256 px tiles, level 0 coarsest
-
-Levels: L0 64 m/px ... L6 1 m/px, each 256 px, so a tile is 16384 m down to 256 m across and every level nests
-exactly into the next (a coarser tile is its four children halved). 1 m/px is the finest level the source supports:
-the imagery is 1.171875 m/px, so L6 is a 17% resample and a 0.5 or 0.25 m/px level would be a pure enlargement --
-four to sixteen times the bytes for no new detail. If a finer orthophoto is ever fetched, add levels at the top of
-LEVEL_RES and nothing else changes.
-
-Tiles are rectangles of the local frame (metres from city.ORIGIN, x east, z south) and land-clipped: a tile with no
-land is not written, a tile on the boundary keeps transparent pixels over the water and the neighbouring
-municipalities, so the client's fallback (the sampled mean ground colours) shows through. Nothing is invented:
-outside the mosaic's own footprint there is simply no tile.
+Output: web/data/ortho/index.json and <level>/<tx>_<tz>.avif, 512 px each; tile (0, 0) has its north-west corner at the
+map's origin. web/ortho-clipmap.js reads them. Some 60 MB, so they are not in git: a release holds them, and
+scripts/fetch_ortho.py brings them in when the site is deployed.
 """
 import argparse
 import json
-import math
 import time
-from collections import OrderedDict
+import urllib.request
+from concurrent.futures import ProcessPoolExecutor
+from multiprocessing import get_context
 from pathlib import Path
 
-from PIL import Image, ImageDraw
-from shapely.geometry import Polygon, box
-from shapely.ops import unary_union
-from shapely.prepared import prep
+import numpy as np
+from PIL import Image
 
-from . import city
+from . import city, true_ortho as true
 
-DATA = Path("data")
+RAW = Path("data") / "raw" / "ortho2022"
 WEB = Path("web") / "data"
-
-# Metres per pixel per level, coarsest first. Powers of two: every level's tiles are exactly four children of the
-# next level's. The client's clipmap picks two of these from one distance (web/ortho-clipmap.js).
-LEVEL_RES = [64.0, 32.0, 16.0, 8.0, 4.0, 2.0, 1.0]
-TILE_PX = 256
-SOURCE_TILE_M = 2400.0      # scripts/sample_ortho.py --tile
-SOURCE_PX = 2048            # ... --px
-QUALITY = 84                # 37.9 dB PSNR against the source crop at 512 m: visually lossless for photography
-WEBP_METHOD = 4             # 0.06 s per 256 px tile; method 6 costs 0.31 s for 7% fewer bytes
-CACHE = 6                   # source tiles kept decoded at once (each 2048^2 RGB is 12.6 MB)
-# A tile read straight from the source builds an intermediate canvas of (tile_m / source res) squared; past this many
-# source pixels it is assembled from its four children instead (a 16384 m tile would need 14000^2 px, 580 MB).
-MAX_DIRECT_PX = 4096
+WMS = ("https://geoportal.zagreb.hr/Public/Ortofoto2022_Public/MapServer/WMSServer?service=WMS&version=1.1.1"
+       "&request=GetMap&layers=ZG_CDOF2022&srs=EPSG:3765&width={px}&height={px}&format=image/jpeg&styles=&bbox={box}")
+PAUSE = 0.4                                # seconds between two requests: it is the City's server
+TILE = 512
+CENTRE, TRAMS, CITY = (-2, -2, 3, 2), (-9, -6, 10, 7), (-4, -5, 5, 6)      # blocks x0, z0, x1, z1: of 1024, 1024 and 4096 m
+LEVELS = {"q": (0.25, 50), "h": (0.5, 46), "1": (1, 38), "4": (4, 40)}     # name: metres a pixel, AVIF quality
 
 
-def source_geometry(root: Path) -> tuple[int, int, int, int]:
-    """The mosaic's own extent as (e0, n1, tiles_x, tiles_y) from the cached tiles' file names."""
-    xs, ys = set(), set()
-    for p in root.glob("t_*.jpg"):
-        parts = p.stem.split("_")
-        xs.add(int(parts[1]))
-        ys.add(int(parts[2]))
-    if not xs:
-        raise SystemExit(f"no orthophoto tiles in {root}: run scripts/sample_ortho.py first")
-    step = int(SOURCE_TILE_M)
-    if any((x % step) for x in xs) or any((y % step) for y in ys):
-        raise SystemExit(f"{root}: tile origins are not multiples of {step} m")
-    return min(xs), max(ys), len({x // step for x in xs}), len({y // step for y in ys})
+def blocks(area):
+    x0, z0, x1, z1 = area
+    return [(x, z) for z in range(z0, z1) for x in range(x0, x1)]
 
 
-class Mosaic:
-    """The source tiles as one picture in EPSG:3765, decoded lazily and kept in a small LRU."""
-
-    def __init__(self, root: Path):
-        self.root = root
-        self.e0, self.n1, self.nx, self.ny = source_geometry(root)
-        self.res = SOURCE_TILE_M / SOURCE_PX
-        self.cache: OrderedDict[tuple[int, int], Image.Image] = OrderedDict()
-
-    def tile(self, tx: int, ty: int) -> Image.Image | None:
-        if tx < 0 or ty < 0 or tx >= self.nx or ty >= self.ny:
-            return None
-        key = (tx, ty)
-        if key in self.cache:
-            self.cache.move_to_end(key)
-            return self.cache[key]
-        e0 = self.e0 + tx * int(SOURCE_TILE_M)
-        n1 = self.n1 - ty * int(SOURCE_TILE_M)
-        p = self.root / f"t_{e0}_{n1 - int(SOURCE_TILE_M)}_{e0 + int(SOURCE_TILE_M)}_{n1}_{SOURCE_PX}.jpg"
-        if not p.exists():
-            return None
-        im = Image.open(p).convert("RGB")
-        if im.size != (SOURCE_PX, SOURCE_PX):
-            raise SystemExit(f"{p}: {im.size} px, expected {SOURCE_PX} square")
-        self.cache[key] = im
-        while len(self.cache) > CACHE:
-            self.cache.popitem(last=False)
-        return im
-
-    def crop(self, e0: float, n0: float, e1: float, n1: float, px: int) -> Image.Image:
-        """The mosaic over an EPSG:3765 box, resampled to px square. Sub-pixel exact: the box handed to resize is
-        fractional, so a tile lands where its coordinates say, not on the nearest whole source pixel."""
-        sx0, sx1 = (e0 - self.e0) / self.res, (e1 - self.e0) / self.res
-        sy0, sy1 = (self.n1 - n1) / self.res, (self.n1 - n0) / self.res
-        ix0, iy0 = math.floor(sx0), math.floor(sy0)
-        ix1, iy1 = math.ceil(sx1), math.ceil(sy1)
-        canvas = Image.new("RGB", (ix1 - ix0, iy1 - iy0))
-        for ty in range(iy0 // SOURCE_PX, (iy1 - 1) // SOURCE_PX + 1):
-            for tx in range(ix0 // SOURCE_PX, (ix1 - 1) // SOURCE_PX + 1):
-                im = self.tile(tx, ty)
-                if im is None:
-                    continue
-                # paste only the part of the source tile that lands on the canvas: a whole 2048 px tile is 4 M px
-                dx, dy = tx * SOURCE_PX - ix0, ty * SOURCE_PX - iy0
-                cx0, cy0 = max(0, -dx), max(0, -dy)
-                cx1 = min(SOURCE_PX, canvas.width - dx)
-                cy1 = min(SOURCE_PX, canvas.height - dy)
-                if cx1 > cx0 and cy1 > cy0:
-                    canvas.paste(im.crop((cx0, cy0, cx1, cy1)), (dx + cx0, dy + cy0))
-        return canvas.resize((px, px), Image.LANCZOS,
-                             box=(sx0 - ix0, sy0 - iy0, sx1 - ix0, sy1 - iy0))
+def source(bx: int, bz: int, metres: int, px: int) -> Path:
+    """A square of the photograph, from the disk or else from the City."""
+    p = RAW / f"{metres}_{px}_{bx}_{bz}.jpg"
+    if p.exists():
+        return p
+    e, n = city.ORIGIN[0] + bx * metres, city.ORIGIN[1] - bz * metres
+    url = WMS.format(px=px, box=f"{e:.2f},{n - metres:.2f},{e + metres:.2f},{n:.2f}")
+    for wait in (3, 6, 12, 0):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "zagreb-map pipeline"}), timeout=120) as r:
+                body = r.read()
+            if body[:2] != b"\xff\xd8":
+                raise OSError(f"not a JPEG: {body[:80]!r}")
+            break
+        except OSError:
+            if not wait:
+                raise
+            time.sleep(wait)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(body)
+    time.sleep(PAUSE)
+    return p
 
 
-def load_land() -> dict:
-    """The city's land polygons in the LOCAL frame: x east of city.ORIGIN, z south of it (the pipeline's frame is a
-    reflection and a shift of EPSG:3765, so every ring is mapped coordinate by coordinate, not merely shifted)."""
-    doc = json.loads((DATA / "land_zagreb.geojson").read_text())
-    oe, on = city.ORIGIN
-    polys = []
-    for f in doc["features"]:
-        g = f["geometry"]
-        parts = [g["coordinates"]] if g["type"] == "Polygon" else g["coordinates"]
-        for rings in parts:
-            mapped = [[(e - oe, on - n) for e, n in ring] for ring in rings]
-            polys.append(Polygon(mapped[0], mapped[1:]))
-    return {"polys": polys, "prepared": prep(unary_union(polys))}
+def photo(bx: int, bz: int) -> np.ndarray:
+    """A block of the centre with its margin, from the squares round it that are there."""
+    k, m = 4096, true.MARGIN
+    out = np.zeros((true.SIDE, true.SIDE, 3), np.uint8)
+    for dz in (-1, 0, 1):
+        for dx in (-1, 0, 1):
+            p = RAW / f"1024_{k}_{bx + dx}_{bz + dz}.jpg"
+            if not p.exists():
+                continue
+            a = np.asarray(Image.open(p).convert("RGB"))
+            x, z = dx * k + m, dz * k + m
+            x0, z0, x1, z1 = max(0, x), max(0, z), min(true.SIDE, x + k), min(true.SIDE, z + k)
+            out[z0:z1, x0:x1] = a[z0 - z:z1 - z, x0 - x:x1 - x]
+    return out
 
 
-def land_mask(land: dict, x0: float, z0: float, size: float, px: int, ss: int = 2) -> Image.Image | None:
-    """The city's land over one tile as an L mask at px square: None when no land touches the tile, a full mask when
-    the tile is entirely inside it, otherwise the polygons drawn at ss times the size and averaged down (a soft edge,
-    so the coast does not stair-step at 1 m/px)."""
-    b = box(x0, z0, x0 + size, z0 + size)
-    if not land["prepared"].intersects(b):
-        return None
-    if land["prepared"].contains(b):
-        return Image.new("L", (px, px), 255)
-    big = Image.new("L", (px * ss, px * ss), 0)
-    d = ImageDraw.Draw(big)
-    s = px * ss / size
-    for poly in land["polys"]:
-        for ring, ink in [(poly.exterior, 255)] + [(r, 0) for r in poly.interiors]:
-            d.polygon([((x - x0) * s, (z - z0) * s) for x, z in ring.coords], fill=ink)
-    return big.resize((px, px), Image.BOX)
+def shrunk(a: np.ndarray, k: int) -> np.ndarray:
+    n = a.shape[0] // k
+    return a.reshape(n, k, n, k, 3).mean((1, 3))
 
 
-def from_children(d: Path, tx: int, tz: int) -> Image.Image | None:
-    """A parent tile assembled from its four children, halved. The child grid is the parent's doubled: tile (tx, tz)
-    covers the same ground as children (2tx, 2tz) .. (2tx+1, 2tz+1) of the next level."""
-    block = Image.new("RGBA", (TILE_PX * 2, TILE_PX * 2))
-    any_child = False
-    for dz in (0, 1):
-        for dx in (0, 1):
-            p = d / f"{2 * tx + dx}_{2 * tz + dz}.webp"
+def cut(a: np.ndarray, level: str, bx: int, bz: int, out: Path) -> list[tuple]:
+    """A block's picture (linear light) into its tiles."""
+    n, done = a.shape[0] // TILE, []
+    (out / level).mkdir(parents=True, exist_ok=True)
+    for z in range(n):
+        for x in range(n):
+            p = out / level / f"{bx * n + x}_{bz * n + z}.avif"
+            Image.fromarray(true.srgb(a[z * TILE:(z + 1) * TILE, x * TILE:(x + 1) * TILE])).save(p, quality=LEVELS[level][1], speed=6)
+            done.append((level, bx * n + x, bz * n + z, p.stat().st_size))
+    return done
+
+
+def centre(job) -> list[tuple]:
+    bx, bz, version, out = job
+    high, gid = true.roofs(version, bx, bz)
+    pic = photo(bx, bz)
+    whose = true.cameras(true.edges(pic, high, gid), bx, bz)
+    a = true.rectify(pic, high, gid, whose, bx, bz)
+    np.save(RAW / f"true_{bx}_{bz}.npy", shrunk(a, 16))
+    return cut(a, "q", bx, bz, out) + cut(shrunk(a, 2), "h", bx, bz, out) + cut(shrunk(a, 4), "1", bx, bz, out)
+
+
+def trams(job) -> list[tuple]:
+    bx, bz, _, out = job
+    return cut(true.tone(true.linear(np.asarray(Image.open(source(bx, bz, 1024, 1024)).convert("RGB")))), "1", bx, bz, out)
+
+
+def whole(job) -> list[tuple]:
+    bx, bz, _, out = job
+    a = true.tone(true.linear(np.asarray(Image.open(source(bx, bz, 4096, 1024)).convert("RGB"))))
+    for z in range(4):
+        for x in range(4):
+            p = RAW / f"true_{bx * 4 + x}_{bz * 4 + z}.npy"
             if p.exists():
-                block.paste(Image.open(p).convert("RGBA"), (dx * TILE_PX, dz * TILE_PX))
-                any_child = True
-    return block.resize((TILE_PX, TILE_PX), Image.BOX) if any_child else None
+                a[z * 256:(z + 1) * 256, x * 256:(x + 1) * 256] = np.load(p)
+    return cut(a, "4", bx, bz, out)
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--out", default=str(WEB / "ortho"), help="tile directory (outside git; see the docstring)")
-    ap.add_argument("--quality", type=int, default=QUALITY)
-    ap.add_argument("--bbox", default="", help="x0,z0,x1,z1 in the local frame: build one area only (a quick check)")
+    ap = argparse.ArgumentParser(prog="s18_zagreb_ortho_tiles")
+    ap.add_argument("--out", type=Path, default=WEB / "ortho")
+    ap.add_argument("--only", help="bx,bz: one block of the centre, to look at")
     args = ap.parse_args(argv)
-    out = Path(args.out)
-    t0 = time.time()
-    mosaic = Mosaic(DATA / "raw" / "ortho")
-    land = load_land()
-    area = box(*[float(v) for v in args.bbox.split(",")]) if args.bbox else None
-
-    x_lo = mosaic.e0 - city.ORIGIN[0]
-    x_hi = mosaic.e0 + mosaic.nx * SOURCE_TILE_M - city.ORIGIN[0]
-    z_lo = city.ORIGIN[1] - mosaic.n1
-    z_hi = city.ORIGIN[1] - (mosaic.n1 - mosaic.ny * SOURCE_TILE_M)
-    if area is not None:
-        x_lo, z_lo, x_hi, z_hi = area.bounds
-
-    levels = []
-    # Finest first, so a level assembled from its children finds them on disk from this same run.
-    for L in range(len(LEVEL_RES) - 1, -1, -1):
-        res = LEVEL_RES[L]
-        tile_m = TILE_PX * res
-        d = out / f"l{L}"
-        d.mkdir(parents=True, exist_ok=True)
-        written, skipped, total = 0, 0, 0
-        entries = []
-        direct = tile_m / mosaic.res <= MAX_DIRECT_PX
-        for tz in range(math.floor(z_lo / tile_m), math.ceil(z_hi / tile_m)):
-            for tx in range(math.floor(x_lo / tile_m), math.ceil(x_hi / tile_m)):
-                x0, z0 = tx * tile_m, tz * tile_m
-                if area is not None and not area.intersects(box(x0, z0, x0 + tile_m, z0 + tile_m)):
-                    continue
-                mask = land_mask(land, x0, z0, tile_m, TILE_PX)
-                if mask is None:
-                    skipped += 1
-                    continue
-                if direct:
-                    e0, n0 = city.ORIGIN[0] + x0, city.ORIGIN[1] - (z0 + tile_m)
-                    im = mosaic.crop(e0, n0, e0 + tile_m, city.ORIGIN[1] - z0, TILE_PX)
-                else:
-                    im = from_children(out / f"l{L + 1}", tx, tz)
-                    if im is None:
-                        skipped += 1
-                        continue
-                rgba = im.convert("RGBA")
-                rgba.putalpha(mask)
-                p = d / f"{tx}_{tz}.webp"
-                if mask.getextrema()[0] == 255:
-                    rgba.convert("RGB").save(p, "WEBP", quality=args.quality, method=WEBP_METHOD)
-                else:
-                    rgba.save(p, "WEBP", quality=args.quality, method=WEBP_METHOD)
-                size = p.stat().st_size
-                total += size
-                written += 1
-                entries.append([tx, tz, size])
-        levels.append({"level": L, "res": res, "tileM": tile_m, "tiles": entries, "bytes": total})
-        print(f"l{L} {res:g} m/px ({tile_m:.0f} m tiles, {'source' if direct else 'children'}): {written} written, "
-              f"{skipped} skipped, {total / 1e6:.2f} MB", flush=True)
-
-    levels.sort(key=lambda level: level["level"])
-    index = {
-        "format": "zagreb-ortho-tiles", "version": 1,
-        "generated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "origin": list(city.ORIGIN), "crs": city.CRS,
-        "tilePx": TILE_PX, "quality": args.quality,
-        "credit": "© Grad Zagreb, Ortofoto 2022, used with permission (email 29.10.2026)",
-        "levels": levels,
-        "bytes": sum(level["bytes"] for level in levels),
-        "buildSeconds": round(time.time() - t0, 1),
-    }
-    (out / "index.json").write_text(json.dumps(index, separators=(",", ":")))
-    print(f"index.json: {sum(len(level['tiles']) for level in levels)} tiles, {index['bytes'] / 1e6:.2f} MB, "
-          f"{index['buildSeconds']} s -> {out}", flush=True)
+    version = WEB / json.loads((WEB / "current.json").read_text())["version"]
+    core = [tuple(int(v) for v in args.only.split(","))] if args.only else blocks(CENTRE)
+    wide = [] if args.only else [b for b in blocks(TRAMS) if b not in core]
+    city_ = [] if args.only else blocks(CITY)
+    for squares, metres, px in ((core, 1024, 4096), (wide, 1024, 1024), (city_, 4096, 1024)):
+        for b in squares:
+            source(*b, metres, px)
+    done = []
+    # a block of the centre takes some 4 GB while it is worked on, and a process that ends gives all of it back
+    for work, squares, hands in ((centre, core, 2), (trams, wide, 4), (whole, city_, 4)):
+        with ProcessPoolExecutor(hands, mp_context=get_context("spawn"), max_tasks_per_child=1 if work is centre else None) as ex:
+            for tiles in ex.map(work, [(*b, version, args.out) for b in squares]):
+                done += tiles
+        print(f"{work.__name__}: {len(squares)} blocks, {sum(t[3] for t in done) / 1e6:.1f} MB so far", flush=True)
+    x0, z0, x1, z1 = (v * 1024 for v in CENTRE)
+    index = {"format": "zagreb-ortho-tiles", "tilePx": TILE, "ext": "avif", "true": [x0, z0, x1, z1],
+             "credit": "Ortofoto 2022, Grad Zagreb", "origin": list(city.ORIGIN), "crs": city.CRS,
+             "levels": [{"dir": name, "res": res, "bytes": sum(t[3] for t in done if t[0] == name),
+                         "tiles": sorted([t[1], t[2]] for t in done if t[0] == name)} for name, (res, _) in LEVELS.items()]}
+    (args.out / "index.json").write_text(json.dumps(index, separators=(",", ":")))
     return 0
 
 

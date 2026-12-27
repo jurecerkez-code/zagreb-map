@@ -14,6 +14,7 @@ import { SUN_LIGHT } from './themes.js';
 import { REAL_GLSL, SHADOWMAP_GLSL } from './real.js';
 import { MEADOW_GLSL } from './fall.js';
 import { UNDER_CARPET_GLSL } from './carpet.js';
+import { CLIPMAP_GLSL, FAR_GROUND_GLSL } from './ortho-clipmap.js';
 import { chooseDataFile, decodeRoads2, ROADS2_FORMAT } from './compact-data.js';
 import { allLamps } from './lamps.js';
 
@@ -144,6 +145,8 @@ export async function makeRoads({ THREE, base, baseGrid = null, scene, surfaceAt
       ${REAL_GLSL}
       ${MEADOW_GLSL}
       ${UNDER_CARPET_GLSL}
+      ${CLIPMAP_GLSL}
+      ${FAR_GROUND_GLSL}
       float fieldShadow(vec3 p) {
         if (uHgtOn < 0.5 || uNight > 0.5) return 1.0;
         float horizontal = length(uSun.xz);
@@ -168,6 +171,7 @@ export async function makeRoads({ THREE, base, baseGrid = null, scene, surfaceAt
         return direct + ambient;
       }
       void main() {
+        vec2 planX = dFdx(vWorld.xz), planY = dFdy(vWorld.xz);
         if (underCarpet(vWorld.xz)) discard;   // the real street is painted into the ground here (web/carpet.js)
         vec3 c = uCls[int(vCls + 0.5)];
         float eyeD = length(vWorld - cameraPosition);
@@ -184,12 +188,16 @@ export async function makeRoads({ THREE, base, baseGrid = null, scene, surfaceAt
         float sunlit = sunShadow(vWorld, n);
         // The real look's materials, the carpet's own means: tar, granite, slabs.
         // From far off a street is its asphalt and the crowns over it; its pavements and a park's paths are not lines.
-        if (uReal > 0.5 && pave > 0.5 && eyeD > 700.0) discard;
+        vec4 seen = vec4(0.0);
+        if (uReal > 0.5 && uClipOn > 0.5) seen = orthoAt(vWorld.xz, planX, planY);
+        seen.a *= farGround(eyeD) * uClipLand;
+        if (uReal > 0.5 && pave > 0.5 && eyeD > 700.0 && seen.a < 0.5) discard;
         float town = 1.0 - 0.45 * smoothstep(500.0, 2200.0, eyeD);
         vec3 mat_ = mix(mix(vec3(0.098, 0.097, 0.096), vec3(0.36) * town, kerb), vec3(0.24, 0.232, 0.22) * town, side);
         mat_ = mix(mat_, vec3(0.24, 0.232, 0.22), pave) * (1.0 - 0.4 * uWet);
         mat_ = mix(trodden(mat_), vec3(0.200, 0.160, 0.112), meadowAt(vWorld.xz));      // the film: a country road beyond the town
         mat_ = mix(mat_, vec3(0.80, 0.83, 0.88), uSnow * mix(0.35, 0.85, max(side, pave)));
+        mat_ = mix(mat_, groundPhoto(seen.rgb), seen.a);
         vec3 real = mat_ * realLight(n, sunlit, 1.0);
         c *= lighting(n, mix(0.58, 1.0, sunlit));
         if (uReal > 0.0) c = mix(c, aerial(real, vWorld - cameraPosition), uReal);

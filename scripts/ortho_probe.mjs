@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // What the orthophoto clipmap (issue #36) costs: the tile bytes it pulls per minute standing still and while flying, and
-// what the three extra texture levels do to a frame. Runs one camera twice — with the tile base and with the mean colours
+// what sampling them does to a frame. Runs one camera twice — with the tile base and with the mean colours
 // only — on one server of this checkout:
 //   python3 scripts/serve.py 8653
 //   node scripts/ortho_probe.mjs [--ortho /data/ortho/] [--at 0,0] [--dist 300] [--seconds 20]
@@ -73,13 +73,13 @@ async function load(withTiles) {
   return { context, page, errors, notFound };
 }
 
-// The tiles of the three levels are requested by afterReveal's 'ortho' lane, which waits for the roof and ground colours,
-// and each arrival waits for a frame (a level redraw + upload) that this software rasteriser gives at about one a second:
+// The tiles are requested by afterReveal's 'ortho' lane, which waits for the roof and ground colours,
+// and each arrival waits for a frame (an upload) that this software rasteriser gives at about one a second:
 // the wait here is for the burst to be complete, so the still window after it measures the steady state honestly.
 const on = await load(true);
 const burst = await on.page.waitForFunction(() => {
   const s = window.__dbg?.clipStats?.();
-  return !!s && s.loaded > 0 && s.loaded === s.asked && s.flying === 0;
+  return !!s && s.loaded > 0 && s.loaded === s.asked && !s.busy;
 }, null, { timeout: 240_000, polling: 500 }).then(() => true).catch(() => false);
 const stillSteady = await still(on.page, seconds);
 const clipAfter = await on.page.evaluate(() => window.__dbg.clipStats());
@@ -112,7 +112,7 @@ console.log(JSON.stringify({
   tiles: {
     burstDone: burst,
     openingBurst: { requests: stillSteady.clip ? clipAfter.loaded : 0, bytes: clipAfter ? clipAfter.bytes : 0,
-      levelTotals: clipAfter && { index: clipAfter.indexBytes, indexLevels: clipAfter.levels.map(l => [l.res, l.tiles, l.bytes]) } },
+      levels: clipAfter?.levels.map(l => [l.res, l.held]) },
     still: { requests: stillSteady.tileRequests, bytes: stillSteady.tileBytes, bytesPerMin: perMin(stillSteady, stillSteady.tileBytes) },
     moving: { requests: moving.tileRequests, bytes: moving.tileBytes, bytesPerMin: perMin(moving, moving.tileBytes),
       tilesPerMin: perMin(moving, moving.tileRequests),
@@ -126,5 +126,5 @@ console.log(JSON.stringify({
     calls: { on: stillSteady.calls, off: offSteady.calls }, triangles: { on: stillSteady.triangles, off: offSteady.triangles },
     textures: { on: stillSteady.textures, off: offSteady.textures },
   },
-  credit: clipAfter?.credit, errors: [...on.errors, ...off.errors], notFound: on.notFound,
+  errors: [...on.errors, ...off.errors], notFound: on.notFound,
 }, null, 2));

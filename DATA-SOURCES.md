@@ -39,6 +39,8 @@ Ortofoto 2022 is used with the City's permission: an email of 29 October 2026 fr
 
 [Issue #36](https://github.com/jurecerkez-code/zagreb-map/issues/36) asked a person to say whether that covers publishing tiles cut from the orthophoto, and not only showing colours sampled from it. The project's owner confirmed on 26 December 2026 that it does.
 
+The tiles made for publishing are a modified copy (`pipeline/true_ortho.py`). In the central 5 × 4 km every roof is moved back over its house, the strips of ground the buildings hid are filled with the colours beside them, and the buildings' shadows are lifted, because the map casts its own. Beyond the centre the photograph lies as it was taken, 1 m a pixel to 19 × 13 km and 4 m over the rest of the city. They are not in git: `web/data/ortho.json` names the release that is to hold them and its checksum, and until that release exists the site keeps the sampled colours.
+
 ## Coordinate systems
 
 The City's data uses SWEREF 99 18 00 (EPSG:3011), which the pipeline works in. Lantmäteriet and RAÄ publish in SWEREF 99 TM (EPSG:3006); the pipeline reprojects them.

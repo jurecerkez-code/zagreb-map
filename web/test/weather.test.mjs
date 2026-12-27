@@ -3,6 +3,7 @@
 // falling, pausing and flake placement (with three.js itself and a stand-in renderer), and the lines in app.js that put
 // them on the map. e2e/weather.spec.mjs checks the page.
 import { test } from 'node:test';
+import { FAR_GROUND_GLSL } from '../ortho-clipmap.js';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as THREE from '../vendor/three.module.js';
@@ -474,8 +475,10 @@ test('snow and rain in the buildings\' FRAG: roofs only, after the light and bef
   assert.match(glsl.TERRAIN_FRAG, lines('vec3 nG = normalize(vNormal);',
     'float lit = sunShadow(vWorld, nG);',
     'if (uReal > 0.0) real = underCarpet(vWorld.xz) ? realStreet(c, vWorld, nG, lit, eye) : realGround(c, vWorld, nG, lit, length(eye));',
+    'if (uReal > 0.0 && clip.a > 0.0) real = mix(real, groundPhoto(clip.rgb) * realLight(nG, lit, 1.0), clip.a * farGround(length(eye)));',
     'c *= lighting(nG, lit) / ${glf(GROUND_SUN)};', 'c = weatherGround(c, vWorld.xz);'));
   assert.match(glsl.WEATHER_GLSL, /\$\{glf\(SNOW\.ground\)\}/);
+  assert.match(FAR_GROUND_GLSL, /uWet[\s\S]*uSnow/, 'the photograph takes the rain and the snow too');
 });
 
 test('the weather\'s uniforms are declared up front, and the hooks: one sky, the pick pass, the fog, the loop', () => {

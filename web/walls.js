@@ -438,8 +438,9 @@ export const WALLS_GLSL = /* glsl */`
     return lit;
   }
 
-  // A roof: its photographed mean colour where the city has one, with its own courses near the eye.
-  vec3 realRoof(vec3 base, bool photo, vec3 p, vec3 n, float gid, float look, float d, float vis, vec2 px) {
+  // A roof: its photographed mean colour where the city has one, or the photograph itself (seen, in alpha how much of it),
+  // with its own courses near the eye.
+  vec3 realRoof(vec3 base, bool photo, vec4 seen, vec3 p, vec3 n, float gid, float look, float d, float vis, vec2 px) {
     float pitched = 1.0 - smoothstep(0.93, 0.985, n.y);
     vec3 clay = mix(vec3(0.36, 0.135, 0.075), vec3(0.47, 0.20, 0.115), h11(gid + 5.0));
     vec3 felt = vec3(0.23, 0.225, 0.215) * (0.75 + 0.5 * h11(gid + 9.0));
@@ -448,6 +449,7 @@ export const WALLS_GLSL = /* glsl */`
     vec3 own = max(vec3(0.0), mix(vec3(lum), base * vec3(1.06, 0.97, 0.90), 1.0 + 0.9 * smoothstep(1.05, 1.5, base.r / max(base.b, 0.01))));
     // Until the roofs' colours are in, a roof drawn flat from afar is most likely clay as well.
     vec3 c = photo ? own : mix(felt, clay, max(pitched, uFoto > 0.5 ? 0.0 : step(h11(gid + 3.0), 0.8)));
+    c = mix(c, seen.rgb, seen.a);
     float near = 1.0 - smoothstep(60.0, 260.0, d);
     // Which way the slope runs, in steps: the normal comes from differences between pixels, and half a kilometre from the
     // origin its last digits would shake every course of tiles by half a tile.
@@ -456,7 +458,7 @@ export const WALLS_GLSL = /* glsl */`
     if (look >= ${f(COPPER)}) {
       // Copper gone green, in sheets with standing seams that run down the slope, streaked by the rain.
       float across = dot(p.xz, vec2(-down.y, down.x)), seam = abs(fract(across / 0.6) - 0.5);
-      c = mix(vec3(0.22, 0.32, 0.235), vec3(0.35, 0.455, 0.345), wNoise(vec2(across * 1.7, p.y * 0.25)));
+      c = mix(mix(vec3(0.22, 0.32, 0.235), vec3(0.35, 0.455, 0.345), wNoise(vec2(across * 1.7, p.y * 0.25))), seen.rgb, seen.a);
       c *= mix(1.0, 0.72 + 0.28 * smoothstep(0.0, 0.06, 0.5 - seam), near * pitched);
     } else if (near > 0.0) {
       float row = dot(p.xz, down) / steep / 0.34, colm = dot(p.xz, vec2(-down.y, down.x)) / 0.22;
