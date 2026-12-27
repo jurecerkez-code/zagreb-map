@@ -213,7 +213,7 @@ export function withoutKnee(roof) {
     lowArea += Math.abs((rxz[2 * b] - rxz[2 * a]) * (rxz[2 * c + 1] - rxz[2 * a + 1]) - (rxz[2 * c] - rxz[2 * a]) * (rxz[2 * b + 1] - rxz[2 * a + 1])) / 2;
   }
   if (!low.length || !tri.length) return roof;
-  const strip = roofRim({ rxz, ry, rtri: low });
+  const strip = roofRim(sewn({ rxz, ry, rtri: low }));         // sewn: corners that lie on one another are one
   let round = 0;
   for (let i = 0; i < strip.length; i += RIM) round += Math.hypot(strip[i + 3] - strip[i], strip[i + 5] - strip[i + 2]);
   return 2 * lowArea > NARROW * round ? roof : { rxz, ry, rtri: tri, strip, low };
@@ -555,12 +555,12 @@ function roofAt({ rxz, ry, rtri }, box, x, z, least, most) {
   return high;
 }
 
-// How far down a wall goes that hangs from edge i of a rim, (nx, nz) out of the house: to the wall below it, or to the
+// How far down a wall goes that hangs from edge i of a rim, (nx, nz) out of the house: to the wall below it (`have`), or to the
 // roof that lies before it but no higher than `body`, where the walls round the house end. To the ground where the house is
 // open there, and where less than a storey would be left under it: what lies there hides the rest.
 const STOREY = 26;
-function footOf(roof, box, house, walls, rim, i, nx, nz, body) {
-  const ax = rim[i], az = rim[i + 2], cx = rim[i + 3], cz = rim[i + 5], most = Math.min(rim[i + 1], rim[i + 4]), have = reach(walls, ax, az, cx, cz);
+function footOf(roof, box, house, have, rim, i, nx, nz, body) {
+  const ax = rim[i], az = rim[i + 2], cx = rim[i + 3], cz = rim[i + 5], most = Math.min(rim[i + 1], rim[i + 4]);
   let foot = body, open = 0, off = 0;
   for (const f of ALONG) {
     const x = ax + (cx - ax) * f + 3 * nx, z = az + (cz - az) * f + 3 * nz;
@@ -702,8 +702,9 @@ function buildV2(t, streets) {
     const body = Math.round(t.height[t.partStart[b]] * 10), house = houseAt(t, b), box = boxes(real);
     for (let i = 0; i < rim.length; i += RIM) {
       const ax = rim[i], ay = rim[i + 1], az = rim[i + 2], cx = rim[i + 3], cy = rim[i + 4], cz = rim[i + 5];
-      if (Math.max(ay, cy) > body + 3) {
-        if (reach(walls, ax, az, cx, cz) >= Math.min(ay, cy) - 3) continue;      // a part's own wall reaches it
+      const have = Math.max(ay, cy) > body + 3 ? reach(walls, ax, az, cx, cz) : -1;
+      if (have >= Math.max(ay, cy) - 3) continue;                                // a part's own wall reaches all of it
+      if (Math.max(ay, cy) > body + 3 && have < Math.min(ay, cy) - 3) {
         const L = wallLength(ax, az, cx, cz), nx = (az - cz) / L, nz = (cx - ax) / L;
         const beside = (f, y) => {
           const x = ax + (cx - ax) * f + 2 * nx, z = az + (cz - az) * f + 2 * nz;
@@ -723,14 +724,14 @@ function buildV2(t, streets) {
         // A rim above the walls: a tower's storeys over a lower roof, a gable, a raised eave. A wall hangs from it to
         // the height the footprint's walls reach; without it the upper roof floated over the street.
         // Where what lies before it is lower than those walls, it goes down to that, or to the ground.
-        const foot = footOf(real, box, house, walls, rim, i, nx, nz, body);
+        const foot = footOf(real, box, house, have, rim, i, nx, nz, body);
         point(pos, v, ax, Math.min(ay, foot), az); point(pos, v + 1, cx, Math.min(cy, foot), cz); point(pos, v + 2, cx, cy, cz); point(pos, v + 3, ax, ay, az);
         if (Math.abs(ay - cy) < 0.12 * L) runs(wall, v, L);   // near level: a storey, with windows
         bld.fill(b, v, v + 4);
         quad(idx, k, v);
         v += 4; k += 6;
       } else if (Math.abs(ay - cy) >= SLIVER) {
-        // Below them a rim that climbs is a gable's end: one triangle down to its lower end, seen from either side.
+        // Below them, or over a part's own wall, a rim that climbs is a gable's end: one triangle down to its lower end, seen from either side.
         // Under a hand's height it is no gable but the slope of a gutter, and the wall's own top hides it.
         const up = ay > cy;
         pos.set([ax, ay, az, cx, cy, cz, up ? ax : cx, Math.min(ay, cy), up ? az : cz], v * 3);
