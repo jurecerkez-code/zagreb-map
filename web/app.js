@@ -55,6 +55,7 @@ import { makeGround, cutFactor, levelAt, LOD_TOL, parsePolygons, fadeWidth, fade
 import { RELIEF_KEY, RELIEF_MAX, RELIEF_STEP, initialRelief, reliefNote, reliefValue, ease } from './relief.js';
 import { howto } from './howto.js';
 import { makeNorth } from './north.js';
+import { makeOpening, viewBetween, OPENING } from './opening.js';
 import { holdsPicture, makeQuality, STEPS, makeStopwatch } from './quality.js';
 import { funicularMesh } from './funicular.js';
 import { mountSearch } from './searchbox.js';
@@ -430,7 +431,7 @@ const HOME = config.city === 'zagreb' ? { azimuth: 20, elevation: 32, span: 1100
 function goHome(h = HOME) {
   const az = THREE.MathUtils.degToRad(h.azimuth), el = THREE.MathUtils.degToRad(h.elevation);
   const d = h.span * 0.9 * Math.min(2.2, Math.max(1, 0.95 * innerHeight / innerWidth));
-  const y = surfaceAt(h.x, h.z);
+  const y = h.y ?? surfaceAt(h.x, h.z);
   controls.target.set(h.x, y, h.z);
   camera.position.set(h.x + d * Math.cos(el) * Math.sin(az), y + d * Math.sin(el), h.z + d * Math.cos(el) * Math.cos(az));
   controls.update();
@@ -3090,6 +3091,14 @@ function placeSearch() {
     searchRoot.style.maxWidth = `${Math.max(180, modes.width)}px`;
   }
 }
+function stepOpening(now) {
+  if (opening.state === 'over' || !mapRevealed) return;
+  if (flight || ride || playing || postcard.on || realWant < 0.5) { opening.stop(); return; }
+  const k = opening.step(now, { cost: drawnMs, ready: uniforms.uFotoGround.value > 0.5 && terrainState === 'ready' && document.visibilityState === 'visible' });
+  if (k === null) return;
+  goHome(viewBetween({ ...HOME, y: surfaceAt(HOME.x, HOME.z) }, { ...OPENING, y: surfaceAt(OPENING.x, OPENING.z) }, k));
+  invalidate(200);
+}
 function stepFlight(now) {
   if (!flight) return;
   const k = Math.min(1, (now - flight.t0) / flight.dur), e = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
@@ -4312,6 +4321,9 @@ function stepFilm(now) {
 // back at once, as it does the other periods; so does a viewer who asks for less motion. The count takes them in
 // where they are drawn, and only at "Today" (web/count.js), so a flip redraws it.
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
+// The first look's glide (web/opening.js). A language or a debugging flag in the address asks for no other place.
+const opening = makeOpening({ asked: !location.search.replace(/^\?(lang=\w+)?$/, '') && !location.hash && !calm.matches });
+for (const e of ['pointerdown', 'wheel', 'keydown']) addEventListener(e, () => opening.stop(), { capture: true, passive: true });
 const store = () => localStorage;
 let unknownPref = readPref(store);
 function unknownNow() {
@@ -5433,6 +5445,7 @@ renderer.setAnimationLoop(now => {
 
   // The cheap steps: they move the camera or the compass only, and cost a handful of microseconds.
   stepFlight(now);
+  stepOpening(now);
   stepRelief(now);
   uniforms.uNow.value = now / 1000;
   uniforms.uMask.value = maskTarget;
@@ -5584,7 +5597,7 @@ function applyHover(x, y, gid) {
 setReal(opensReal(), { remember: false, now: true });
 let storyReal = false;                 // the look a story gives back: it is told in the colours of the years
 const scenePlayer = mountScenePlayer({ THREE, scene: storyGroup, faint: setFaint, camera, controls, origin: config.origin, surfaceAt, calm,
-  lang: () => LANG, setLang: FEATURES.lang ? setLang : null, stopFlight: () => { flight = null; },
+  lang: () => LANG, setLang: FEATURES.lang ? setLang : null, stopFlight: () => { flight = null; }, opening,
   layers: list => { storyLayers = new Set(list); if (metroLayer) metroLayer.group.visible = metroShown();
     updateMetro(camera.position.distanceTo(controls.target)); },
   button: document.querySelector('.stories-open'), enabled: !!FEATURES.scenes,
@@ -5619,6 +5632,7 @@ window.__dbg = { get settled() { return settled; },
   rate: () => (performance.now() < Math.max(dirtyUntil, arrivedUntil) || playing || (typeof flight !== 'undefined' && !!flight) ||
     (typeof reliefTween !== 'undefined' && !!reliefTween) || !!ride || postcard.on) ? 60
     : weatherMoved ? 30 : (trams && tramsShown() && trams.inView(camera)) ? 20 : 0,
+  get animDone() { return !flight; },   // the picture gate waits for a flight to land (scripts/shots.mjs)
   rendered: () => renderer.info.render.frame,
   northAzimuth: () => controls.getAzimuthalAngle(),
   treeCount: () => veg?.trees,   // the veg build's own count, not a scene walk
