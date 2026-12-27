@@ -86,6 +86,7 @@ import { makeStartupQueue, buildInfoAllowed } from './startup-load.js';
 import { makeMapUpdateMonitor, makeMapUpdateChip } from './cache-update.js';
 import { loadOrthoData } from './ortho-img.js';
 import { Clipmap, CLIPMAP_GLSL, FAR_GROUND_GLSL, LEVELS as CLIP_LEVELS, SIDE as CLIP_SIDE, TILE_PX, fadeLand, parseIndex, wholeCity } from './ortho-clipmap.js';
+import { turnedAbout } from './names.js';
 
 // #24: authored sRGB becomes the renderer's working space. Every texture the city photographs (the roof and ground
 // bytes, the trees, the roads' taper, the labels) carries its space on the texture; every uniform colour is a
@@ -726,6 +727,10 @@ function updateLabels(dist) {
       if (show && (w > l.len * 1.1 || h < 2.5)) show = false;
       l.mesh.visible = show;
       if (show) { l.mesh.scale.set(w, h, 1); l.mesh.position.y = labelY(l); shown++; }
+      if (show) {
+        l.turned = turnedAbout(l.ang, [camera.matrixWorld.elements[0], camera.matrixWorld.elements[2]], l.turned);
+        l.mesh.rotation.y = (l.turned ? Math.PI : 0) - THREE.MathUtils.degToRad(l.ang);
+      }
     }
   }
   labelsShown = shown;
