@@ -155,6 +155,9 @@ export const UNDER_CARPET_GLSL = /* glsl */`
 // Within this many metres of Ban Jelacic Square the pavements are granite; further out Zagreb walks on asphalt between
 // granite kerbs. The square's own slabs: metres, and the angle they are laid at.
 export const GRANITE_R = 420, SLAB = [1.05, 0.62];
+// The square itself is ruled off by bands of dark granite, a row of slabs wide, which the City's photograph shows: where two
+// of them cross, the way they run, how far apart they are, and how far they reach from that crossing, along and across.
+export const BANDS = { at: [28.63, 10.14], along: [0.980, 0.198], apart: [12.3, 15.6], from: [-101, -40], to: [58, 8] };
 // St Mark's Square is laid in setts from wall to wall, its carriageway too: the photograph on the church's card shows
 // them. The church's own frame (web/marko.js): its portal, the way its nave runs, and the square's sides from there.
 const SETTS = { x: -278, z: -357.3, along: [0.9927, 0.1211], from: [-25, -39], to: [31, 47] };
@@ -247,9 +250,17 @@ export const STREET_GLSL = /* glsl */`
         w = Stuff(vec3(0.300, 0.272, 0.232) * mix(0.86, 1.12, wide * 0.5 + blot * 0.5), (vec2(wHash(floor(p.xz * 95.0) + 5.0), wHash(floor(p.xz * 95.0) + 9.0)) - 0.5) * 0.22 * close_, 0.95);
         w.c *= mix(1.0, (0.70 + 0.60 * grain) * (0.90 + 0.20 * clump), close_);
       } else if (granite > 0.5) {
-        vec2 sl = vec2(p.x * 0.940 + p.z * 0.342, p.z * 0.940 - p.x * 0.342) / vec2(${SLAB.map(v => v.toFixed(2)).join(', ')});
-        sl.x += 0.5 * mod(floor(sl.y), 2.0) + 0.21 * wHash(vec2(floor(sl.y), 3.0));
-        vec2 id = floor(sl), f = fract(sl), side = step(0.5, f), e = (0.5 - abs(f - 0.5)) * vec2(${SLAB.map(v => v.toFixed(2)).join(', ')}), w2 = max(vec2(length(vec2(dx.x, dy.x)), length(vec2(dx.y, dy.y))), 1e-4);
+        vec2 along = vec2(0.940, 0.342), size = vec2(${SLAB.map(v => v.toFixed(2)).join(', ')});
+        vec2 ruled = p.xz - vec2(${BANDS.at.join(', ')});
+        ruled = vec2(dot(ruled, vec2(${BANDS.along.join(', ')})), dot(ruled, vec2(${-BANDS.along[1]}, ${BANDS.along[0].toFixed(3)})));
+        bool inBands = all(greaterThan(ruled, vec2(${BANDS.from.map(v => v.toFixed(1)).join(', ')}))) && all(lessThan(ruled, vec2(${BANDS.to.map(v => v.toFixed(1)).join(', ')})));
+        if (inBands) { along = vec2(${BANDS.along.join(', ')}); size = vec2(${(BANDS.apart[0] / 12).toFixed(3)}, ${(BANDS.apart[1] / 26).toFixed(3)}); }
+        vec2 sl = (inBands ? ruled + 0.5 * size : vec2(dot(p.xz, along), dot(p.xz, vec2(-along.y, along.x)))) / size;
+        vec2 off = abs(ruled - round(ruled / vec2(${BANDS.apart.join(', ')})) * vec2(${BANDS.apart.join(', ')}));       // from the nearest bands' middles
+        if (!inBands) sl.x += 0.5 * mod(floor(sl.y), 2.0) + 0.21 * wHash(vec2(floor(sl.y), 3.0));
+        else if (off.x > 0.5 * size.x && off.y > 0.5 * size.y) sl.x += 0.5 * mod(floor(sl.y), 2.0);
+        vec2 id = floor(sl), f = fract(sl), side = step(0.5, f), e = (0.5 - abs(f - 0.5)) * size, w2 = max(vec2(length(vec2(dx.x, dy.x)), length(vec2(dx.y, dy.y))), 1e-4);
+        if (inBands) e.x = min(e.x, abs(off.x - 0.5 * size.x));
         float own = wHash(id), gap = min(e.x, e.y), soft = max(w2.x, w2.y);
         vec3 stone = vec3(0.238, 0.215, 0.198);                                            // as light as the City's photograph has them
         w = Stuff(stone * mix(0.95, 1.05, wide), vec2(0.0), 0.60);
@@ -259,12 +270,16 @@ export const STREET_GLSL = /* glsl */`
           w.g = m.g * near * 0.5;
           w.rough = mix(w.rough, m.rough, near);
         }
+        if (inBands) {
+          vec2 inOne = 1.0 - smoothstep(0.5 * size - 0.6 * soft - 0.003, 0.5 * size + 0.6 * soft + 0.003, off);
+          w.c *= mix(vec3(1.04), vec3(0.50, 0.51, 0.53), max(inOne.x, inOne.y));
+        }
         // Each slab its own shade, a few of them newer; a slab rocks a little in its bed, and the joint is a dark thread.
         w.c *= mix(1.0, 0.93 + 0.13 * own + 0.10 * step(0.94, wHash(id + 7.0)), 1.0 - smoothstep(0.15, 0.5, soft));
         w.g += (vec2(wHash(id + 11.0), wHash(id + 23.0)) - 0.5) * 0.014 * mid;
         float joint = 1.0 - smoothstep(0.0035, 0.0065 + soft * 0.9, gap), thin = min(1.0, 0.011 / max(soft, 0.011));
         w.c *= 1.0 - 0.66 * joint * thin;
-        w.g += (e.x < e.y ? vec2(0.940, 0.342) * (1.0 - 2.0 * side.x) : vec2(-0.342, 0.940) * (1.0 - 2.0 * side.y)) * -0.45 * (1.0 - smoothstep(0.006, 0.014 + soft, gap)) * thin * near;
+        w.g += (e.x < e.y ? along * (1.0 - 2.0 * side.x) : vec2(-along.y, along.x) * (1.0 - 2.0 * side.y)) * -0.45 * (1.0 - smoothstep(0.006, 0.014 + soft, gap)) * thin * near;
       } else if (uStOn > 0.5) {
         Stuff m = stuffAt(p.xz, 1.15, 1, 0.13, dx, dy);
         w.c = mix(w.c, m.c * 1.75, near);
