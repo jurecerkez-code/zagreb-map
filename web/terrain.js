@@ -22,17 +22,33 @@ export const LOD_TOL = 1.0;
 // How long app.js waits for web/terrain-worker.js. A worker that hangs would leave the map with its water but no land:
 // after this the terrain counts as failed, and the flat land is fetched instead.
 export const WORKER_TIMEOUT_MS = 30_000;
+// Calls give() once `ms` have passed in which this page could have heard an answer; returns how to call it off. The page
+// may itself stand still for longer than that (a software renderer compiles its shaders on this thread: 29 s on a CI
+// machine), and then the deadline's timer would run before the answer that waits behind it. So the time is counted in
+// steps, and a step that comes late counts as no more than two.
+export function deadline(ms, give) {
+  const step = Math.min(1000, ms / 10);
+  let left = ms, last = performance.now(), timer;
+  const tick = () => {
+    const now = performance.now();
+    left -= Math.min(now - last, 2 * step);
+    last = now;
+    if (left <= 0) give(); else timer = setTimeout(tick, Math.min(step, left));
+  };
+  timer = setTimeout(tick, step);
+  return () => clearTimeout(timer);
+}
 // Posts one message to a worker and resolves with its answer ({ok: true, ...}); rejects on {ok: false, error}, on an
 // error event, or with no answer within `ms`. The worker is terminated whichever happens.
 export function askWorker(worker, message, transfer = [], ms = WORKER_TIMEOUT_MS) {
-  let timer;
+  let off;
   return new Promise((resolve, reject) => {
-    timer = setTimeout(() => reject(new Error(`the terrain worker gave no answer in ${ms / 1000} s`)), ms);
+    off = deadline(ms, () => reject(new Error(`the terrain worker gave no answer in ${ms / 1000} s`)));
     worker.onmessage = ({ data }) => (data.ok ? resolve(data) : reject(new Error(data.error)));
     worker.onerror = e => reject(new Error(e.message || 'the terrain worker failed'));
     worker.postMessage(message, transfer);
   }).finally(() => {
-    clearTimeout(timer);
+    off();
     worker.terminate();
   });
 }
@@ -46,18 +62,18 @@ export const FETCH_TIMEOUT_MS = 30_000;
 // aborts (a fetch stops downloading) and the promise rejects, naming `what`.
 export function withTimeout(run, ms, what) {
   const ctl = new AbortController();
-  let timer;
+  let off = () => {};
   return new Promise((resolve, reject) => {
     const alive = () => {
-      clearTimeout(timer);
-      timer = setTimeout(() => {
+      off();
+      off = deadline(ms, () => {
         reject(new Error(`${what} stalled: no data for ${ms / 1000} s`));
         ctl.abort();
-      }, ms);
+      });
     };
     alive();
     run(ctl.signal, alive).then(resolve, reject);
-  }).finally(() => clearTimeout(timer));
+  }).finally(() => off());
 }
 
 // terrain.bin (pipeline/terrain.py pack): a 64-byte header, then levels, the two byte planes of the predicted heights,

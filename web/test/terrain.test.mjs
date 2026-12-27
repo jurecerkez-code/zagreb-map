@@ -439,6 +439,18 @@ test('a terrain worker that never answers is given up on, so the flat land can l
   assert.ok(hung.terminated);
 });
 
+test('a page that stood still itself does not count that time against the worker or the download', async () => {
+  const still = ms => { const t = performance.now(); while (performance.now() - t < ms); };
+  // The answer is due after the deadline, by the clock; but for all but a few of those milliseconds nobody could listen.
+  const late = fakeWorker(w => setTimeout(() => w.onmessage({ data: { ok: true, grid: 2 } }), 120));
+  const answer = askWorker(late, {}, [], 100);
+  still(300);
+  assert.deepEqual(await answer, { ok: true, grid: 2 });
+  const file = withTimeout(() => new Promise(r => setTimeout(() => r('here'), 120)), 100, 'terrain.bin.gz');
+  still(300);
+  assert.equal(await file, 'here');
+});
+
 test('withTimeout settles as its job does, or gives up after its time with no sign of life and aborts the job\'s signal', async () => {
   assert.equal(FETCH_TIMEOUT_MS, 30_000);
   let seen;
