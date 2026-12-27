@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { parseTrams, makeNet, matchLive, tramClock, tramNow, kindOfDay, dayBefore, tramInfo, tramHtml, ZONE, RIDE_PROFILE, runProfile, dwellFor, glide, HEAVY, easeLate } from '../trams.js';
+import { parseTrams, makeNet, matchLive, tramClock, tramNow, kindOfDay, dayBefore, tramInfo, tramHtml, ZONE, RIDE_PROFILE, runProfile, dwellFor, glide, glideAll, spacing, DOOR, HEAVY, easeLate } from '../trams.js';
 import { makeT } from '../i18n.js';
 
 const I18N = Object.fromEntries(['en', 'hr'].map(l => [l, JSON.parse(readFileSync(new URL(`../i18n/${l}.json`, import.meta.url), 'utf8'))]));
@@ -253,4 +253,20 @@ test('a rough fix does not hurry a tram; a real delay is made up gently', () => 
   assert.ok(Math.abs(easeLate(30, 60, 1) - 30.22) < 1e-9 && Math.abs(easeLate(60, 30, 1) - 59.78) < 1e-9);
   let l = 0; for (let i = 0; i < 600; i++) l = easeLate(l, 60, 1);
   assert.ok(l > 50 && l <= 60);
+});
+
+test('no tram moves with a door open: they open once it stands, and are shut before it goes', () => {
+  // It comes to its stop at 100 m, stands 20 s by its timetable, and goes on.
+  const place = (_, d) => ({ x: d, z: 0, heading: 0 }), state = spacing(), moving = new Map(), dt = 0.05;
+  const due = t => (t < 14 ? 100 * Math.sin(Math.PI / 2 * t / 14) : t < 34 ? 100 : 100 + 0.55 * (t - 34) ** 2), leaves = t => (t >= 14 && t < 34 ? 34 - t : null);
+  let opened = 0, gone = null;
+  for (let t = 0; t < 44; t += dt) {
+    const e = { trip: 1, x: due(t), z: 0, heading: 0, d: due(t) };
+    glideAll([e], place, state, moving, dt, () => leaves(t));
+    if (e.door > 0) assert.ok(e.speed < 0.02, `${e.speed.toFixed(2)} m/s with the doors ${e.door.toFixed(2)} open at ${t.toFixed(1)} s`);
+    if (e.door === 1) opened += dt;
+    if (t > 34 && gone === null && e.speed > 0.1) gone = t;
+  }
+  assert.ok(opened > 20 - DOOR.opens - DOOR.before - 8, `open for ${opened.toFixed(1)} s`);
+  assert.ok(gone !== null && gone < 35.5, 'and it is not kept');
 });

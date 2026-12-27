@@ -176,7 +176,7 @@ export async function makeTrams({ THREE, base, scene, camera, surfaceAt, uniform
     }
     spaceOut(drawn, (trip, d) => net.pointAt(net.shapeOf(trip), d), apart, dt || 0);
     // Then each goes there as heavy as it is (web/trams.js glideAll).
-    glideAll(drawn, (trip, d) => net.pointAt(net.shapeOf(trip), d), apart, moving, dt);
+    glideAll(drawn, (trip, d) => net.pointAt(net.shapeOf(trip), d), apart, moving, dt, e => statusOf(e, sec)?.leaves ?? null);
     for (const e of drawn) {
       e.y = surfaceAt(e.x, e.z);
       e.next = net.nextStopAt(e.trip, e.d);
@@ -200,7 +200,7 @@ export async function makeTrams({ THREE, base, scene, camera, surfaceAt, uniform
         const line = net.lineOf(e.trip);
         near.writeSign(r, line?.short || line?.id || '', (net.headsignOf(e.trip) || '').toLocaleUpperCase('hr'));
       }
-      const as = { row: rows.get(e.trip), ridden: e.trip === riding, run: e.d, speed: e.speed, notch: e.notch };
+      const as = { row: rows.get(e.trip), ridden: e.trip === riding, run: e.d, speed: e.speed, notch: e.notch, door: e.door };
       if (as.ridden || e.eye < LOOK_M) near.put(m++, e.pose, as); else mid.put(q++, e.pose, as);
     }
     // The shells of the trams drawn in full stay in the buffers' tail: the shadow pass wants them, the eye does not.

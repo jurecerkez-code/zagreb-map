@@ -35,7 +35,7 @@ The checked-in build is `web/data/v20261110-roofs2/`: the whole city with 3,824 
 
 A period is not an exact construction year. Where reliable records are absent, the building is marked **Unknown** instead of inventing one. The city does not record exact construction years for most buildings.
 
-The streets and the ground under the houses have a small version of their own, `web/data/v20261227-streets/`, made by `pipeline/overture.py`, `pipeline/s21_streets.py` and `pipeline/s22_ground.py`. It keeps the city's houses out of the street: a street moves to the middle of the room the houses leave it, a mapped passage is cut through its house, cafe awnings and roofs on posts lose the walls the city model gives them, and houses that are gone today are not drawn. The ground runs through the lowest corner of every house.
+The streets and the ground under the houses have a small version of their own, `web/data/v20261227-streets/`, made by `pipeline/overture.py`, `pipeline/s21_streets.py` and `pipeline/s22_ground.py`. It keeps the city's houses out of the street: a street moves to the middle of the room the houses leave it, a mapped passage is cut through its house, cafe awnings and roofs on posts lose the walls the city model gives them, and houses that are gone today are not drawn. `pipeline/s23_traffic_rules.py` adds who may go where: one-way streets, streets shut to cars and crosswalks, a byte a street, for the cars and people `web/traffic.js` moves. The ground runs through the lowest corner of every house.
 
 Heights come from the city's 3D model and OSM attributes. The project uses real roof geometry rather than estimating every building as a box of a single height.
 

@@ -107,14 +107,14 @@ function rotations(clip, t, J) {
   }
   const sway = Math.sin(w) * 0.8;
   if (clip === 'sit' || clip === 'sitPhone') {
-    leg(1, 84, 82, 0, 0, 4, 4); leg(-1, 86, 88, 0, 0, 4, 4);
+    leg(1, 84, 82, 0, 0, -1, 8); leg(-1, 86, 88, 0, 0, -1, 8);           // knees together: a seat is 42 cm wide and stands by the wall
     R[B.hips] = X(-9 * RAD);
     R[B.spine] = X((4 + breath * 0.4) * RAD); R[B.chest] = X((5 + breath) * RAD);
     if (clip === 'sit') {
-      arm(1, 7, 24, 62, 26); arm(-1, 7, 27, 58, 30);
+      arm(1, 3, 24, 62, 30); arm(-1, 3, 27, 58, 34);
       R[B.neck] = Y(Math.sin(w) * 9 * RAD); R[B.head] = mul(Y(Math.sin(w + 0.4) * 12 * RAD), X(2 * RAD));
     } else {
-      arm(1, 5, 30, 84, 34); arm(-1, 5, 34, 88, 30);
+      arm(1, 2, 30, 84, 34); arm(-1, 2, 34, 88, 30);
       R[B.neck] = X((13 + sway) * RAD); R[B.head] = X(17 * RAD);
     }
     return { R, root, seated: true };

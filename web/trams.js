@@ -497,14 +497,21 @@ export function glide(w, due, dt, room = Infinity) {
 
 // All of them, once spaceOut has said where each should be: moved in place, with the tram's own `speed` and `notch` (how it
 // pulls or brakes, -1 to 1). Who waits behind another keeps clear of where that one really is.
-export function glideAll(list, place, state, moving, dt) {
+// leaves(e): seconds until tram e's timetable takes it away from the stop it is at, or null. Its doors (e.door, 0 shut to 1
+// open) open there once it stands and shut before it goes: no tram moves with a door open.
+export const DOOR = { opens: 1.2, shuts: 1.8, before: 2.6 };
+export function glideAll(list, place, state, moving, dt, leaves = () => null) {
   const of = new Map(list.map(e => [e.trip, e])), due = new Map(list.map(e => [e.trip, e.d]));
   for (const e of list) {
     const w = moving.get(e.trip) ?? moving.set(e.trip, { d: e.d, v: 0, due: e.d }).get(e.trip), o = of.get(state.behind.get(e.trip)), l = o && moving.get(o.trip);
     let room = e.held > 0.05 ? e.d + 0.5 : Infinity;
     if (l) { const p = place(o.trip, due.get(o.trip)); room = e.d + Math.max(0, Math.hypot(p.x - e.x, p.z - e.z) - GAP) + 0.5 - Math.max(0, l.due - l.d); }
     else if (state.yields.has(e.trip) && e.held > 0.05) room = Math.max(w.d, e.d);
+    const open = w.v < 0.02 && Math.abs(w.d - e.d) < 1 && (leaves(e) ?? 0) > DOOR.before;
+    w.door = Math.max(0, Math.min(1, (w.door ?? (open ? 1 : 0)) + (open ? dt / DOOR.opens : -dt / DOOR.shuts)));
+    if (w.door > 0 && dt < 1.5) room = Math.min(room, w.d);
     glide(w, e.d, dt, room);
+    e.door = w.door;
     const p = place(e.trip, w.d);
     e.d = w.d; e.x = p.x; e.z = p.z; e.heading = p.heading; e.speed = w.v; e.notch = Math.max(-1, Math.min(1, (w.a ?? 0) / HEAVY.acc));
   }

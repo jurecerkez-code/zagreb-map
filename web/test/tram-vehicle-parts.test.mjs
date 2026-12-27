@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, statSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { parseGlb } from '../glb.js';
-import { SECTIONS, WIDTH, HEIGHT } from '../tram-model.js';
+import { SECTIONS, WIDTH, HEIGHT, LEAVES, leavesOf } from '../tram-model.js';
 
 const path = f => new URL(`../models/${f}`, import.meta.url);
 const load = f => { const b = gunzipSync(readFileSync(path(f))); return parseGlb(b.buffer.slice(b.byteOffset, b.byteOffset + b.length)); };
@@ -61,4 +61,28 @@ test('the small things inside go last, so a tram too far off to look into stops 
     }
   }
   assert.ok(left < 18e3, `${left} triangles without them`);
+});
+
+test('the doors have leaves that can part: panes and panels move, the jambs and the step stay', () => {
+  for (const [name, leaves] of Object.entries(LEAVES)) {
+    const mesh = full.meshes.get(name), on = leavesOf(mesh, name), seen = leaves.map(() => new Set()), at = p => { const { array, size } = p.attributes.POSITION; return i => [0, 1, 2].map(k => array[i * size + k] * mesh.scale); };
+    for (const [q, p] of mesh.parts.entries()) {
+      const of = at(p);
+      for (let t = 0; t < p.index.length; t += 3) {
+        const three = [0, 1, 2].map(k => of(p.index[t + k])), ways = [0, 1, 2].map(k => on[q][p.index[t + k]]);
+        // A face moves whole, or not at all.
+        assert.ok(ways.every(w => w === ways[0]), `${name}/${p.material}: a face is torn at ${JSON.stringify(three.map(q => q.map(v => +v.toFixed(3))))}`);
+        if (ways[0]) leaves.forEach(([a, b], k) => { if (three.every(q => q[0] > a - 0.002 && q[0] < b + 0.002)) seen[k].add(p.material); });
+      }
+    }
+    // Nothing of the leaves is left hanging in the opening once they are gone: no face there, between knee and eye, stands still.
+    for (const [q, p] of mesh.parts.entries()) {
+      const of = at(p);
+      for (let t = 0; t < p.index.length; t += 3) {
+        const three = [0, 1, 2].map(k => of(p.index[t + k]));
+        if (!on[q][p.index[t]] && three.every(v => v[2] > 1.0 && v[1] > 0.45 && v[1] < 2.44)) assert.ok(!leaves.some(([a, b]) => three.every(v => v[0] > a + 0.09 && v[0] < b - 0.09) || (leaves.length === 4 && [-1.72, 1.72].some(c => three.every(v => Math.abs(v[0] - c) < 0.05)))), `${name}/${p.material}: stays at ${JSON.stringify(three[0].map(v => +v.toFixed(3)))}`);
+      }
+    }
+    for (const s of seen) assert.ok(s.has('glass') && s.has('gloss') && s.has('matte'), `${name}: ${[...s]}`);
+  }
 });

@@ -19,7 +19,7 @@ from . import city
 
 HOST = "https://overturemaps-us-west-2.s3.amazonaws.com/"
 WANT = {
-    "segment": ("transportation", ["id", "geometry", "subtype", "class", "road_flags", "level_rules"]),
+    "segment": ("transportation", ["id", "geometry", "subtype", "class", "subclass", "road_flags", "level_rules", "access_restrictions"]),
     "building": ("buildings", ["id", "geometry", "sources", "class"]),
     "land_use": ("base", ["id", "geometry", "class"]),
 }

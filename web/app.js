@@ -34,7 +34,7 @@ import { BOATS_KEY, boatsOnFrom, boatsShown, parseFerries, boatInfo, boatHtml } 
 import { makeFerries } from './ferries-layer.js';
 import { makeTrams } from './trams-layer.js';
 import { makeStreet, SOLID_LAYER } from './street.js';
-import { PLACES, ORDER, seatOf, fovFor, makeHead, eyeOf, makeLook } from './passenger.js';
+import { PLACES, ORDER, freeFor, fovFor, makeHead, eyeOf, makeLook } from './passenger.js';
 import { makeRoads } from './roads-layer.js';
 import { tramInfo, tramHtml, tramClock, tramsDataPath } from './trams.js';
 import { makeRideHud } from './ride-hud.js';
@@ -52,7 +52,7 @@ import { initialCollapsed, LEGEND_KEY, photoOnlyFrom, photoOnlyHref, markPhotos,
 import { cityCount, layerCount, tallyTitle, tallyFromAttrs, periodCounts, boundCounts } from './count.js';
 import { placeLabels, labelAt, stepYear, filmYear, filmTimeAtYear, filmOrbit, filmOrbitProgress, countDatedAt } from './timeline.js';
 import { unknownShown, readPref, writePref, prefAfterClick, unknownHint, easeShown, UNKNOWN_IN_S } from './unknown.js';
-import { makeGround, cutFactor, levelAt, LOD_TOL, parsePolygons, fadeWidth, fadeAtGrid, askWorker, withTimeout,
+import { makeGround, cutFactor, levelAt, LOD_TOL, chunkVertices, fineIndices, fineOf, parsePolygons, fadeWidth, fadeAtGrid, askWorker, withTimeout,
   FETCH_TIMEOUT_MS } from './terrain.js';
 import { RELIEF_KEY, RELIEF_MAX, RELIEF_STEP, initialRelief, reliefNote, reliefValue, ease } from './relief.js';
 import { howto } from './howto.js';
@@ -1915,6 +1915,7 @@ const terrainMeshes = [];   // chunks, edge cells and walls: drawn as nothing (i
 const chunkMeshes = [];
 let waterLevels = null;     // the water at its levels, which replaces the flat water once the terrain is in
 const LOD_FAR = 4000;       // metres from the camera to a chunk's nearest corner, give or take 10%
+const LOD_NEAR = 900;       // and to its nearest edge, for the ground as fine as what stands on it needs
 Object.assign(uniforms, {
   uLand: { value: col(THEME.land) }, uWater: { value: col(THEME.water) }, uQuay: { value: col(THEME.quay) },
   uShade: { value: THEME.reliefShade },
@@ -2353,6 +2354,18 @@ async function loadTerrain(base) {
   // (the most relief the viewer offers over the chunk's highest node; 30 m under sea level for the walls' feet).
   const pos = new THREE.BufferAttribute(m.verts, 3);
   const span = Math.round(TERRAIN.chunk / g.cell);
+  const nearCells = fineOf(span), twist = (o, k) => Math.abs(m.tex[2 * k + o] - m.tex[2 * k + 2 + o] - m.tex[2 * (k + g.nx) + o] + m.tex[2 * (k + g.nx) + 2 + o]) / 4;
+  let finePos = null;
+  // The chunk as it is drawn close by (web/terrain.js fineIndices), made when the eye first comes that near.
+  nearGround = c => {
+    const at = (i, j) => (c.j0 + j) * g.nx + c.i0 + i, idx = fineIndices(c.lod0, span, (i, j) => { const k = at(i, j); return Math.max(twist(0, k), twist(0, k) + twist(1, k)); });
+    if (!idx) return null;
+    finePos ??= new THREE.BufferAttribute(chunkVertices(g, span, nearCells), 3);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', finePos);
+    geo.setIndex(new THREE.BufferAttribute(idx, 1));
+    return geo;
+  };
   for (const c of m.chunks) {
     const box = new THREE.Box3(new THREE.Vector3(0, -300, 0),
       new THREE.Vector3(c.cells[0] * g.cell * 10, Math.max(0, c.hMax) * RMAX * 10 + 10, c.cells[1] * g.cell * 10));
@@ -2368,7 +2381,7 @@ async function loadTerrain(base) {
     mesh.scale.setScalar(0.1);
     mesh.position.set(g.x0 + c.i0 * g.cell, 0, g.z0 + c.j0 * g.cell);
     const half = span * g.cell / 2;
-    mesh.userData = { geos, lod: 0, centre: new THREE.Vector3(mesh.position.x + half, 0, mesh.position.z + half),
+    mesh.userData = { geos, chunk: c, lod: 0, centre: new THREE.Vector3(mesh.position.x + half, 0, mesh.position.z + half),
       radius: Math.SQRT2 * half };
     add(mesh, ground0, ground1, 1);
     chunkMeshes.push(mesh);
@@ -2456,11 +2469,19 @@ function chooseRelief(value) {
   }
 }
 // A chunk further than LOD_FAR (10% either way, so it does not flicker at the line) draws its 40 m level.
+// Within LOD_NEAR of the eye it is cut finer where it bends, so that what stands on it neither sinks nor floats.
+let nearGround = null;
+function lodNear(u, { boundingBox, boundingSphere }) {
+  const half = u.radius / Math.SQRT2, dx = Math.max(0, Math.abs(camera.position.x - u.centre.x) - half), dz = Math.max(0, Math.abs(camera.position.z - u.centre.z) - half);
+  if (Math.hypot(dx, dz, Math.max(0, camera.position.y - 0.1 * boundingBox.max.y)) > LOD_NEAR * (u.lod === 2 ? 1.1 : 0.9)) return false;
+  if (u.geos[2] === undefined) { u.geos[2] = nearGround?.(u.chunk) ?? null; if (u.geos[2]) Object.assign(u.geos[2], { boundingBox, boundingSphere }); }
+  return !!u.geos[2];
+}
 function updateLods() {
   for (const mesh of chunkMeshes) {
     const u = mesh.userData;
     const d = Math.max(0, camera.position.distanceTo(u.centre) - u.radius);
-    const lod = d > LOD_FAR * (u.lod ? 0.9 : 1.1) ? 1 : 0;
+    const lod = d > LOD_FAR * (u.lod === 1 ? 0.9 : 1.1) ? 1 : lodNear(u, mesh.geometry) ? 2 : 0;
     if (lod !== u.lod) { u.lod = lod; mesh.geometry = u.geos[lod]; }
   }
   // Issue #32: past 3 km a pitched roof is below a pixel; the flat v1 roof is the cheaper index list.
@@ -4715,7 +4736,7 @@ function startRide(tram) {
     trip: tram.trip,                   // what the layer's list is looked up by: the feed may move it between frames
     from,                              // where the ride gives the camera back, and the look the map had
     at: performance.now(), inside: calm.matches,
-    place: null, seat: -1, head: makeHead(), course: null,
+    place: null, free: [], head: makeHead(), course: null,
     gone: 0, seen: { gid: -1, at: 0 }, told: '',
   };
   controls.enabled = false;
@@ -4737,7 +4758,7 @@ function startRide(tram) {
 function sitAt(place) {
   if (!ride || !PLACES[place]) return;
   ride.place = place;
-  ride.seat = seatOf(place);
+  ride.free = freeFor(place);
   rideLook.start(PLACES[place].yaw, PLACES[place].pitch);
   if (ride.inside && !calm.matches) blink();
   hud.seat(place);
@@ -5278,12 +5299,14 @@ function stepLife(now) {
   const want = lifeWanted();
   if (want && !lifeAsked) {
     lifeAsked = true;
-    makeStreet({ THREE, renderer, scene, uniforms, surfaceAt, ways: roads.ways, pts: roads.points, trams: () => trams,
+    // Who may drive where (pipeline/s23_traffic_rules.py). Without it the cars take every street both ways.
+    const rules = STREETS ? fetchGz(`${STREETS}rules.bin.gz`).then(b => new Uint8Array(b)).catch(e => (optional('The traffic rules')(e), null)) : null;
+    Promise.resolve(rules).then(rules => makeStreet({ THREE, renderer, scene, uniforms, surfaceAt, ways: roads.ways, pts: roads.points, rules, trams: () => trams,
       before: tilesAsDepth, after: tilesAsDrawn, small: phone.matches,
-      hour: () => shownHour(sunMode, sunMode === 'live' ? sunState.when : new Date()) })
+      hour: () => shownHour(sunMode, sunMode === 'live' ? sunState.when : new Date()) }))
       .then(async l => { await compiled(l.group); life = l; arrive(300); }).catch(optional('The life in the streets'));
   }
-  life?.step(now, camera, ride ? camera.position : controls.target, { shown: want, riding: ride ? { trip: ride.trip, seat: ride.seat ?? -1 } : null });
+  life?.step(now, camera, ride ? camera.position : controls.target, { shown: want, riding: ride ? { trip: ride.trip, free: ride.free } : null });
 }
 function castShadows() {
   const dist = ride ? 0 : camera.position.distanceTo(controls.target);
@@ -5541,7 +5564,7 @@ function stats() {
     labels: labelsShown, roofYears: roofYears?.shown, distance: Math.round(camera.position.distanceTo(controls.target)), decoder: decoder(),
     pixelRatio: renderer.getPixelRatio(), viewport: [innerWidth, innerHeight],
     terrain: terrainState, relief: Math.round(uRelief.value * 100) / 100, terrainChunks: chunkMeshes.length,
-    terrainFar: chunkMeshes.filter(m => m.userData.lod).length,
+    terrainFar: chunkMeshes.filter(m => m.userData.lod === 1).length,
   };
 }
 if (new URLSearchParams(location.search).has('debug')) {

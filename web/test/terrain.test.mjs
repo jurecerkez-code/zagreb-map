@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DataUtils, ShapeUtils, Vector2 } from '../vendor/three.core.js';
 import {
-  CLS, FADE_MAX_M, FETCH_TIMEOUT_MS, LOD_TOL, WORKER_TIMEOUT_MS, askWorker, chunkIndices, chunkVertices, cutFactor,
+  CLS, FADE_MAX_M, FETCH_TIMEOUT_MS, LOD_TOL, WORKER_TIMEOUT_MS, askWorker, chunkIndices, chunkVertices, cutFactor, fineIndices, fineOf,
   edgeMesh, fadeAtGrid, fadeField, fadeWidth, heightTexture, levelAt, makeGround, parsePolygons, parseTerrain, waterMesh, wallMesh,
   withTimeout,
 } from '../terrain.js';
@@ -517,4 +517,29 @@ test('a slow, steady download of terrain.bin.gz goes through; a silent one is gi
   } finally {
     globalThis.fetch = realFetch;
   }
+});
+
+test('close by, the ground is the surface things stand on: bent cells are cut finer, with no point on one side of an edge alone', () => {
+  const n = 12, cell = 40, F = fineOf(n), W = n * F + 1, h = (i, j) => (i === 5 && j === 6 ? 9 : i > 8 ? i * j * 0.1 : 0.5 * i);
+  const cls = (i, j) => !(i === 3 && j === 3);
+  const lod0 = [];
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) if (cls(i, j)) { const a = j * (n + 1) + i; lod0.push(a, a + n + 1, a + 1, a + 1, a + n + 1, a + n + 2); }
+  const bent = (i, j) => Math.abs(h(i, j) - h(i + 1, j) - h(i, j + 1) + h(i + 1, j + 1)) / 4, idx = fineIndices(Uint16Array.from(lod0), n, bent);
+  assert.equal(F, 4);
+  assert.equal(fineIndices(Uint16Array.from(lod0), n, () => 0), null, 'a plane needs none');
+  const on = k => [k % W, Math.floor(k / W)], edges = new Map();
+  let area = 0;
+  for (let k = 0; k < idx.length; k += 3) {
+    const p = [0, 1, 2].map(e => on(idx[k + e])), twice = (p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[2][0] - p[0][0]) * (p[1][1] - p[0][1]);
+    assert.ok(twice < 0, 'every triangle faces up');
+    area -= twice / 2;
+    for (let e = 0; e < 3; e++) { const a = idx[k + e], b = idx[k + (e + 1) % 3], key = a < b ? `${a},${b}` : `${b},${a}`; edges.set(key, (edges.get(key) ?? 0) + (a < b ? 1 : -1)); }
+  }
+  assert.equal(area, (n * n - 1) * F * F, 'the same land, once');
+  // An edge with one triangle is the chunk's rim or the hole's: whole cell sides, never a part of one.
+  for (const [key, sum] of edges) if (sum) { const [a, b] = key.split(',').map(Number).map(on); assert.equal(Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]), F, `${a} ${b}`); }
+  // And it lies on the bilinear surface, sixteen times closer than two triangles do, where bent cells meet.
+  const v = chunkVertices({ nx: n + 1, nz: n + 1, cell }, n, F);
+  assert.equal(v.length, W * W * 3);
+  assert.deepEqual([...v.slice(3, 6)], [100, 0, 0]);
 });
