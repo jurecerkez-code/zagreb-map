@@ -180,7 +180,10 @@ export async function makeRoads({ THREE, base, baseGrid = null, scene, surfaceAt
         float a = abs(vU);
         float fw = max(fwidth(a), 1e-4);
         float pave = (vCls >= ${CLASSES.indexOf('pedestrian')}.5 && vCls <= ${CLASSES.indexOf('cycleway')}.5) ? 1.0 : 0.0;
-        float kerb = smoothstep(vHalf - fw, vHalf + fw, a) * (1.0 - smoothstep(vHalf + ${EDGE_W.toFixed(2)} - fw, vHalf + ${EDGE_W.toFixed(2)} + fw, a));
+        // A way in to a yard has neither pavements nor kerbs of its own.
+        float drive = abs(vCls - ${CLASSES.indexOf('service')}.0) < 0.5 ? uReal : 0.0;
+        if (drive > 0.5 && a > vHalf + 0.3) discard;
+        float kerb = (1.0 - drive) * smoothstep(vHalf - fw, vHalf + fw, a) * (1.0 - smoothstep(vHalf + ${EDGE_W.toFixed(2)} - fw, vHalf + ${EDGE_W.toFixed(2)} + fw, a));
         float side = smoothstep(vHalf + ${EDGE_W.toFixed(2)} - fw, vHalf + ${EDGE_W.toFixed(2)} + fw, a);
         c = mix(c, uEdge, kerb * (1.0 - pave));
         c = mix(c, uSide, side * (1.0 - pave));

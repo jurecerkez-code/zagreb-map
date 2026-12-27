@@ -132,6 +132,18 @@ def test_dist_ships_the_separate_versioned_tram_schedule(bd, web, tmp_path):
     assert headers_for(cache_rules, f"/data/{trams_version}/trams.json")["Cache-Control"] == [bd.IMMUTABLE]
 
 
+def test_dist_ships_the_streets_own_version(bd, web, tmp_path):
+    streets = "v20990109-streets"
+    write(web / "data" / "current.json", json.dumps({"version": VERSION, "streets_version": streets}))
+    write(web / "data" / streets / "streets.json")
+    write(web / "data" / streets / "terrain.bin.gz")
+
+    out = build(bd, web, tmp_path)
+    assert {f"data/{streets}/streets.json", f"data/{streets}/terrain.bin.gz"} <= files(out)
+    cache_rules = rules((out / "_headers").read_text())
+    assert headers_for(cache_rules, f"/data/{streets}/terrain.bin.gz")["Cache-Control"] == [bd.IMMUTABLE]
+
+
 def test_dev_files_stay_out(bd, web, tmp_path):
     got = files(build(bd, web, tmp_path))
     assert not [f for f in got if f.startswith("test/")]

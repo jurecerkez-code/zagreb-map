@@ -38,6 +38,21 @@
   corner: {en: "© OpenStreetMap contributors", sv: "© OpenStreetMap contributors"}
   status: confirmed
 
+# Today's OpenStreetMap streets, passages (tunnel=building_passage), roofs on posts and squares for the city's box
+# (pipeline/overture.py), read by pipeline/s21_streets.py to keep houses out of the street. Overture's guides state ODbL
+# for the buildings and base themes and its release notes for transportation (read 2026-12-27). Not in a city build's own
+# zagreb.json: streets.json carries the credit, and the page adds it to About.
+- id: overture
+  url: https://docs.overturemaps.org/guides/buildings/
+  publisher: Overture Maps Foundation, OpenStreetMap contributors
+  product: Overture Maps 2026-12-16.0
+  dataset: Overture Maps
+  licence: ODbL-1.0
+  licence_url: https://opendatacommons.org/licenses/odbl/1-0/
+  attribution: Overture Maps 2026-12-16.0, © OpenStreetMap contributors, Microsoft's building detections, Overture Maps Foundation, ODbL (modified; streets, passages, covered ways, squares and which houses stand today)
+  modified: true
+  status: confirmed
+
 # Zagreb's trams (pipeline/s16_zagreb_trams.py): ZET's own GTFS, 19 lines, 105 shapes and 3,838 trips on 2026-11-03,
 # plus the live vehicle positions the page polls through scripts/serve.py. ZET's page
 # (preuzimanja/odredbe/datoteke-u-gtfs-formatu/669) states that both the static and the realtime feed, authored by
@@ -75,7 +90,7 @@
   dataset: Copernicus DEM GLO-30
   licence: LicenseRef-Copernicus
   licence_url: https://spacedata.copernicus.eu/documents/20123/121286/CSCDA_ESA_Mission-specific+Annex_31_Oct_22.pdf
-  attribution: Produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved (terrain away from buildings)
+  attribution: Produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved (terrain between and away from buildings)
   modified: true
   status: pending-O1   # check the GLO-30 licence's redistribution terms for derived terrain before a release
 

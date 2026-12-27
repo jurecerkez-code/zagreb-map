@@ -24,8 +24,8 @@ glsl.ERA_GLSL = facade.ERA_GLSL;
 glsl.FACADE_GLSL = facade.FACADE_GLSL;
 glsl.SKIN_GLSL = facade.SKIN_GLSL;
 // The real look's modules are strings already built too: the light and the shadow map, the walls, the street underfoot.
-const real = await import('../real.js'), walls = await import('../walls.js'), carpet = await import('../carpet.js'), trg = await import('../trg.js'), fall = await import('../fall.js');
-for (const m of [real, walls, carpet, trg, fall]) for (const [k, v] of Object.entries(m)) if (k.endsWith('_GLSL')) glsl[k] = v;
+const real = await import('../real.js'), walls = await import('../walls.js'), carpet = await import('../carpet.js'), trg = await import('../trg.js'), fall = await import('../fall.js'), openings = await import('../openings.js');
+for (const m of [real, walls, carpet, trg, fall, openings]) for (const [k, v] of Object.entries(m)) if (k.endsWith('_GLSL')) glsl[k] = v;
 
 test('buildings stand on their ground: the lift, skirts down the slope, a base-relative foot and hatch, lifted boxes', () => {
   // the lift comes last, after the unknown-year sinking, a layer's rise and the fly-in, so a building sinks into its own ground
@@ -211,7 +211,8 @@ test('?fade= and the terrain worker go through web/terrain.js\'s checked helpers
   // a download that stalls (FETCH_TIMEOUT_MS without a chunk: fetchGz reports each one to withTimeout) or a worker
   // that hangs (WORKER_TIMEOUT_MS) times out, and the catch at startup then loads the flat land
   assert.match(src, lines(
-    'const file = withTimeout((signal, alive) => fetchGz(`${DATA}${TERRAIN.file}`, 2, signal, alive), FETCH_TIMEOUT_MS,',
+    'const own = (await streetsIn)?.ground, from = own ? `${STREETS}${own}` : `${DATA}${TERRAIN.file}`;',
+    'const file = withTimeout((signal, alive) => fetchGz(from, 2, signal, alive), FETCH_TIMEOUT_MS,',
     'TERRAIN.file);',
     'const [buf, waterBuf] = await Promise.all([file, base]);',
   ));

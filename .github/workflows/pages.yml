@@ -23,10 +23,11 @@ jobs:
         run: |
           current=$(python3 -c "import json;print(json.load(open('web/data/current.json'))['version'])")
           trams=$(python3 -c "import json;d=json.load(open('web/data/current.json'));print(d.get('trams_version') or d['version'])")
-          echo "serving $current, with tram timetable $trams"
+          streets=$(python3 -c "import json;d=json.load(open('web/data/current.json'));print(d.get('streets_version') or d['version'])")
+          echo "serving $current, with tram timetable $trams and streets $streets"
           for d in web/data/v*; do
             [ -d "$d" ] || continue
-            if [ "$(basename "$d")" != "$current" ] && [ "$(basename "$d")" != "$trams" ]; then
+            if [ "$(basename "$d")" != "$current" ] && [ "$(basename "$d")" != "$trams" ] && [ "$(basename "$d")" != "$streets" ]; then
               rm -rf "$d"
             fi
           done

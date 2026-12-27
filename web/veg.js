@@ -92,6 +92,17 @@ export async function loadVegetationData(base, config = null, ground = null) {
   return { meta, trees: new Float32Array(treeBuf), scales: null, items: null, mask: new Uint8Array(maskBuf) };
 }
 
+// The trees that were mapped on the asphalt or inside a house (pipeline/s21_streets.py): [which, metres east, south], or
+// [which, null] for one that has no place to stand.
+export function offTheRoad(loaded, moved) {
+  if (!moved?.length) return loaded;
+  const trees = loaded.trees.slice(), n = trees.length / 3, gone = new Set();
+  for (const [i, dx, dz] of moved) if (i < n) { if (dx === null) gone.add(i); else { trees[3 * i] += dx; trees[3 * i + 2] += dz; } }
+  if (!gone.size) return { ...loaded, trees };
+  const stay = (a, w) => a && a.filter((_, k) => !gone.has(Math.floor(k / w)));
+  return { ...loaded, trees: stay(trees, 3), scales: stay(loaded.scales, 1), items: stay(loaded.items, 1) };
+}
+
 // DataTexture bytes remain authored sRGB even though THREE.Color's working values are linear. getHex converts
 // the shaded working colour back to display bytes; sampling the sRGB-tagged texture then decodes it exactly once.
 export function srgbLut(THREE, classes, palette, shade = 1) {
@@ -103,8 +114,8 @@ export function srgbLut(THREE, classes, palette, shade = 1) {
   return lut;
 }
 
-export async function makeVeg({ THREE, renderer = null, base, scene, uniforms, on = true, config = null, surfaceAt = null, small = false, compiled = async () => {} }) {
-  const loaded = await loadVegetationData(base, config, surfaceAt);
+export async function makeVeg({ THREE, renderer = null, base, scene, uniforms, on = true, config = null, surfaceAt = null, small = false, compiled = async () => {}, moved = null }) {
+  const loaded = offTheRoad(await loadVegetationData(base, config, surfaceAt), moved);
   const { meta, trees, scales: packedScales, mask } = loaded;
   const nTrees = trees.length / 3;
   const m = meta.green.mask;

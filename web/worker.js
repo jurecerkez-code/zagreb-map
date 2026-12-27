@@ -1,6 +1,7 @@
 // Turns one binary tile into an extruded mesh. Positions stay in decimetres from the tile origin.
 import { ShapeUtils, Vector2 } from './vendor/three.core.js';
 import { parse, ATTR_FLOATS } from './tile.js';
+import { AWNING, CANOPY, Extra, notchOf, cutWall, mouthsOf, passages, openRoof, readStreets } from './openings.js';
 
 // In decimetres a 500 m block's winding sum can pass 2^31 — always use float doubles here.
 const shoelace2 = (xz, s, e) => {
@@ -28,12 +29,14 @@ function normaliseRing(xz, r, hole, vertStart) {
 
 // A wall's length in decimetres, carried by its four vertices as -L, L, L, -L: halfway between them the shader reads
 // where along the wall it is, and the length itself as the size of either (app.js VERT vWallS, vWall). A roof has 0.
-const wallLength = (ax, az, cx, cz) => Math.min(32767, Math.max(1, Math.round(Math.hypot(cx - ax, cz - az))));
+// From 30500 on it says something else (web/openings.js).
+const wallLength = (ax, az, cx, cz) => Math.min(30000, Math.max(1, Math.round(Math.hypot(cx - ax, cz - az))));
 
 // Exported for web/test/worker.test.mjs; the page only talks to the worker through messages.
-export function build(t) {
-  if (t.v === 2 && t.roofs?.some(Boolean)) return buildV2(t);
-  return buildV1(t);
+// `streets`: what of the houses stands open, is cut through or is gone (web/openings.js readStreets).
+export function build(t, streets = null) {
+  if (t.v === 2 && t.roofs?.some(Boolean)) return buildV2(t, streets);
+  return buildV1(t, streets);
 }
 
 // Part p's footprint in square metres, from its rings in decimetres.
@@ -95,18 +98,20 @@ export function doubled(t) {
   return cut;
 }
 
-function writeAttrs(t, pos, bld, idx, top) {
+function writeAttrs(t, pos, bld, idx, top, streets) {
   const attr = new Float32Array(t.nB * ATTR_FLOATS);
   let gMin = Infinity, gMax = -Infinity;
   for (let b = 0; b < t.nB; b++) {
     attr.set([t.year[b], t.period[b] + 16 * t.yflag[b], t.floors[b], t.gid[b],
       t.lay0[b] & 0xffff, t.lay0[b] >>> 16, t.lay1[b] & 0xffff, t.lay1[b] >>> 16, t.ground[b], 0, kindOf(t, b), 0], b * ATTR_FLOATS);
+    const open = streets?.open.get(t.gid[b]);
+    if (open) attr.set([open.cloth ? AWNING : CANOPY, open.paint], b * ATTR_FLOATS + 10);
     gMin = Math.min(gMin, t.ground[b]); gMax = Math.max(gMax, t.ground[b]);
   }
   return { pos, bld, idx, attr, origin: t.origin, nB: t.nB, gMin: t.nB ? gMin : 0, gMax: t.nB ? gMax : 0, top };
 }
 
-function buildV1(t) {
+function buildV1(t, streets) {
   let nVert = 0, nIdx = 0;
   for (let r = 0; r < t.hole.length; r++) {
     const n = t.vertStart[r + 1] - t.vertStart[r];
@@ -118,7 +123,7 @@ function buildV1(t) {
   let v = 0, k = 0;
   const twice = doubled(t);
   for (let b = 0; b < t.nB; b++) {
-    if (twice.has(b)) continue;
+    if (twice.has(b) || streets?.gone.has(t.gid[b])) continue;
     // Every part of building b (its footprint, then any laser tower) gets bld = b: one building to the shader,
     // the picker and the highlight
     for (let p = t.partStart[b]; p < t.partStart[b + 1]; p++) {
@@ -164,7 +169,7 @@ function buildV1(t) {
   }
   let top = 0;
   for (let p = 0; p < t.height.length; p++) top = Math.max(top, Math.round(t.height[p] * 10));
-  return { ...writeAttrs(t, pos.subarray(0, v * 3), bld.subarray(0, v), idx.subarray(0, k), top), wall: wall.subarray(0, v) };
+  return { ...writeAttrs(t, pos.subarray(0, v * 3), bld.subarray(0, v), idx.subarray(0, k), top, null), wall: wall.subarray(0, v) };
 }
 
 const ENDS = [0.12, 0.88], ALONG = [0.12, 0.5, 0.88];           // where along a wall its neighbours are looked for
@@ -551,7 +556,7 @@ function point(pos, v, x, y, z) { pos[3 * v] = x; pos[3 * v + 1] = y; pos[3 * v 
 function quad(idx, k, v) { idx[k] = v; idx[k + 1] = v + 1; idx[k + 2] = v + 2; idx[k + 3] = v; idx[k + 4] = v + 2; idx[k + 5] = v + 3; }
 function runs(wall, v, L) { wall[v] = -L; wall[v + 1] = L; wall[v + 2] = L; wall[v + 3] = -L; }
 
-function buildV2(t) {
+function buildV2(t, streets) {
   let v1Verts = 0, v1Idx = 0, extraVerts = 0, extraIdx = 0;
   const rims = [], roofs = [];
   for (let r = 0; r < t.hole.length; r++) {
@@ -571,10 +576,12 @@ function buildV2(t) {
   const wall = new Int16Array(v1Verts + extraVerts);
   const idx = new Uint32Array(v1Idx + extraIdx), flatIdx = new Uint32Array(v1Idx);
   let v = 0, k = 0, fk = 0;
-  const twice = doubled(t);
+  const twice = doubled(t), extra = new Extra();
   for (let b = 0; b < t.nB; b++) {
-    if (twice.has(b)) continue;
-    const real = roofs[b], rim = rims[b];
+    const gid = t.gid[b];
+    if (twice.has(b) || streets?.gone.has(gid)) continue;
+    const real = roofs[b], rim = rims[b], open = streets?.open.get(gid), outlines = [], skin = [];
+    const arches = streets?.arches.has(gid) ? mouthsOf(streets.arches.get(gid), t.origin) : null, mouths = arches?.flatMap(a => (a.last ? [a.first, a.last] : [a.first]));
     const walls = [], stands = new Map();          // walls of this building drawn already: parts often repeat the whole outline
     for (let p = t.partStart[b]; p < t.partStart[b + 1]; p++) {
       const roof = Math.round(t.height[p] * 10);
@@ -601,18 +608,23 @@ function buildV2(t) {
           // part whose plate was taken away has no walls of its own.
           const under = p > t.partStart[b] && found === null
             && (have >= 0 || roof === real?.lid || roofed(real, (ax + cx) / 2, (az + cz) / 2));
-          if (!under && have < eave && !(stands.get(key) >= eave)) {
+          if (!under && !open && have < eave && !(stands.get(key) >= eave)) {
             stands.set(key, eave);
             if (rim) walls.push(ax, az, cx, cz, eave);
-            quad(idx, k, v);
-            k += 6;
+            const notch = mouths && !foot ? notchOf(ax, az, cx, cz, eave, mouths) : null;
+            if (notch) {
+              cutWall(extra, b, ax, az, cx, cz, eave, notch);
+              const at = q => [ax + notch.ux * q, az + notch.uz * q], frame = [at(notch.s0), at(notch.s1)];
+              for (const m of notch.of) if (!m.frame) { m.frame = frame; m.head = notch; }
+            } else { quad(idx, k, v); k += 6; }
           }
-          quad(flatIdx, fk, v);
-          v += 4; fk += 6;
+          if (!open) { quad(flatIdx, fk, v); fk += 6; }
+          v += 4;
           ring.push(new Vector2(ax, az));
         }
         if (!t.hole[r]) shapes.push({ contour: ring, holes: [] });
         else if (shapes.length) shapes[shapes.length - 1].holes.push(ring);
+        if (open && p === t.partStart[b]) outlines.push(ring.map(q => [q.x, q.y]));
       }
       for (const { contour, holes } of shapes) {
         const start = v;
@@ -624,11 +636,16 @@ function buildV2(t) {
           const vx = pos[3 * t2] - pos[3 * t0], vz = pos[3 * t2 + 2] - pos[3 * t0 + 2];
           if (uz * vx - ux * vz < 0) { const d = t1; t1 = t2; t2 = d; }
           flatIdx[fk++] = t0; flatIdx[fk++] = t1; flatIdx[fk++] = t2;
-          if (!real) { idx[k++] = t0; idx[k++] = t1; idx[k++] = t2; }
+          if (!real) {
+            idx[k++] = t0; idx[k++] = t1; idx[k++] = t2;
+            if (open) for (const i of [t0, t1, t2]) skin.push([pos[3 * i], pos[3 * i + 1], pos[3 * i + 2]]);
+          }
         }
       }
     }
-    if (!real) continue;
+    if (arches) passages(extra, b, arches);
+    const low = Math.round(t.height[t.partStart[b]] * 10);
+    if (!real) { if (open) openRoof(extra, b, skin, outlines, () => low, open.cloth); continue; }
     const start = v;
     for (let i = 0; i < real.rxz.length; i += 2) {
       point(pos, v, real.rxz[i], real.ry[i / 2], real.rxz[i + 1]); bld[v] = b; v++;
@@ -636,7 +653,9 @@ function buildV2(t) {
     for (let i = 0; i < real.rtri.length; i += 3) {
       const t0 = start + real.rtri[i], t1 = start + real.rtri[i + 1], t2 = start + real.rtri[i + 2], up = climbs(pos, t0, t1, t2);
       idx[k++] = t0; idx[k++] = up ? t1 : t2; idx[k++] = up ? t2 : t1;
+      if (open) for (const j of [t0, up ? t1 : t2, up ? t2 : t1]) skin.push([pos[3 * j], pos[3 * j + 1], pos[3 * j + 2]]);
     }
+    if (open) { openRoof(extra, b, skin, outlines, (ax, az, cx, cz) => eaveOver(rim, ax, az, cx, cz, low) ?? low, open.cloth); continue; }
     const body = Math.round(t.height[t.partStart[b]] * 10), house = houseAt(t, b), box = boxes(real);
     for (let i = 0; i < rim.length; i += RIM) {
       const ax = rim[i], ay = rim[i + 1], az = rim[i + 2], cx = rim[i + 3], cy = rim[i + 4], cz = rim[i + 5];
@@ -679,9 +698,13 @@ function buildV2(t) {
   let top = 0;
   for (let p = 0; p < t.height.length; p++) top = Math.max(top, Math.round(t.height[p] * 10));
   for (let b = 0; b < t.nB; b++) if (t.roofs[b]) for (const y of t.roofs[b].ry) top = Math.max(top, y);
-  const out = writeAttrs(t, pos.subarray(0, v * 3), bld.subarray(0, v), idx.subarray(0, k), top);
+  const add = (Type, own, more) => { const a = new Type(own.length + more.length); a.set(own); a.set(more, own.length); return a; };
+  const mine = [pos.subarray(0, v * 3), bld.subarray(0, v), idx.subarray(0, k), wall.subarray(0, v)];
+  const [p, own, i, w] = !extra.n ? mine : [add(Int16Array, mine[0], extra.pos), add(Uint16Array, mine[1], extra.bld), add(Uint32Array, mine[2], extra.idx.map(j => j + v)), add(Int16Array, mine[3], extra.wall)];
+  const out = writeAttrs(t, p, own, i, top, streets);
   out.flatIdx = flatIdx.subarray(0, fk);
-  out.wall = wall.subarray(0, v);
+  out.wall = w;
+  if (extra.tables.length) out.tables = Float32Array.from(extra.tables, (v, i) => (i % 3 === 2 ? v : v / 10 + t.origin[i % 3]));   // x, z, turn: metres in the world
   return out;
 }
 
@@ -701,8 +724,10 @@ export function openSquares(t) {
   return t;
 }
 
-self.onmessage = ({ data: { buf, id } }) => {
-  const m = build(openSquares(parse(buf)));
+let known = null;
+self.onmessage = ({ data: { buf, id, streets } }) => {
+  if (streets) { known = readStreets(streets); return; }       // comes once, before the first tile
+  const m = build(openSquares(parse(buf)), known);
   const transfer = [m.pos.buffer, m.bld.buffer, m.wall.buffer, m.idx.buffer, m.attr.buffer];
   if (m.flatIdx) transfer.push(m.flatIdx.buffer);
   self.postMessage({ id, ...m }, transfer);

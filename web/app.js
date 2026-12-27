@@ -17,6 +17,8 @@ import { makeFacts } from './facts.js';
 import { FALL_GLSL, MEADOW_GLSL, FALL_S, WAVE_S, TOWN, townMap } from './fall.js';
 import { makeFilm, paceYear, paceTime, pathAt } from './film.js';
 import { makeDust } from './dust.js';
+import { OPEN_GLSL } from './openings.js';
+import { makeCafes } from './cafe.js';
 import { makeDolac } from './dolac.js';
 import { makeTrg, onSquare, BAN, WELL, PIT_GLSL } from './trg.js';
 import { makeCathedral, CATHEDRAL } from './cathedral.js';
@@ -210,6 +212,10 @@ const switcher = mountSwitcher({ button: document.querySelector('.look-open'), p
 const pageLookOnly = looks.subscribe(applyPageLook);
 const current = await getJson('data/current.json', { cache: 'no-cache' }).catch(halt);
 const { version } = current;
+// The streets and the houses brought into agreement (pipeline/s21_streets.py): the streets' own lines and widths, and which
+// houses stand open, are cut through or are gone. A small version of its own; without it the city is drawn as surveyed.
+const STREETS = current.streets_version ? `data/${current.streets_version}/` : null;
+const streetsIn = STREETS ? getJson(`${STREETS}streets.json`).catch(error => { console.warn('The streets\' own version did not load.', error); return null; }) : Promise.resolve(null);
 // Which commit the page was built from (pages.yml stamps it). Console log and __dbg.__build, so "is it live?"
 // answers itself: a stale tab names its stale build instead of impersonating today's deploy.
 if (buildInfoAllowed(location.hostname)) getJson('build.json', { cache: 'no-store' }).then(b => {
@@ -232,6 +238,7 @@ function startMapUpdates() { mapUpdates.start().catch(e => console.warn('Map upd
 const [config, I18N_EN, I18N_HR, NEWS] = await Promise.all([getJson(`${DATA}${CITY}.json`),
   getJson('i18n/en.json'), getJson('i18n/hr.json'),
   getJson('news.json').catch(() => [])]).catch(halt);
+streetsIn.then(doc => { if (doc?.credit) config.attribution = [...config.attribution || [], doc.credit]; });   // the streets' own source, in About's list
 // Two languages, the city's and the world's: Croatian and English. Swedish, the language of the engine this map was
 // built on, is gone from the page; its texts survive only in web/test/fixtures/sv.json, for the engine's own tests.
 const I18N = { en: I18N_EN, hr: I18N_HR };
@@ -1185,6 +1192,7 @@ const FRAG = /* glsl */`
   ${SKIN_GLSL}
   ${REAL_GLSL}
   ${WALLS_GLSL}
+  ${OPEN_GLSL}
   in float vWallS, vFoot;
   flat in vec4 vWall;
   flat in float vPaint;
@@ -1301,7 +1309,11 @@ const FRAG = /* glsl */`
       if (uReal > 0.0) {
         vec3 eye = vEye, r;
         // A dome's flank and a mansard are roof too, however steep: only what a wall was hung for, or stands upright, is wall.
-        if (roof > 0.5 || (vWall.x == 0.0 && n.y > 0.05)) {
+        if (openKind(vWall.xy, vWall.w)) {
+          r = realOpen(vec2(vWall.x, vWallS), vec2(vWall.w, vPaint), vWorld, vRel, n, vGid, sunlit, d);
+          r *= 1.0 - 0.25 * uWet * roof;
+          if (uSnow > 0.0) r = mix(r, vec3(0.86, 0.89, 0.94) * realLight(n, sunlit, 1.0), uSnow * smoothstep(0.55, 0.85, n.y) * mix(0.55, 1.0, drift(vWorld.xz)));
+        } else if (roof > 0.5 || (vWall.x == 0.0 && n.y > 0.05)) {
           vec4 photo = uFoto > 0.5 ? texelFetch(uRoof, ivec2(int(vGid) % 512, int(vGid) / 512), 0) : vec4(0.0);
           // From the air it is the roof itself, chimneys and skylights and all; near by, tiles to the photograph's colour.
           vec4 seen = vec4(0.0);
@@ -1681,6 +1693,7 @@ function setMonuments(v) {
 // ---------- Tiles ----------
 const meshes = [];
 let seenLooks = null;  // what is known of single buildings' looks (web/walls.js), once the real look has asked for it
+const cafeTables = [];   // the tables under the awnings (web/openings.js), as the tiles bring them
 const tileMsgs = [];   // the tiles' messages, for the roof years: built when the attributes land, they need them all
 let loaded = 0;
 const progressEl = document.getElementById('progress');
@@ -1746,6 +1759,7 @@ function addTile(m) {
   scene.add(mesh);
   meshes.push(mesh);
   roofYears?.addTile(m);
+  if (m.tables) cafeTables.push(m.tables);
   tileMsgs.push(m);
 }
 
@@ -1827,8 +1841,10 @@ function fetchRestPacks() {
   }
 }
 fetchPack(packName(config.packs[0]));
+const streetsTold = streetsIn.then(doc => { if (doc) for (const w of pool) w.postMessage({ streets: { open: doc.open, gone: doc.gone, arches: doc.arches } }); });
 for (const w of pool) {
   const next = async () => {
+    await streetsTold;
     const t = queue.shift() ?? (mapRevealed ? restQueue.shift() : undefined);
     if (!t) return;
     try {
@@ -2079,7 +2095,7 @@ const TERRAIN_FRAG = /* glsl */`
           vec3 seen = pow(photoGround.rgb, vec3(1.0 / 2.2));
           float top = max(0.01, max(seen.r, seen.b)), share = clamp((seen.g / top - 0.95) / 0.07, 0.0, 1.0) * clamp((0.408 - max(top, seen.g)) / 0.063, 0.0, 1.0);
           float plot = 0.55 * wNoise(vWorld.xz / 19.0) + 0.45 * wNoise(vWorld.xz / 6.5 + 7.0);
-          float garden = (1.0 - vg.a) * uReal * smoothstep(-0.05, 0.05, share * 1.1 - 0.02 - plot * 0.8);
+          float garden = (1.0 - vg.a) * uReal * smoothstep(-0.05, 0.05, share * 1.1 - 0.02 - plot * 0.8 - 0.62 * (1.0 - smoothstep(900.0, 1700.0, length(vWorld.xz))));   // in the middle of the town a little green is a tree's crown over its paving
           c = mix(c, turf, garden);
           turfHere = max(turfHere, garden);
           c = mix(trodden(c), c, turfHere);
@@ -2268,7 +2284,8 @@ async function loadTerrain(base) {
   terrainState = 'loading';
   // a download that stalls (no answer, or no chunk of it, for FETCH_TIMEOUT_MS) is stopped, and the caller then loads
   // the flat land; a slow one that keeps arriving goes on
-  const file = withTimeout((signal, alive) => fetchGz(`${DATA}${TERRAIN.file}`, 2, signal, alive), FETCH_TIMEOUT_MS,
+  const own = (await streetsIn)?.ground, from = own ? `${STREETS}${own}` : `${DATA}${TERRAIN.file}`;   // the ground through every house's own foot (pipeline/s22_ground.py)
+  const file = withTimeout((signal, alive) => fetchGz(from, 2, signal, alive), FETCH_TIMEOUT_MS,
     TERRAIN.file);
   const [buf, waterBuf] = await Promise.all([file, base]);
   askAttrs().catch(() => {});   // the line is free; the attributes' own step waits for the answer, and tells of a failure
@@ -5058,7 +5075,7 @@ scene.add(sky.mesh);
 // Plaster, stone and glass under the light over Zagreb now, or the colours of the periods: uReal dissolves between the
 // two. The facades' atlas (200 KB) is fetched the first time it is asked for.
 const REAL_KEY = 'zagreb-real';
-let realWant = 0, facadesAsked = false, marko = null, dolac = null, trg = null, banBox = -1, cathedral = null, column = null, churchBox = -1;
+let realWant = 0, facadesAsked = false, marko = null, dolac = null, cafes = null, trg = null, banBox = -1, cathedral = null, column = null, churchBox = -1;
 const realOn = () => realWant === 1;
 // The map opens as the city is, unless the visitor last looked at it by year or the address asks for something that
 // only the coloured map shows. ?real=1 and ?real=0 say it outright.
@@ -5156,6 +5173,7 @@ function setReal(on, { remember = true, now = false } = {}) {
       seenLooks = readLooks(k);
       dressTiles();
       dolac = makeDolac({ THREE, uniforms }); compiled(dolac.mesh, 'both').then(() => { scene.add(dolac.mesh); arrive(300); });
+      if (STREETS) { cafes = makeCafes({ THREE, uniforms, surfaceAt, tables: cafeTables }); compiled(cafes.mesh, 'both').then(() => { scene.add(cafes.mesh); arrive(300); }); }
     }).catch(optional('The looks')),
     loadTrg().catch(optional('The square')), loadCathedral().catch(optional('The cathedral')), loadMarko().catch(optional('St Mark’s')), loadColumn().catch(optional('The column'))]));
   }
@@ -5304,7 +5322,7 @@ if (vegDebug) document.body.appendChild(vegDebug);
 performance.mark('veg-start');
 async function loadTrees() {
   try {
-    const v = await makeVeg({ THREE, renderer, compiled, base: DATA, scene, uniforms, config, surfaceAt, small: phone.matches,
+    const v = await makeVeg({ THREE, renderer, compiled, base: DATA, scene, uniforms, config, surfaceAt, small: phone.matches, moved: (await streetsIn)?.trees,
       on: new URLSearchParams(location.search).get('veg') !== '0' });
     performance.measure('veg', 'veg-start');
     veg = v; paveSquare();
@@ -5355,7 +5373,8 @@ async function startRoads(baseGrid) {
   if (roadsStarted) return;
   roadsStarted = true;
   try {
-    roads = await makeRoads({ THREE, compiled, base: DATA, baseGrid, scene, surfaceAt, uniforms, config });
+    const doc = await streetsIn;
+    roads = await makeRoads({ THREE, compiled, base: doc ? STREETS : DATA, baseGrid, scene, surfaceAt, uniforms, config: doc ? { ...config, roads2: doc.roads2 } : config });
     Object.assign(roads, withRails(roads, trams?.newRails ?? []));
     window.__roads = () => roads;
     roads.setNight(!!uniforms.uNight.value);
@@ -5496,7 +5515,7 @@ function drawScene() {
   sky.step(camera, uniforms.uNight.value > 0.5, renderer.toneMappingExposure);
   layCarpet();
   castShadows();
-  dolac?.step(camera);
+  dolac?.step(camera); cafes?.step(camera);
   trg?.step(camera, boxOfBan());
   cathedral?.step(camera, boxOfChurch(), clockTime(), !quality.lite);
   marko?.step(camera, attrs ? MARKO.gid : -1, clockTime(), !quality.lite);

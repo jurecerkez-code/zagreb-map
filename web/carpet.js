@@ -17,7 +17,8 @@ const WALKS = new Set(['footway', 'pedestrian', 'cycleway', 'path', 'steps']);
 export const GAUGE = 1.0;         // Zagreb's trams run on metre gauge
 export const RANGE = { road: 4, walk: 12, rail: 2, paint: 1 };   // metres one channel spans
 const CELL = 200, FLOATS = 8;
-const KIND = { road: 0, walk: 1, rail: 2, dash: 3, zebra: 4, lane: 5 };
+const KIND = { road: 0, walk: 1, rail: 2, dash: 3, zebra: 4 };
+const DRIVE = 3;                  // metres: a way in to a yard or a garage lies level with the pavement it crosses, with no kerbs of its own
 
 // The mapped ways and tracks newer than they are ([x, z, …] each), as one set of ways and points.
 export function withRails({ ways, points }, tracks) {
@@ -86,8 +87,8 @@ export function streetPieces(ways, pts, cells, x, z, R, { paint = true } = {}) {
   }
   const roads = [], walks = [];
   for (const w of near) {
-    const kind = w.cls === 'tram' ? KIND.rail : WALKS.has(w.cls) ? KIND.walk : w.cls === 'service' ? KIND.lane : KIND.road;
-    const half = kind === KIND.walk ? Math.max(w.w, 1.6) / 2 : w.w / 2, lined = paint && LINED.has(w.cls) && w.w >= 7;
+    const kind = w.cls === 'tram' ? KIND.rail : WALKS.has(w.cls) || w.cls === 'service' ? KIND.walk : KIND.road;
+    const half = kind === KIND.walk ? Math.max(w.w, w.cls === 'service' ? DRIVE : 1.6) / 2 : w.w / 2, lined = paint && LINED.has(w.cls) && w.w >= 7;
     let s = 0;
     const cuts = [];                                   // where along the way its junctions are, and how wide
     if (lined) {

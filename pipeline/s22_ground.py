@@ -1,0 +1,178 @@
+"""The ground the houses stand on: terrain.bin.gz again, through every house's own foot.
+
+The first terrain took, at each node, the lowest tenth of the feet within 60 m (zagreb_city.build_terrain). On the flat
+that is the street; on the slopes of Medvednica, where a row of houses falls ten metres in that circle, it lies metres
+under most of them, and the page stood them on stone towers. The feet are 290,000 good measurements of the ground, so
+the surface is drawn through them instead: the lowest corner of a footprint meets its house's foot (the model's Z_Min),
+and between the houses the surface keeps the shape of Copernicus' GLO-30, opened so that woods and roofs do not count.
+Feet that no slope explains (a tower on a podium, a hall in a pit) weigh little. The water, its levels and its shores
+stay as they were, and so does the ground beside them.
+
+    uv run python -m pipeline.s21_streets --src v20261110-roofs2 --dst v20261227-streets
+    uv run python -m pipeline.s22_ground --src v20261110-roofs2 --dst v20261227-streets
+"""
+from __future__ import annotations
+
+import argparse
+import gzip
+import json
+from pathlib import Path
+
+import numpy as np
+import shapely
+from scipy import sparse
+from scipy.ndimage import binary_dilation, map_coordinates, minimum_filter, uniform_filter
+from scipy.sparse.linalg import LinearOperator, cg
+
+from . import city, terrain
+from .s21_streets import DATA, outline
+from .tiles_decode import parse, parts
+from .zagreb_city import dem_sampler
+
+DEM = Path("data/raw/dem")
+STIFF, TIE = 0.005, 2e-4                 # how much the shape between the houses counts against a foot; a pull to it far from any
+SHARP = 0.8                             # metres: a foot further off than this weighs less and less
+LEVELS = (4, 2, 1)                      # the grid, coarse to fine
+
+
+def feet(version: Path):
+    """Every house's corners and foot: (gid, foot, top, [corners])."""
+    cfg = json.loads((version / "zagreb.json").read_text(encoding="utf-8"))
+    packs, out = {}, []
+    for t in cfg["tiles"]:
+        if t["pack"] not in packs:
+            packs[t["pack"]] = gzip.decompress((version / t["pack"]).read_bytes())
+        tile = parse(packs[t["pack"]][t["offset"]:t["offset"] + t["length"]])
+        for b in range(tile["nB"]):
+            own = parts(tile, b)
+            shape = outline(own[0][1]) if own else None
+            if shape is None or shape.is_empty:
+                continue
+            out.append((int(tile["gid"][b]), float(tile["ground"][b]) / 10, max(float(h) for h, _ in own), shapely.get_coordinates(shape)))
+    return out
+
+
+def weights(grid, x, z, step=1):
+    """The four nodes of a coarser grid (every `step`th) round each point, and their shares."""
+    nx, nz = (grid.nx - 1) // step + 2, (grid.nz - 1) // step + 2
+    gx, gz = np.clip((x - grid.x0) / grid.cell / step, 0, nx - 1.001), np.clip((z - grid.z0) / grid.cell / step, 0, nz - 1.001)
+    i, j = gx.astype(int), gz.astype(int)
+    u, v = gx - i, gz - j
+    return np.c_[j * nx + i, j * nx + i + 1, (j + 1) * nx + i, (j + 1) * nx + i + 1], np.c_[(1 - u) * (1 - v), u * (1 - v), (1 - u) * v, u * v], (nz, nx)
+
+
+def bend(shape) -> sparse.csr_matrix:
+    """The second differences of a grid, along and across."""
+    nz, nx = shape
+    def second(n):
+        return sparse.diags([np.ones(n), -2 * np.ones(n), np.ones(n)], [0, 1, 2], shape=(n - 2, n))
+    return sparse.vstack([sparse.kron(sparse.eye(nz), second(nx)), sparse.kron(second(nz), sparse.eye(nx))]).tocsr()
+
+
+def surface(grid, x, z, y, w, start=None, stiff=STIFF):
+    """The calm field through y at (x, z): least squares against its own bending, the coarse grid first."""
+    field = start
+    for step in LEVELS if start is None else (1,):
+        at, share, shape = weights(grid, x, z, step)
+        n = shape[0] * shape[1]
+        A = sparse.csr_matrix((share.ravel(), (np.repeat(np.arange(len(x)), 4), at.ravel())), shape=(len(x), n))
+        B = bend(shape)
+        k = stiff / step ** 2
+        M = (A.T @ A.multiply(w[:, None]) + k * (B.T @ B) + TIE * sparse.eye(n)).tocsr()
+        d = M.diagonal()
+        if field is None:
+            guess = np.zeros(n)
+        else:
+            j, i = np.mgrid[0:shape[0], 0:shape[1]]
+            ratio = 1 if start is not None else 0.5
+            guess = map_coordinates(field, [j * ratio, i * ratio], order=1, mode="nearest").ravel()
+        got, _ = cg(M, A.T @ (w * y), x0=guess, rtol=1e-5, maxiter=400, M=LinearOperator((n, n), matvec=lambda v, d=d: v / d))
+        field = got.reshape(shape)
+    return field
+
+
+def fit(grid, base, houses, keep=None, rounds=4, stiff=STIFF):
+    """The ground through the feet: base (the shape of the land) plus a calm difference."""
+    at = np.concatenate([c for *_, c in houses])
+    own = np.repeat(np.arange(len(houses)), [len(c) for *_, c in houses])
+    foot = np.array([f for _, f, *_ in houses])
+    first = np.r_[0, np.cumsum(np.bincount(own))[:-1]]
+    h, diff = base, None
+    w = np.ones(len(houses)) if keep is None else keep.astype(float)
+    full = w.copy()
+    for _ in range(rounds):
+        # The lowest corner under the surface so far is the one that stands at the foot.
+        z = terrain.bilinear(grid, h, at[:, 0], at[:, 1])
+        low = np.lexsort((z, own))[first]
+        p = at[low]
+        y = foot - terrain.bilinear(grid, base, p[:, 0], p[:, 1])
+        diff = surface(grid, p[:, 0], p[:, 1], y, w, diff, stiff)
+        h = base + diff[:grid.nz, :grid.nx]
+        off = foot - terrain.bilinear(grid, h, p[:, 0], p[:, 1])
+        w = full / (1 + (off / SHARP) ** 2)
+    return h.astype(np.float32), off
+
+
+def wet_nodes(cls: np.ndarray) -> np.ndarray:
+    """The nodes a water's cell touches, and one ring round them."""
+    wet = (cls == terrain.EDGE) | (cls == terrain.WATER)
+    nodes = np.zeros((cls.shape[0] + 1, cls.shape[1] + 1), bool)
+    for dj in (0, 1):
+        for di in (0, 1):
+            nodes[dj:dj + cls.shape[0], di:di + cls.shape[1]] |= wet
+    return binary_dilation(nodes)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--src", required=True)
+    ap.add_argument("--dst", required=True)
+    ap.add_argument("--check", action="store_true", help="leave every tenth house out and say how well the ground meets it")
+    ap.add_argument("--stiff", type=float, nargs="+", default=[STIFF], help="the stiffnesses to check")
+    ap.add_argument("--cell", type=float, help="check with nodes this far apart")
+    args = ap.parse_args(argv)
+    src, dst = DATA / args.src, DATA / args.dst
+    old = terrain.unpack(gzip.decompress((src / "terrain.bin.gz").read_bytes()))
+    grid, before = old["grid"], old["h"].astype(np.float32)
+    if args.check and args.cell:
+        whole = terrain.Grid(grid.x0, grid.z0, args.cell, int((grid.nx - 1) * grid.cell / args.cell) + 1, int((grid.nz - 1) * grid.cell / args.cell) + 1)
+        fx, fz = whole.node_xz()
+        before, grid = terrain.bilinear(grid, before, fx.ravel(), fz.ravel()).reshape(whole.nz, whole.nx), whole
+    houses = feet(src)
+    nx, nz = grid.node_xz()
+    sample = dem_sampler(sorted(DEM.glob("glo30_*.tif")))
+    land = sample(nx.ravel() + city.ORIGIN[0], city.ORIGIN[1] - nz.ravel()).reshape(grid.nz, grid.nx) - city.DATUM_M
+    land = np.where(np.isfinite(land), land, before)
+    base = uniform_filter(minimum_filter(land, size=3), size=3)
+    foot = np.array([f for _, f, *_ in houses])
+
+    def report(name, h, which=slice(None)):
+        own = np.repeat(np.arange(len(houses)), [len(c) for *_, c in houses])
+        at = np.concatenate([c for *_, c in houses])
+        z = terrain.bilinear(grid, h, at[:, 0], at[:, 1])
+        first = np.r_[0, np.cumsum(np.bincount(own))[:-1]]
+        d = (foot - np.minimum.reduceat(z, first))[which]
+        print(f"{name}: foot over its lowest corner, median {np.median(d):.2f} m, 90 % within {np.percentile(np.abs(d), 90):.2f} m; on a plinth over 2 m "
+              f"{(d > 2).sum():,}, over 4 m {(d > 4).sum():,}, over 8 m {(d > 8).sum():,}; sunk over 2 m {(d < -2).sum():,}, over 4 m {(d < -4).sum():,}", flush=True)
+
+    report("before", before)
+    if args.check:
+        out = np.arange(len(houses)) % 10 == 0
+        for stiff in args.stiff:
+            h, _ = fit(grid, base, houses, keep=~out, rounds=3, stiff=stiff)
+            report(f"left out, stiffness {stiff}", h, out)
+        return
+    h, _ = fit(grid, base, houses)
+    wet = wet_nodes(old["cls"])
+    h = np.where(wet, before, np.maximum(h, city.TERRAIN["water_z"] + city.TERRAIN["ground_min"]))
+    report("after", h)
+    raw = terrain.pack(grid, h, old["cut"], old["levels"], old["water_z"], old["cls"], old["rings"], old["n_edge"], old["shore"], old["n_shore"], old["source"])
+    (dst / "terrain.bin.gz").write_bytes(gzip.compress(raw, 9, mtime=0))
+    about = json.loads((dst / "streets.json").read_text(encoding="utf-8"))
+    about["ground"] = "terrain.bin.gz"                             # web/app.js then takes the ground from here
+    (dst / "streets.json").write_text(json.dumps(about, separators=(",", ":"), ensure_ascii=False), encoding="utf-8")
+    print(f"terrain.bin.gz {(dst / 'terrain.bin.gz').stat().st_size:,} bytes; {int(wet.sum()):,} nodes by the water as they were")
+
+
+if __name__ == "__main__":
+    main()
