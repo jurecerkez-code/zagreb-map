@@ -36,6 +36,7 @@ import { BOATS_KEY, boatsOnFrom, boatsShown, parseFerries, boatInfo, boatHtml } 
 import { makeFerries } from './ferries-layer.js';
 import { makeTrams } from './trams-layer.js';
 import { makeStreet, SOLID_LAYER } from './street.js';
+import { standing } from './square.js';
 import { PLACES, ORDER, freeFor, fovFor, makeHead, eyeOf, makeLook } from './passenger.js';
 import { makeRoads } from './roads-layer.js';
 import { tramInfo, tramHtml, tramClock, tramsDataPath } from './trams.js';
@@ -5322,7 +5323,7 @@ function stepLife(now) {
     // Who may drive where (pipeline/s23_traffic_rules.py). Without it the cars take every street both ways.
     const rules = STREETS ? fetchGz(`${STREETS}rules.bin.gz`).then(b => new Uint8Array(b)).catch(e => (optional('The traffic rules')(e), null)) : null;
     Promise.resolve(rules).then(rules => makeStreet({ THREE, renderer, scene, uniforms, surfaceAt, ways: roads.ways, pts: roads.points, rules, trams: () => trams,
-      before: tilesAsDepth, after: tilesAsDrawn, small: phone.matches, raised: (x, z) => furniture?.raised(x, z) ?? 0,
+      before: tilesAsDepth, after: tilesAsDrawn, small: phone.matches, raised: (x, z) => furniture?.raised(x, z) ?? 0, things: () => standing(monuments?.list),
       hour: () => shownHour(sunMode, sunMode === 'live' ? sunState.when : new Date()) }))
       .then(async l => { await compiled(l.group); life = l; arrive(300); }).catch(optional('The life in the streets'));
   }

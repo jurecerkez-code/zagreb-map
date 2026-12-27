@@ -8,6 +8,7 @@ import { decodeRoads2 } from '../compact-data.js';
 import { parseCars } from '../cars.js';
 import { poseTram } from '../tram-model.js';
 import * as T from '../trams.js';
+import { WELL, RIM } from '../trg.js';
 import { streetGraph, tightOnes, ways4cars, hubs, laneOf, makeLife, makeDue, soonest, nearestOn, TWO } from '../traffic.js';
 
 const web = f => new URL(`../${f}`, import.meta.url);
@@ -21,11 +22,11 @@ function drawn(list) {
   return { ways, pts: new Float32Array(pts), rules: new Uint8Array(rules) };
 }
 const graphOf = ({ ways, pts, rules }) => streetGraph(ways, pts, indexWays(ways, pts), 0, 0, 300, new Map(), rules);
-function lifeIn({ ways, pts, rules }, trams = () => null, seed = 7) {
+function lifeIn({ ways, pts, rules }, trams = () => null, seed = 7, things = undefined) {
   let r = seed;
   const rnd = () => (r = (r * 16807) % 2147483647) / 2147483647;
   return makeLife({ ways, pts, cells: indexWays(ways, pts), rules, solid: { ready: true, over: () => 0 }, surfaceAt: () => 0, garage, folk: 12, stride: () => 0.75, clips: { stand: 4, phone: 5, pockets: 5 },
-    dress: () => ({}), paintOf: () => 0, trams, hidden: () => true, hour: () => 16.5, rnd });
+    dress: () => ({}), paintOf: () => 0, trams, hidden: () => true, things, hour: () => 16.5, rnd });
 }
 const inside = (c, x, z, grow = 0) => { const g = garage[c.body], dx = x - c.x, dz = z - c.z, fx = Math.cos(c.heading), fz = Math.sin(c.heading); return Math.abs(dx * fx + dz * fz) < g.l / 2 + grow && Math.abs(dz * fx - dx * fz) < g.w / 2 + grow; };
 const crash = (a, b) => { const g = garage[b.body], fx = Math.cos(b.heading), fz = Math.sin(b.heading); return [-1, 0, 1].some(k => [-1, 1].some(q => inside(a, b.x + fx * k * g.l / 2 - fz * q * g.w / 2, b.z + fz * k * g.l / 2 + fx * q * g.w / 2, -0.15))); };
@@ -92,6 +93,23 @@ test('two lanes lie side by side, or the rails have left room for one', () => {
   assert.ok(!laneOf(f, 1, 0, railed).rail, 'and keeps off the track');
 });
 
+test('a footway drawn straight through a fountain is walked round it, and on', () => {
+  const o = { x: 0, z: 0, r: 8.5 }, life = lifeIn(drawn([{ cls: 'pedestrian', w: 4, at: [[-200, 0], [-60, 0], [60, 0], [200, 0]] }]), () => null, 5, () => [o]);
+  const came = new Map(), over = new Set();
+  let round = 0;
+  for (let t = 0; t < 240; t += 0.05) {
+    life.step({ x: 0, z: 0 }, 0.05);
+    for (const m of life.people) if (m.kind === 'ped' && m.x !== undefined) {
+      assert.ok(Math.hypot(m.x, m.z) > o.r - 0.05, `in the water at ${m.x.toFixed(1)},${m.z.toFixed(1)}`);
+      if (Math.abs(m.x) < o.r) round++;
+      const side = m.x < -9 ? -1 : m.x > 9 ? 1 : 0;
+      if (side && came.has(m) && came.get(m) !== side) over.add(m);
+      if (side) came.set(m, side);
+    }
+  }
+  assert.ok(round > 50 && over.size >= 3, `${over.size} got past`);
+});
+
 test('when something comes: the soonest it could, by place', () => {
   assert.equal(soonest(0, 5, 1, 14), 0);
   assert.ok(soonest(30, 0, 1.1, 14) > 6 && soonest(30, 10, 1.1, 14) < 3);
@@ -113,7 +131,7 @@ test('in the city no car drives into a tram, a car or a person, and nobody walks
   for (const [x, z] of [[10, 60], [-900, 700]]) {
     let list = [], sec = 16.5 * 3600;
     const spacing = T.spacing(), moving = new Map(), life = lifeIn({ ...town, rules }, () => ({ net, list }));
-    const bad = { tram: 0, person: 0, through: 0 }, hit = new Set();
+    const bad = { tram: 0, person: 0, through: 0, water: 0 }, hit = new Set();
     let trams = 0;
     for (let n = 0; n < 600; n++) {
       sec += dt; list = [];
@@ -129,11 +147,12 @@ test('in the city no car drives into a tram, a car or a person, and nobody walks
       for (const m of life.people) {
         if (m.x === undefined || m.kind === 'board' || m.kind === 'off') continue;
         if (inTram(m.x, m.z, 1.1)) bad.through++;
+        if (Math.hypot(m.x - WELL.x, m.z - WELL.z) < RIM) bad.water++;
         if (life.cars.some(c => inside(c, m.x, m.z, -0.1))) bad.person++;
       }
     }
     assert.ok(trams > 300 && life.cars.length > 25 && life.people.length > 200, `${trams} ${life.cars.length} ${life.people.length}`);
-    assert.deepEqual(bad, { tram: 0, person: 0, through: 0 }, `at ${x},${z}`);
+    assert.deepEqual(bad, { tram: 0, person: 0, through: 0, water: 0 }, `at ${x},${z}`);
     assert.ok(hit.size <= 3, `${hit.size} pairs of cars touched at ${x},${z}: ${[...hit]}`);
     const v = life.cars.reduce((s, c) => s + c.v, 0) / life.cars.length;
     assert.ok(v > 1, `the traffic stands: ${v.toFixed(1)} m/s`);

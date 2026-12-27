@@ -365,8 +365,8 @@ const HAZARD = 1.75;                    // metres from a rail's middle where som
 const KEEP = 1.1;                       // metres past the kerb where people walk
 // ways, pts, cells: the mapped ways (web/carpet.js indexWays). solid: { ready, over(x, z) } the houses. garage: car bodies
 // { l, w, axles }. folk: how many people there are to choose from. stride(who): metres a step. clips: the clips' seconds.
-// trams(): { net, list } or nothing. hidden(x, z, far): whether nobody would see somebody appear there.
-export function makeLife({ ways, pts, cells, rules = null, solid, surfaceAt, garage, folk, stride, clips, dress, paintOf, trams, hidden, hour = () => 15, small = false, rnd = Math.random }) {
+// things(): what stands about and is walked round, circles { x, z, r }. trams(): { net, list } or nothing. hidden(x, z, far): whether nobody would see somebody appear there.
+export function makeLife({ ways, pts, cells, rules = null, solid, surfaceAt, garage, folk, stride, clips, dress, paintOf, trams, hidden, things = () => OBSTACLES, hour = () => 15, small = false, rnd = Math.random }) {
   let graph = { edges: new Map(), nodes: new Map(), rails: [], track: makeGrid(6), tarmac: makeGrid(10) }, centre = null;
   let parked = [], stops = [], carEdges = [], walkEdges = [], walkSides = [];
   const cars = [], people = [], count = { cars: 0, walkers: 0 };
@@ -665,7 +665,6 @@ export function makeLife({ ways, pts, cells, rules = null, solid, surfaceAt, gar
       m.v += ((shut || wall ? 0 : m.pace) - m.v) * Math.min(1, dt * 4);
       m.heading += turnOf(Math.atan2(aside.z, aside.x), m.heading) * Math.min(1, dt * 3.5);
       m.x += Math.cos(m.heading) * m.v * dt; m.z += Math.sin(m.heading) * m.v * dt;
-      for (const o of OBSTACLES) { const dx = m.x - o.x, dz = m.z - o.z, d = Math.hypot(dx, dz); if (d < o.r) { m.x = o.x + dx / d * o.r; m.z = o.z + dz / d * o.r; } }
     }
     m.clip = m.v > 0.25 ? 'walk' : 'stand';
     m.phase += m.clip === 'walk' ? m.v * dt / stride(m.who) : dt / clips.stand;
@@ -904,6 +903,20 @@ export function makeLife({ ways, pts, cells, rules = null, solid, surfaceAt, gar
     return false;
   }
   const S2 = {};
+  // Nobody walks through a monument or a fountain, whatever the drawn way does: round it to where the way comes out, and
+  // the way waits so long. A way that ends in it is one to somebody who has come to look.
+  let about = [];
+  function wayRound(m, o, dt, aside) {
+    if (m.boss) { m.round = false; if (!o) return; } else m.round = !!o;
+    if (!o) return;
+    let d = 0;
+    const most = 3 * o.r + 3;
+    do { d += 0.8; smooth(m, m.s + d, 1.8, S2); } while (d < most && Math.hypot(S2.x - o.x, S2.z - o.z) < o.r + 0.4);
+    if (d >= most) { m.kind = 'talk'; m.clip = m.id % 2 ? 'phone' : 'stand'; m.leave = 30; Q.x = m.x; Q.z = m.z; return; }
+    if (!m.boss && Math.hypot(S2.x - m.x, S2.z - m.z) < 0.8) { m.s += d; m.round = false; }
+    aim(m.x, m.z, S2, aside, [o]);
+    Q.x = m.x + aside.x * m.v * dt; Q.z = m.z + aside.z * m.v * dt;
+  }
   function stepWalker(m, dt, aside) {
     if (m.boss && m.boss.kind !== 'ped') m.boss = null;
     if (m.boss) { m.path = m.boss.path; m.s = m.boss.s - 0.12; m.v = m.boss.v; m.cross = m.boss.cross; } else {
@@ -923,7 +936,7 @@ export function makeLife({ ways, pts, cells, rules = null, solid, surfaceAt, gar
         }
       }
       m.v += ((stop ? 0 : m.pace * (m.cross?.go ? 1.12 : 1)) - m.v) * Math.min(1, dt * (stop ? 9 : 5));
-      m.s += m.v * dt;
+      if (!m.round) m.s += m.v * dt;
       advance(m);
     }
     smooth(m, m.s, 1.8, Q);
@@ -935,6 +948,8 @@ export function makeLife({ ways, pts, cells, rules = null, solid, surfaceAt, gar
       Q.x += m.ax; Q.z += m.az;
     }
     const first = m.x === undefined;
+    const o = about.length && !first ? about.find(o => Math.hypot(Q.x - o.x, Q.z - o.z) < o.r + 0.3) : null;
+    if (o || m.round) wayRound(m, o, dt, aside);
     if (first) { const x = Q.x, z = Q.z; smooth(m, m.s + 0.6, 1.8, Q); m.heading = Math.atan2(Q.z - z, Q.x - x); Q.x = x; Q.z = z; m.x = x; m.z = z; }
     // A corner cut by the way's own geometry is walked at a walker's speed.
     const dx = Q.x - m.x, dz = Q.z - m.z, off = Math.hypot(dx, dz), way = Math.min(off, 2.4 * dt);
@@ -1019,6 +1034,17 @@ export function makeLife({ ways, pts, cells, rules = null, solid, surfaceAt, gar
     return found[Math.floor(rnd() * Math.min(3, found.length))] ?? null;
   }
 
+  // And whoever has come there some other way is put at its edge.
+  function around() {
+    for (const m of people) {
+      if (m.x === undefined || m.kind === 'board' || m.kind === 'off') continue;
+      const o = about.find(o => Math.hypot(m.x - o.x, m.z - o.z) < o.r);
+      if (!o) continue;
+      const dx = m.x - o.x, dz = m.z - o.z, l = Math.hypot(dx, dz) || 1;
+      m.x = o.x + dx / l * o.r; m.z = o.z + (dz / l || 1e-3) * o.r;
+    }
+  }
+
   function stepPeople(dt) {
     const aside = {};
     stepStops(dt);
@@ -1038,6 +1064,7 @@ export function makeLife({ ways, pts, cells, rules = null, solid, surfaceAt, gar
         }
       }
     }
+    around();
     // A tram's side sweeps out in a bend: whoever stands there gives way to it, step by step, and is never inside it.
     if (boxes.length) for (const m of people) if (m.x !== undefined && m.kind !== 'board' && m.kind !== 'off') {
       for (const b of boxes) {
@@ -1093,6 +1120,7 @@ export function makeLife({ ways, pts, cells, rules = null, solid, surfaceAt, gar
       if (jumped) { for (const m of [...cars, ...people]) drop(m); cars.length = people.length = 0; stops = []; }
       if (jumped || Math.hypot(at.x - centre.x, at.z - centre.z) > 60) {
         survey(at.x, at.z);
+        about = things().filter(o => Math.hypot(o.x - at.x, o.z - at.z) < R + 70);
         if (jumped) { populate(true); tramBoxes(); tramTimes(); for (let i = 0; i < 60; i++) { carTimes(); stepCars(0.1); } }
       }
       tick(dt);

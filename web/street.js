@@ -81,7 +81,7 @@ export function atStrap({ s, x, y }, turn, grip, size = 1) {
 }
 export const SEAT_TOP = 0.86, FLOOR = 0.35;
 
-export async function makeStreet({ THREE, renderer, scene, uniforms, surfaceAt, ways, pts, rules = null, trams, before, after, small = false, models = 'models/', hour = () => 15, raised = () => 0 }) {
+export async function makeStreet({ THREE, renderer, scene, uniforms, surfaceAt, ways, pts, rules = null, trams, before, after, small = false, models = 'models/', hour = () => 15, raised = () => 0, things }) {
   const [folk, garage] = await Promise.all([loadPeople(models), loadCars(models)]);
   const crowd = makeCrowd({ THREE, uniforms, data: folk, caps: small ? [10, 60, 260] : [20, 120, 520], cast: 130, layer: MOVER_LAYER });
   const fleet = makeFleet({ THREE, uniforms, data: garage, caps: small ? [7, 30, 240] : [12, 60, 440], cast: 170, layer: MOVER_LAYER });
@@ -109,7 +109,7 @@ export async function makeStreet({ THREE, renderer, scene, uniforms, surfaceAt, 
   // Whether nobody would see somebody appear at (x, z): further off than `far`, or out of the picture.
   const hidden = (x, z, far) => { const d = Math.hypot(x - eye.position.x, z - eye.position.z); ball.center.set(x, surfaceAt(x, z) + 1, z); ball.radius = 3; return d > far || !seen.intersectsSphere(ball); };
   const life = makeLife({ ways, pts, cells: indexWays(ways, pts), rules, solid, surfaceAt, garage: garage.cars, folk: folk.people.length,
-    stride: crowd.strideOf, clips: Object.fromEntries(Object.entries(CLIPS).map(([k, c]) => [k, c.s])), dress, paintOf, trams, hidden, hour, small });
+    stride: crowd.strideOf, clips: Object.fromEntries(Object.entries(CLIPS).map(([k, c]) => [k, c.s])), dress, paintOf, trams, hidden, things, hour, small });
   const { cars, people } = life;
 
   // ---- the wires over the tracks, once the houses they are tied to are known

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import gzip
+import itertools
 import math
 import struct
 import sys
@@ -360,15 +361,32 @@ def well(stone, water, iron, foam):
                 s = flight if s0 > 0 else -flight
                 q = [at(RIM, s, top), at(RIM, s, -DEEP), at(LEDGE, s, -DEEP), at(LEDGE, s, mid), at(RIM, s, mid)]
                 stone.add(q, [(4, 3, 2, 1) if s < 0 else (1, 2, 3, 4)])
-        # the floor out to the lowest step
-        o0, o1 = (RIM) * SPAN, 2.3
-        stone.add([at(RIM, -o0, -DEEP), at(RIM, o0, -DEEP), at(o1, o1 * SPAN, -DEEP), at(o1, -o1 * SPAN, -DEEP)], [(0, 1, 2, 3)])
+        # the floor in rings and strips, from under the basin to the lowest step or the seat: the open sky is told at its corners
+        last = RIM - 5 * (RIM - FLOOR_R - 0.02) / 6             # where the lowest riser stands
+        foot = [2.80, 3.14, 3.6, 4.4, 5.1, last, LEDGE]
+        for d0, d1 in itertools.pairwise(foot):
+            if step and d0 >= last:
+                strips = [(-d1 * SPAN, -flight, -d0 * SPAN, -flight), (flight, d1 * SPAN, flight, d0 * SPAN)]
+            else:
+                strips = [(d1 * SPAN * a, d1 * SPAN * b, d0 * SPAN * a, d0 * SPAN * b) for a, b in itertools.pairwise(np.linspace(-1, 1, 7))]
+            for a, b, a0, b0 in strips:
+                stone.add([at(d1, a, -DEEP), at(d1, b, -DEEP), at(d0, b0, -DEEP), at(d0, a0, -DEEP)], [(0, 1, 2, 3)])
     seg = 56
     ring = lambda r, z: [(r * math.cos(math.tau * j / seg), r * math.sin(math.tau * j / seg), z) for j in range(seg)]  # noqa: E731
     # the basin: a footing, a gutter, and a rim as round as a tyre, the water nearly at its top
     prof = [(3.12, -0.02), (3.10, 0.05), (2.94, 0.07), (2.86, 0.07), (2.85, 0.17), (2.80, 0.29), (2.70, 0.375), (2.57, 0.405), (2.45, 0.385), (2.37, 0.32), (2.34, 0.22), (2.34, -0.05), (0.01, -0.06)]
     stone.grid([ring(r, z - DEEP) for r, z in prof], cap=False)
     turn_out(stone)
+    # the steps' own ends, where they stand over the seats beside them and out past those
+    run = (RIM - FLOOR_R - 0.02) / 6
+    for k in range(0, 8, 2):
+        for i in range(5):
+            d1, d0, z = RIM - i * run, RIM - (i + 1) * run, 0.03 - (i + 1) * (DEEP + 0.03) / 6
+            for a, b, low in ((max(d0, LEDGE), d1, -DEEP * 0.48), (d0, min(d1, LEDGE), -DEEP)):
+                if b - a > 1e-6 and z > low + 1e-6:
+                    for s in (-1, 1):
+                        q = [turn[k] @ Vector((d, s * 0.80 * RIM * SPAN, h)) for d, h in ((a, low), (b, low), (b, z), (a, z))]
+                        stone.add(q, [(0, 1, 2, 3)[::-s]])
     water.add([*ring(2.38, FULL - DEEP), (0, 0, FULL - DEEP)], [(j, (j + 1) % seg, seg) for j in range(seg)])
     # the spring in the middle: a hand-high mound and the water thrown up out of it
     jet = lambda r, z, k: [(r * (1 + 0.16 * math.sin(3 * a + 1.7 * k) + 0.10 * math.sin(5 * a - k)) * math.cos(a), r * math.sin(a) * (1 + 0.12 * math.cos(4 * a + k)), z)  # noqa: E731
@@ -604,11 +622,22 @@ def assemble(parts, angle, reach=5.0, samples=72, ground=True):
         verts, extra = [*map(tuple, p)], []
     tree = BVHTree.FromPolygons(verts, faces + extra)
     dirs, sky = rays(samples), np.zeros(len(p))
+    # In the pit walls and floor meet at every corner: there the sky is looked for a hand's breadth out on the faces themselves.
+    at = p.copy()
+    if ground == "pit":
+        t = np.array(tri)
+        middle, many = np.zeros_like(p), np.zeros(len(p))
+        for c in range(3):
+            np.add.at(middle, t[:, c], p[t].mean(1))
+            np.add.at(many, t[:, c], 1)
+        way = middle / np.maximum(many, 1)[:, None] - p
+        long = np.linalg.norm(way, axis=1, keepdims=True)
+        at += way * np.minimum(0.25, 0.09 / np.maximum(long, 1e-6))
     for i in range(len(p)):
         v = Vector(n[i]).normalized()
         a = v.orthogonal().normalized()
         b = v.cross(a)
-        o, free = Vector(p[i]) + v * 0.012, 0.0
+        o, free = Vector(at[i]) + v * 0.012, 0.0
         for x, y, z in dirs:
             hit = tree.ray_cast(o, a * x + b * y + v * z, reach)
             free += 1 if hit[0] is None else min(1, hit[3] / reach) ** 0.6 * 0.6
