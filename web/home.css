@@ -65,6 +65,7 @@ body:not(.real) .home-acts { left: 352px; bottom: calc(env(safe-area-inset-botto
 :root[data-ui] .lab-spec #lab-code { flex: 1 0 100%; padding: 0; background: none; color: inherit; font: inherit; letter-spacing: 0; text-transform: none; }
 
 @media (max-width: 1180px) {
+  .real .howto { display: none; }        /* no room beside the two buttons; About says it too */
   body:not(.real) .home-acts { display: none; }
   :root[data-ui="lab"] .corner .buttons > button .lab-control-label, :root[data-ui="lab"] .corner .buttons > .look-open > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   :root[data-ui="lab"] .corner .buttons > button { padding: 0 11px; }

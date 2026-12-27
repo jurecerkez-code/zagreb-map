@@ -220,7 +220,7 @@ export const STREET_GLSL = /* glsl */`
         sl.x += 0.5 * mod(floor(sl.y), 2.0) + 0.21 * wHash(vec2(floor(sl.y), 3.0));
         vec2 id = floor(sl), f = fract(sl), side = step(0.5, f), e = (0.5 - abs(f - 0.5)) * vec2(${SLAB.map(v => v.toFixed(2)).join(', ')}), w2 = max(vec2(length(vec2(dx.x, dy.x)), length(vec2(dx.y, dy.y))), 1e-4);
         float own = wHash(id), gap = min(e.x, e.y), soft = max(w2.x, w2.y);
-        vec3 stone = vec3(0.275, 0.254, 0.240);
+        vec3 stone = vec3(0.238, 0.215, 0.198);                                            // as light as the City's photograph has them
         w = Stuff(stone * mix(0.95, 1.05, wide), vec2(0.0), 0.60);
         if (uStOn > 0.5 && near > 0.0) {
           Stuff m = stuffAt(p.xz, 1.25, 0, own, dx, dy);

@@ -103,11 +103,12 @@ const FRAG = /* glsl */`
       #endif
       c *= 1.0 - 0.25 * uWet * (0.5 + 0.5 * run);
     } else if (vKind < 1.5) {
-      // Slate in small courses.
-      float slope = length(m.xz), up = vL.y / max(slope, 0.2) / 0.30, tile = along / 0.34 + 0.5 * mod(floor(up), 2.0);
-      c = vec3(0.092, 0.092, 0.098) * (0.78 + 0.45 * mix(0.5, h2(vec2(floor(tile), floor(up))), near)) * (0.80 + 0.40 * n2(vL.xz * 0.35));
-      c *= 1.0 - 0.45 * near * max(line(up, 0.07), 0.6 * line(tile, 0.04));
-      gloss = 0.10 + 0.25 * uWet; tight = 26.0;
+      // Copper long gone green (the City's orthophoto shows it), in sheets with standing seams, streaked by the rain.
+      float up = vL.y / max(length(m.xz), 0.2), sheet = along / 0.62, lot = h2(vec2(floor(sheet), floor(up / 1.9 + 0.5 * mod(floor(sheet), 2.0))));
+      c = mix(vec3(0.200, 0.262, 0.212), vec3(0.290, 0.345, 0.280), n2(vec2(along * 1.4, up * 0.16)));
+      c = mix(c, vec3(0.150, 0.150, 0.118), 0.55 * smoothstep(0.55, 0.95, n2(vL.xz * 0.23 + 5.0))) * mix(1.0, 0.90 + 0.20 * lot, near);
+      c *= 1.0 - 0.40 * near * max(line(sheet, 0.05), 0.5 * line(up / 1.9 + 0.5 * mod(floor(sheet), 2.0), 0.012));
+      c *= 1.0 - 0.25 * uWet; gloss = 0.08 + 0.25 * uWet; tight = 26.0;
     } else if (vKind < 2.5) {
       // Leaded glass from outside: near black, each pane set a little askew, so it takes the sky in scales.
       vec2 q = vec2(along, vL.y) / vec2(0.24, 0.31);
