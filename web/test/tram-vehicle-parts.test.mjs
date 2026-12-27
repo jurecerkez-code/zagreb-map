@@ -48,3 +48,17 @@ test('they stay light: the near one half a megabyte, the far one a few kilobytes
   assert.ok(triangles(far) < 900, `${triangles(far)} triangles`);
   assert.ok(triangles(full) < 60e3, `${triangles(full)} triangles`);
 });
+
+test('the small things inside go last, so a tram too far off to look into stops short of them', () => {
+  let left = 0;
+  for (const s of SECTIONS) for (const p of full.meshes.get(s.mesh).parts) {
+    left += (p.index.length - p.fittings) / 3;
+    if (!p.fittings) continue;
+    const { array, size } = p.attributes.POSITION, scale = full.meshes.get(s.mesh).scale, shell = new Set(p.index.slice(0, -p.fittings));
+    for (const i of p.index.slice(-p.fittings)) {
+      assert.ok(!shell.has(i), 'a fitting shares no corner with the body');
+      assert.ok(Math.abs(array[i * size + 2] * scale) < WIDTH / 2 && array[i * size + 1] * scale > 0.33 && array[i * size + 1] * scale < 2.96, `${s.mesh}: inside the car`);
+    }
+  }
+  assert.ok(left < 18e3, `${left} triangles without them`);
+});

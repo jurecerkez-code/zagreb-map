@@ -73,6 +73,20 @@ def test_the_deepest_shade_is_not_navy_but_the_colour_of_what_stands_round_it(to
     assert gap[1] > gap[0] and gap[1] > gap[2], "between trees it is green"
 
 
+def test_a_square_loses_its_passers_by_and_keeps_its_paving():
+    ground = np.full((160, 160, 3), 0.20, np.float32)
+    ground[:, 78:83] = 0.145                                     # a band of darker slabs
+    clean = ground.copy()
+    ground[40:43, 30:33], ground[40:43, 33:40] = 0.02, 0.07      # somebody and their shadow
+    ground[100:104, 110:113] = 0.6                               # a lamp
+    ground[120:136, 20:70] = 0.08                                # and a crane's shadow
+    out = true.swept(ground, np.ones((160, 160), bool))
+    off = np.abs(out - clean).max(-1)
+    assert off.max() < 0.06 and (off > 0.03).mean() < 0.001, "at most a soft edge is left of them"
+    roof = np.zeros((160, 160), bool)
+    assert np.array_equal(true.swept(ground, roof), ground), "what is not paving is left alone"
+
+
 def test_a_plate_over_a_pitched_roof_is_not_a_roof():
     xz = np.array([[0, 0], [100, 0], [100, 100], [0, 100], [50, 50]])
     roof = {"xz": np.r_[xz[:4], xz], "y": np.array([360] * 4 + [200] * 4 + [250]),

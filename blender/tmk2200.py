@@ -860,6 +860,28 @@ TYPES = {5120: "<i1", 5121: "<u1", 5122: "<i2", 5123: "<u2", 5125: "<u4", 5126: 
 WIDTH = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}
 
 
+def fittings(pos: np.ndarray, tri: np.ndarray) -> np.ndarray:
+    """Which triangles belong to the seats, straps, poles' brackets and other small things that stand wholly inside the
+    car: nobody sees them from a hundred metres, and they are more than half of the model."""
+    _, same = np.unique(np.round(pos, 3), axis=0, return_inverse=True)
+    t = same.ravel()[tri]
+    part = np.arange(t.max() + 1)
+    while True:                                              # every corner takes the least number in its piece
+        low = part[t].min(1)
+        new = part.copy()
+        for c in range(3):
+            np.minimum.at(new, t[:, c], low)
+        if (new == part).all():
+            break
+        part = new
+    piece = part[same.ravel()]
+    lo, hi = np.full((len(part), 3), np.inf), np.full((len(part), 3), -np.inf)
+    np.minimum.at(lo, piece, pos)
+    np.maximum.at(hi, piece, pos)
+    inside = (np.maximum(-lo[:, 2], hi[:, 2]) < 1.135) & (lo[:, 1] > 0.33) & (hi[:, 1] < 2.96)
+    return (inside & ((hi - lo).max(1) < 1.2))[piece[tri[:, 0]]]
+
+
 def pack(glb: bytes) -> bytes:
     """The exporter's floats as small integers (KHR_mesh_quantization): positions in 1/2000 m, normals in a byte, the
     two texture coordinates and the colour normalised. A third of the bytes, and nothing to decode in the browser
@@ -916,7 +938,13 @@ def pack(glb: bytes) -> bytes:
                                    np.c_[np.round(np.sqrt(np.clip(col[:, :3], 0, 1)) * 255), np.full(len(col), 255)],
                                    "VEC3" if col.shape[1] == 3 else "VEC4", 5121, True)
             idx, _ = read(p["indices"])
-            prims.append({"attributes": attrs, "indices": add(idx, "SCALAR", 5123), "material": p["material"]})
+            prim = {"attributes": attrs, "material": p["material"]}
+            if name in ("gloss", "matte"):                    # the fittings go last, so that a far tram can stop short of them
+                tri = idx.reshape(-1, 3).astype(int)
+                small = fittings(pos, tri)
+                idx = np.r_[tri[~small], tri[small]].reshape(-1, 1)
+                prim["extras"] = {"fittings": int(small.sum()) * 3}
+            prims.append({**prim, "indices": add(idx, "SCALAR", 5123)})
         meshes.append({"name": m["name"], "primitives": prims})
     images = []
     for im in doc.get("images", []):

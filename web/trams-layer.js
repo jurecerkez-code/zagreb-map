@@ -5,7 +5,8 @@
 //
 // The vehicle is the Blender model (web/tram-model.js): a 3 KB shell for the whole fleet, and the full one with its
 // cabin (360 KB, fetched when the first one comes near) for the few round the eye. Both are instanced, so a day's
-// fleet is some thirty draw calls near one and four from the air.
+// fleet is some thirty draw calls near one and four from the air. Between the two, a tram too far off to look into is the
+// full model without its seats, straps, bogies and cab, on the same buffers: a third of the triangles.
 //
 // Under the pointer, hitAt walks the drawn trams' own boxes (the pick pass leaves the trams out, as it leaves the boats
 // out: it reads a building id from a pixel) and reports how far along the ray the tram lies, so app.js can ask the pick
@@ -19,6 +20,7 @@ import { localRtAllowed } from './startup-load.js';
 const LIVE_MS = 15000;      // ZET refreshes its feed about once a minute; a quarter of that keeps the map current
 const NEAR_M = 260;         // metres from the eye inside which a tram is the full model
 const NEAR_CAP = 9;         // and how many can be
+const LOOK_M = 110;         // and inside which its seats can be told: past it the model goes without them
 const EASE = 0.55;          // seconds a tram may win or lose on its timetable each second: it hurries or waits, never reverses
 const LIFT = 0.02;          // metres of the rail's head over the ground
 
@@ -63,13 +65,14 @@ export async function makeTrams({ THREE, base, scene, camera, surfaceAt, uniform
   const far = makeTramSet({ THREE, uniforms, model: await loadTram(THREE, models, true), cap, name: 'tram', detailed: false });
   far.group.traverse(o => o.layers.enable(MOVER_LAYER));     // the shells cast the shadows of the whole fleet
   group.add(far.group);
-  let near = null, asked = null;
+  let near = null, mid = null, asked = null;
   // The full model, once: when a tram first comes near the eye, or at once for a ride.
   const loadNear = () => (asked ??= loadTram(THREE, models).then(async model => {
     const set = makeTramSet({ THREE, uniforms, model, cap: NEAR_CAP, name: 'tram-near', detailed: true });
     await compiled(set.group);
     near = set;
-    group.add(near.group);
+    mid = makeTramSet({ THREE, uniforms, cap: NEAR_CAP, name: 'tram-mid', detailed: false, like: set });
+    group.add(near.group, mid.group);
     return near;
   }));
 
@@ -171,7 +174,7 @@ export async function makeTrams({ THREE, base, scene, camera, surfaceAt, uniform
     const full = new Set(near ? close.map(e => e.trip) : []);
     for (const t of rows.keys()) if (!full.has(t)) rows.delete(t);
     for (const t of pace.keys()) if (!full.has(t)) pace.delete(t);
-    let n = 0, m = 0;
+    let n = 0, m = 0, q = 0;
     for (const e of drawn) {
       e.pose = poseTram(trackOf(e.trip), ground, e.d);
       far.put(n++, e.pose);
@@ -192,11 +195,13 @@ export async function makeTrams({ THREE, base, scene, camera, surfaceAt, uniform
       }
       const after = placeOf(e.trip, sec + 0.5), v2 = own ? v : after ? Math.max(0, after.d - e.due) * 2 : v;
       e.notch = Math.max(-1, Math.min(1, v2 - v));
-      near.put(m++, e.pose, { row: rows.get(e.trip), ridden: e.trip === riding, run: e.d, speed: v, notch: e.notch });
+      const as = { row: rows.get(e.trip), ridden: e.trip === riding, run: e.d, speed: v, notch: e.notch };
+      if (as.ridden || e.eye < LOOK_M) near.put(m++, e.pose, as); else mid.put(q++, e.pose, as);
     }
     // The shells of the trams drawn in full stay in the buffers' tail: the shadow pass wants them, the eye does not.
     far.end(n);
     near?.end(m);
+    mid?.end(q);
     far.hide(new Set(drawn.map((e, i) => (full.has(e.trip) ? i : -1)).filter(i => i >= 0)));
     rails.visible = !(uniforms.uCarOn?.value > 0.5);          // the real street has its own, of steel (web/carpet.js)
     // heights follow the ground slowly: the hills slider and a terrain that lands after the trams

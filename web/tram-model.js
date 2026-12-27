@@ -351,7 +351,8 @@ function geometryOf(THREE, mesh, wanted) {
   const pos = new Int16Array(count * 4), nor = new Int8Array(count * 4), col = new Uint8Array(count * 4),
     ao = new Uint16Array(count * 2), uv = new Uint16Array(count * 2), kind = new Uint8Array(count * 4);
   const idx = new Uint16Array(parts.reduce((n, p) => n + p.index.length, 0));
-  let v = 0, k = 0;
+  const whole = idx.length - parts.reduce((n, p) => n + (p.fittings ?? 0), 0);      // the seats and straps go last
+  let v = 0, k = 0, last = whole;
   for (const p of parts) {
     const { POSITION: P, NORMAL: N, COLOR_0: C, TEXCOORD_0: U, TEXCOORD_1: A } = p.attributes, n = P.array.length / P.size;
     pos.set(P.array, v * 4);
@@ -363,7 +364,8 @@ function geometryOf(THREE, mesh, wanted) {
     }
     if (A) ao.set(A.array, v * 2);
     if (U) uv.set(U.array, v * 2);
-    for (const i of p.index) idx[k++] = i + v;
+    const own = p.index.length - (p.fittings ?? 0);
+    p.index.forEach((i, at) => { idx[at < own ? k++ : last++] = i + v; });
     // How high a pane begins, in centimetres: snow gathers at its foot.
     if (CLEAR.includes(p.material)) {
       const foot = new Float32Array(n).fill(Infinity), at = i => P.array[i * P.size + 1] * mesh.scale;
@@ -379,6 +381,7 @@ function geometryOf(THREE, mesh, wanted) {
   set('aPos', pos, 4, false); set('aNor', nor, 4, true); set('aCol', col, 4, true); set('aAo', ao, 2, true); set('aUv', uv, 2, true); set('aKind', kind, 4, false);
   g.setIndex(new THREE.BufferAttribute(idx, 1));
   g.userData.scale = mesh.scale;
+  g.userData.whole = whole;
   return g;
 }
 
@@ -387,20 +390,22 @@ const ROW_W = 512, ROW_H = 64;
 
 // A set of trams drawn from one model file: `cap` of them, every piece an instanced mesh. put() places one, end() says
 // how many there are this frame.
-export function makeTramSet({ THREE, uniforms, model, cap, name, detailed }) {
+// `like`: a detailed set whose buffers and materials this one borrows, to draw the same tram without its fittings, its
+// bogies and its cab. That is a third of the triangles, for the trams too far off to look into.
+export function makeTramSet({ THREE, uniforms, model, cap, name, detailed, like = null }) {
   const group = new THREE.Group();
   group.name = name;
-  const shared = { ...uniforms, uAo: { value: null }, uAoOn: { value: detailed ? 1 : 0 }, uSigns: { value: null }, uRows: { value: cap }, uScale: { value: 1 / 2000 } };
-  const solid = new THREE.ShaderMaterial({ uniforms: shared, vertexShader: `uniform vec3 uSun;\n${VERT}`, fragmentShader: BODY });
-  const clear = detailed ? new THREE.ShaderMaterial({ uniforms: shared, vertexShader: `uniform vec3 uSun;\n${VERT}`, fragmentShader: GLASS,
+  const shared = like ? like.shared : { ...uniforms, uAo: { value: null }, uAoOn: { value: detailed ? 1 : 0 }, uSigns: { value: null }, uRows: { value: cap }, uScale: { value: 1 / 2000 } };
+  const solid = like ? like.materials[0] : new THREE.ShaderMaterial({ uniforms: shared, vertexShader: `uniform vec3 uSun;\n${VERT}`, fragmentShader: BODY });
+  const clear = like ? like.materials[1] : detailed ? new THREE.ShaderMaterial({ uniforms: shared, vertexShader: `uniform vec3 uSun;\n${VERT}`, fragmentShader: GLASS,
     transparent: true, depthWrite: false, side: THREE.DoubleSide }) : null;
   const pieces = [];                      // { meshes: [InstancedMesh], per: how many a tram has, from(pose) -> frames }
   const add = (key, per, from, shift = [0, 0, 0]) => {
-    const mesh = model.meshes.get(key);
-    if (!mesh) return;
+    const mesh = model?.meshes.get(key);
+    if (!mesh && !like) return;
     const list = [];
     for (const [wanted, material, order] of [[SOLID, solid, 0], [CLEAR, clear, 40]]) {
-      const g = material && geometryOf(THREE, mesh, wanted);
+      const g = like ? like.without(key, order) : material && geometryOf(THREE, mesh, wanted);
       if (!g) continue;
       const m = new THREE.InstancedMesh(g, material, cap * per);
       m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -414,16 +419,18 @@ export function makeTramSet({ THREE, uniforms, model, cap, name, detailed }) {
       group.add(m);
       list.push(m);
     }
-    pieces.push({ meshes: list, per, from, shift });
+    pieces.push({ key, meshes: list, per, from, shift });
   };
   add('front', 1, p => [p.sections[0]]);
   add('second', 2, p => [p.sections[1], p.sections[3]]);
   add('middle', 1, p => [p.sections[2]]);
   add('rear', 1, p => [p.sections[4]]);
-  if (detailed) {
+  if (detailed || like) {
     add('bellows', 4, p => p.bellows);
-    add('bogie', 3, p => p.bogies);
     add('pantograph', 1, p => [p.sections[2]]);
+  }
+  if (detailed) {
+    add('bogie', 3, p => p.bogies);
     add('cab', 1, p => [p.sections[0]]);
     add('handle', 1, p => [p.sections[0]], [3.45 - 1.22 + 0.30, 1.075, -0.66]);
   }
@@ -443,10 +450,12 @@ export function makeTramSet({ THREE, uniforms, model, cap, name, detailed }) {
     signs.texture.anisotropy = 4;
     shared.uSigns.value = signs.texture;
   }
-  const white = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
-  white.needsUpdate = true;
-  shared.uAo.value ??= white;
-  shared.uSigns.value ??= white;
+  if (!like) {
+    const white = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+    white.needsUpdate = true;
+    shared.uAo.value ??= white;
+    shared.uSigns.value ??= white;
+  }
 
   // The destination display, as a dot matrix reads from the pavement: the line's number, then where it goes.
   function writeSign(row, line, to) {
@@ -469,7 +478,17 @@ export function makeTramSet({ THREE, uniforms, model, cap, name, detailed }) {
   }
 
   return {
-    group, cap, writeSign, materials: [solid, clear].filter(Boolean),
+    group, cap, writeSign, shared, materials: [solid, clear].filter(Boolean),
+    // A piece's geometry less its fittings, on the same buffers.
+    without(key, order) {
+      const m = pieces.find(p => p.key === key)?.meshes.find(x => x.renderOrder === order);
+      if (!m) return null;
+      const g = new THREE.BufferGeometry();
+      for (const [n, a] of Object.entries(m.geometry.attributes)) if (n !== 'aTram') g.setAttribute(n, a);
+      g.setIndex(m.geometry.index);
+      g.setDrawRange(0, m.geometry.userData.whole);
+      return g;
+    },
     // Tram number k of this frame. row: its sign; ridden: the visitor sits in it; run, speed: metres and m/s; notch:
     // the driver's handle, -1 (brake) to 1.
     put(k, pose, { row = 0, ridden = false, run = 0, speed = 0, notch = 0 } = {}) {

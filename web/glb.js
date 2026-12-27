@@ -6,7 +6,7 @@ import { gunzip } from './gz.js';
 const TYPE = { 5120: Int8Array, 5121: Uint8Array, 5122: Int16Array, 5123: Uint16Array, 5125: Uint32Array, 5126: Float32Array };
 const SIZE = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 };
 
-// { meshes: Map name -> { scale, parts: [{ material, index, attributes: { POSITION: { array, size } } }] }, images: [Blob] }
+// { meshes: Map name -> { scale, parts: [{ material, index, fittings, attributes: { POSITION: { array, size } } }] }, images: [Blob] }
 export function parseGlb(buffer) {
   const v = new DataView(buffer);
   if (v.getUint32(0, true) !== 0x46546c67) throw new Error('not a GLB');
@@ -26,6 +26,7 @@ export function parseGlb(buffer) {
       parts: json.meshes[node.mesh].primitives.map(p => ({
         material: (json.materials?.[p.material]?.name ?? '').split('.')[0],
         index: read(p.indices).array,
+        fittings: p.extras?.fittings ?? 0,        // how many of them, the last ones, are small things inside
         attributes: Object.fromEntries(Object.entries(p.attributes).map(([k, i]) => [k, read(i)])),
       })),
     });

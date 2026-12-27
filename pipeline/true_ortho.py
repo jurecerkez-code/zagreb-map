@@ -20,7 +20,7 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageDraw
-from scipy.ndimage import distance_transform_edt, gaussian_filter, maximum_filter, minimum_filter, uniform_filter
+from scipy.ndimage import distance_transform_edt, gaussian_filter, maximum_filter, median_filter, minimum_filter, uniform_filter
 from scipy.spatial import cKDTree
 
 from .tiles_decode import parse, parts
@@ -36,6 +36,7 @@ SHADOW = np.array([(-0.87, -0.35) if z < 0 else (-1.35, -0.25) if z > 2000 else 
 HAZE = np.array([0.019, 0.026, 0.031], np.float32)    # what the air added, linear
 WHITE = np.array([1.045, 0.995, 0.925], np.float32)   # a white roof in that morning's sun: the map brings its own
 LIFT = np.array([4.5, 4.0, 2.9], np.float32)          # sunlit over shaded, linear: the same paving either side of a shadow's edge
+SQUARES = [(-62, -34, 88, 36)]                           # metres: Trg bana Jelačića, where the photograph's crowd is taken off
 GREY = np.array([0.30, 0.59, 0.11], np.float32)
 
 
@@ -240,6 +241,21 @@ def broadly(img: np.ndarray, metres: float, by: int = 4) -> np.ndarray:
     return uniform_filter(big, (by, by, 1))
 
 
+def swept(ground: np.ndarray, paved: np.ndarray) -> np.ndarray:
+    """A square without that morning's passers-by, lamp posts and the shade they throw: the map has its own. What is much
+    darker or lighter than the paving round it goes, if it is small; the paving's own pattern differs less and stays."""
+    out = ground.copy()
+    for k, dark, light, least in ((21, 0.52, 1.5, 1), (45, 0.66, 9.0, 7)):       # the second: a crane's broad shadow
+        round_ = np.stack([median_filter(out[..., c], k) for c in range(3)], -1)
+        lum, mean = out @ GREY, round_ @ GREY
+        odd = (lum < dark * mean) | (lum > light * mean)
+        if least > 1:
+            odd = maximum_filter(minimum_filter(odd, least), least + 4)
+        w = np.clip(gaussian_filter(maximum_filter(odd & paved, 5).astype(np.float32), 0.8) * 1.2, 0, 1) * paved
+        out += (round_ - out) * w[..., None]
+    return out
+
+
 def rectify(photo: np.ndarray, high: np.ndarray, gid: np.ndarray, whose: dict[int, int], bx: int, bz: int) -> np.ndarray:
     """The block's true picture, linear light, without its margin."""
     n = high.shape[0]
@@ -306,6 +322,10 @@ def rectify(photo: np.ndarray, high: np.ndarray, gid: np.ndarray, whose: dict[in
     del r, q, gz, gx, sun, even, shade, broad, camera
     # The eaves reach a little further than the outline: that strip is not ground.
     out = filled(pic, seen & ~roof & ~rim & away)
+    for x0, z0, x1, z1 in SQUARES:
+        ix, iz = (slice(*np.clip([round((v - b * BLOCK) / RES) + MARGIN for v in ends], 0, n)) for b, ends in ((bx, (x0, x1)), (bz, (z0, z1))))
+        if out[iz, ix].size:
+            out[iz, ix] = swept(out[iz, ix], ~roof[iz, ix])
     pic = filled(pic, seen & roof & ~rim)
     out[roof] = pic[roof]
     del pic
