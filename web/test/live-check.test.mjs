@@ -11,3 +11,9 @@ test('the live snapshot is watched on a schedule, and an outage at ZET holds no 
   assert.match(check, /^ {2}schedule:\n {4}- cron: /m);
   assert.doesNotMatch(check, /pull_request|push:|continue-on-error|\|\| true/);
 });
+
+test('the live job asks to the end of its run, and ends red when ZET never answered', async () => {
+  const live = await workflow('live.yml'), loop = live.slice(live.indexOf('while ['), live.indexOf('\n          done'));
+  assert.doesNotMatch(loop, /exit/);
+  assert.match(live, /done\n(?: +#.*\n)+ +\[ "\$failures" -lt 8 \]\s*$/);
+});
