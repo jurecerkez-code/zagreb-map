@@ -5304,13 +5304,15 @@ function setReal(on, { remember = true, now = false } = {}) {
   syncDaylight();
   invalidate(900);
 }
-// A passenger's eye opens in a shaded street and closes in the sun (web/eye.js).
-const eye = makeEye();
+// The eye opens in a shaded street and closes in the sun (web/eye.js): a passenger's at the seat, the map's where it looks,
+// the more the nearer it is. From the air the whole city is lit as it is.
+const eye = makeEye(), eyeAt = new THREE.Vector3();
 let eyeProbe = null;
-function stepEye(dt, now) {
-  const kind = weather?.kind;
-  eyeProbe ??= makeProbe({ THREE, renderer, uniforms });
-  if (eye.step(dt, now, { on: ride.inside && realOn(), dark: uniforms.uNight.value > 0.5, soft: kind === 'rain' || kind === 'snow', probe: eyeProbe, p: camera.position })) syncDaylight();
+function stepEye(dt, now, dist = 0) {
+  const kind = weather?.kind, part = ride ? +ride.inside : THREE.MathUtils.clamp((520 - dist) / 400, 0, 1);
+  if (part > 0) eyeProbe ??= makeProbe({ THREE, renderer, uniforms });
+  if (ride) eyeAt.copy(camera.position); else { eyeAt.copy(controls.target); eyeAt.y = surfaceAt(eyeAt.x, eyeAt.z) + 1.5; }
+  if (eye.step(dt, now, { on: realOn() && !playing, dark: uniforms.uNight.value > 0.5, soft: kind === 'rain' || kind === 'snow', probe: eyeProbe, p: eyeAt, wide: ride ? 3 : Math.max(3, dist * 0.3), part })) { syncDaylight(); if (!ride) invalidate(120); }
 }
 // The light follows the sun's mode and the weather; both looks share uSun, only this one has colours by the hour.
 // The land and the water before the terrain is in: the drawing's paper by year, the city's own ground in the real look.
@@ -5794,6 +5796,7 @@ renderer.setAnimationLoop(now => {
   veg?.step(dueDt);       // the Sljeme cable car's cabins along the mapped line
   if (!ride) trams?.step(tramsShown());   // the trams: the timetable now, or ZET's live position where the feed has one
   if (last || due % 30 === 0) offerRide();
+  if (!ride) stepEye(dueDt, now, dist);
   stepLife(now);               // people and cars, on the pavements and streets round the eye
   facts?.setYear(uniforms.uYear.value);   // an event appears once the timeline reaches its year
   if (playing) {
@@ -5874,7 +5877,7 @@ window.__dbg = { get settled() { return settled; }, valuesOf,
   get monuments() { return monuments; }, pinMonument, setMonuments, scenePlayer, renderer, setReal, sunShadows, skyMap, get life() { return life; }, stepLife, get furniture() { return furniture; }, stepFurniture, stats, goHome, viewAt, pick, uniforms, camera, controls, setLayer, layers, pinCard, showCard, building, get attrTally() { return attrTally; }, setHideEst, setPhotoOnly, setPlaques, get plaquesOn() { return plaquesOn; }, setMetro, get metroOn() { return metroOn; }, get storyLayers() { return [...storyLayers]; }, metroLayer,
   get ferries() { return ferries; }, setBoats, get boatTip() { return boatTip.shown; }, get boatsOn() { return boatsOn; }, pinStation, plaqueGroup, get photoGids() { return photoGids; }, meshes, labelGroup, get labels() { return labels; }, flyTo, faceNorth, startPlay, questClick, startQuest, get quests() { return quests; },
   get trams() { return trams; }, get roads() { return roads; }, get tramTip() { return tramTip.shown; }, tramOver,
-  get riding() { return ride ? ride.trip : null; }, startRide, endRide, sitAt, get ride() { return ride; }, rideLook, stepRide, boarding, radio,
+  get riding() { return ride ? ride.trip : null; }, startRide, endRide, sitAt, get ride() { return ride; }, rideLook, stepRide, stepEye, boarding, radio,
   surfaceAt, setRelief, chooseRelief, get relief() { return relief; }, terrain: () => ({ state: terrainState, source: TERRAIN?.source, relief: uRelief.value, cutK: uCutK.value, chunks: chunkMeshes.length }),
   get timelineLabels() { return placedLabels; }, get pinned() { return pinnedGid; }, districtOf,
   get forced() { return forcedGid; }, force, scene, highlight: () => highlight.state(),
