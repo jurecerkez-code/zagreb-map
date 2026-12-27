@@ -64,6 +64,7 @@ import { makeNorth } from './north.js';
 import { makeOpening, viewBetween, OPENING } from './opening.js';
 import { poolKerbs } from './pools.js';
 import { shed, sizesOf, valuesOf } from './shed.js';
+import { drawGraded, viewFrom, horizonFrom } from './graded.js';
 import { sightToGround } from './sight.js';
 import { steady } from './net.js';
 import { curtain } from './curtain.js';
@@ -789,6 +790,7 @@ const uniforms = {
   uPalette: { value: periods.map(p => col(p.color)) },
   uMask: { value: periods.map(() => 1) },
   uNow: { value: 0 },                              // seconds, for tiles dropping in as they load
+  uRoofless: { value: 0 },                         // 1 while the houses are looked at from above: without the roofs on posts
   uPlaying: { value: 0 },                          // while the film plays buildings fall into place (web/fall.js)
   uRise: { value: 0.01 },
   uLayerAt: { value: -10 },                        // seconds; when a context layer opened, its buildings rise                          // years a building's entrance spans; only the film widens it
@@ -966,7 +968,7 @@ const VERT = /* glsl */`
   in float bld;
   in float wall;         // half-signed length of this vertex's wall in decimetres: -L at its left end, +L at its right
   uniform sampler2D uAttr;
-  uniform float uYear, uYearFrom, uMode, uHover, uSelected, uForce, uBlind, uNow, uBorn, uPlaying, uRise, uLayerAt;
+  uniform float uYear, uYearFrom, uMode, uHover, uSelected, uForce, uBlind, uNow, uBorn, uPlaying, uRise, uLayerAt, uRoofless;
   uniform vec3 uPalette[${periods.length}];
   uniform float uMask[${periods.length}];
   uniform int uGroupBit[${MAX_GROUPS}];
@@ -1046,6 +1048,7 @@ const VERT = /* glsl */`
       gone = gone || any(lessThan(min(abs(uGoneMore[0] - a.w), abs(uGoneMore[1] - a.w)), vec4(0.5)));       // and the station's and the hotel's
     #endif
     gone = gone || any(lessThan(abs(uGoneToo - a.w), vec3(0.5)));
+    if (uRoofless > 0.5 && texelFetch(uAttr, tc + ivec2(2, 0), 0).z > 4.5) gone = true;                    // one walks under it, and sees under it
     if (uReal > 0.5 && gone) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
     #ifdef FAINT
       // During a story (web/scene-player.js): only what the story's year hides (built later, or "Year unknown"), at
@@ -1740,6 +1743,30 @@ function dressTile(data, nB) {
   if (attrs) markStoreys(data, nB, gid => { const a = readAttrs(attrs, gid, config.attrStride); return a.fsrc === 0 ? a : null; }, ATTR_FLOATS);
 }
 const dressTiles = () => { for (const m of meshes) { const t = m.material.uniforms?.uAttr?.value; if (t && m.userData.nB) { dressTile(t.image.data, m.userData.nB); t.needsUpdate = true; } } invalidate(300); };
+// What of a tile a camera needs (web/graded.js), worked out once a pass. Two pixels are the least a triangle has to cover;
+// the maps of the shadows and of the sky over the streets keep nearly all. For an eye among the houses, those round it hide
+// the town: how high they stand is read from the picture of the roofs that keeps the people out of them (web/street.js),
+// as long as the city is still as it was then (cityNow).
+const tileViews = new WeakMap(), viewM = new THREE.Matrix4(), viewSize = new THREE.Vector2();
+const FEWEST = Number(QUERY.get('fewest') ?? 2);
+const cityNow = () => ['uYear', 'uForce', 'uMode', 'uRelief', 'uHideEst', 'uShowUnknown', 'uPlaying', 'uCutK'].map(k => uniforms[k].value).join() + uniforms.uMask.value.join('');
+let horizon = null;                                  // { x, y, z, solid, rays }: where it was read, and from which picture
+function horizonHere(x, y, z) {
+  const solid = life?.solid;
+  if (!FEWEST || !solid?.ready || solid.how !== cityNow() || y - surfaceAt(x, z) > 40) return null;
+  if (!horizon || horizon.solid !== solid.taken || Math.hypot(horizon.x - x, horizon.y - y, horizon.z - z) > 0.75) horizon = { x, y, z, solid: solid.taken, rays: horizonFrom(solid.top, x, y, z, 280) };
+  return horizon.rays;
+}
+function tileView(r, cam) {
+  const pass = r.info.render.frame, known = tileViews.get(cam);
+  if (known?.pass === pass) return known;
+  const e = cam.projectionMatrix.elements, target = r.getRenderTarget(), flat = e[11] === 0, [x, y, z] = cam.matrixWorld.elements.slice(12);
+  const view = viewFrom(viewM.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse).elements, [x, y, z], e[5], target ? target.height : r.getDrawingBufferSize(viewSize).y, flat);
+  view.pass = pass; view.relief = uniforms.uRelief.value; view.lift = uniforms.uPlaying.value > 0.5 ? 440 : 0;
+  view.limit = flat ? FEWEST / 8 : FEWEST; view.horizon = cam === camera ? horizonHere(x, y, z) : null;
+  tileViews.set(cam, view);
+  return view;
+}
 function addTile(m) {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(m.pos, 3));
@@ -1767,6 +1794,7 @@ function addTile(m) {
   arrive(1300);     // the tile's drop-in weighs in at about a second: frames until the dust settles (#23)
   mesh.scale.setScalar(0.1);
   mesh.position.set(m.origin[0], 0, m.origin[1]);
+  if (m.grade) drawGraded(mesh, g, m.grade, m.origin, m.idx.BYTES_PER_ELEMENT, tileView);
   if (m.flatIdx) {
     // Issue #32: the v2 tile carries the near roof and the v1 flat roof. The far switch keeps the same vertices and
     // materials and swaps only the index list, so a pitched roof disappears below a pixel without a second texture.
@@ -1782,6 +1810,7 @@ function addTile(m) {
     flat.layers.enable(STILL_LAYER); flat.layers.enable(HOUSE_LAYER); flat.layers.enable(SOLID_LAYER);
     flat.scale.setScalar(0.1);
     flat.position.copy(mesh.position);
+    if (m.flatGrade) drawGraded(flat, fg, m.flatGrade, m.origin, m.flatIdx.BYTES_PER_ELEMENT, tileView);
     flat.visible = false;
     scene.add(flat);
     mesh.userData.flat = flat;
@@ -5340,7 +5369,7 @@ function stepLife(now) {
     // Who may drive where (pipeline/s23_traffic_rules.py). Without it the cars take every street both ways.
     const rules = STREETS ? fetchGz(`${STREETS}rules.bin.gz`).then(b => new Uint8Array(b)).catch(e => (optional('The traffic rules')(e), null)) : null;
     Promise.resolve(rules).then(rules => makeStreet({ THREE, renderer, scene, uniforms, surfaceAt, ways: roads.ways, pts: roads.points, rules, trams: () => trams,
-      before: tilesAsDepth, after: tilesAsDrawn, small: phone.matches, raised: (x, z) => furniture?.raised(x, z) ?? 0, things: () => standing(monuments?.list),
+      before() { tilesAsDepth(); uniforms.uRoofless.value = 1; }, after() { tilesAsDrawn(); uniforms.uRoofless.value = 0; }, how: cityNow, small: phone.matches, raised: (x, z) => furniture?.raised(x, z) ?? 0, things: () => standing(monuments?.list),
       hour: () => shownHour(sunMode, sunMode === 'live' ? sunState.when : new Date()) }))
       .then(async l => { await compiled(l.group); life = l; arrive(300); }).catch(optional('The life in the streets'));
   }

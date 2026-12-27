@@ -10,7 +10,8 @@ import { MOVER_LAYER } from './real.js';
 
 export const SOLID_LAYER = 7;
 // ---------- where the houses stand: the city's roofs from straight above, read back once a window ----------
-function makeSolid({ THREE, renderer, scene, before, after, surfaceAt, size = 768 }) {
+// how(): what the city looked like then, to be asked for with the picture.
+function makeSolid({ THREE, renderer, scene, before, after, surfaceAt, how = () => '', size = 768 }) {
   const rt = new THREE.WebGLRenderTarget(size, size, { depthBuffer: true, generateMipmaps: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
   rt.depthTexture = new THREE.DepthTexture(size, size, THREE.UnsignedIntType);
   const out = new THREE.WebGLRenderTarget(size, size, { depthBuffer: false, generateMipmaps: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
@@ -23,8 +24,16 @@ function makeSolid({ THREE, renderer, scene, before, after, surfaceAt, size = 76
   quad.frustumCulled = false;
   flat.add(quad);
   let at = null, grid = null, busy = false;
+  const heightAt = (x, z) => {
+    const i = Math.floor((x - at.x + at.r) / (2 * at.r) * size), j = Math.floor((at.z + at.r - z) / (2 * at.r) * size);
+    if (i < 0 || j < 0 || i >= size || j >= size) return -Infinity;
+    const k = (j * size + i) * 4, d = (grid[k] * 256 + grid[k + 1]) / 65535;
+    return d > 0.9995 ? -Infinity : TOP - d * FAR;
+  };
   return {
-    get ready() { return !!grid; },
+    get ready() { return !!grid; }, get how() { return at?.how; }, get taken() { return at; },
+    // How high a house at (x, z) reaches, as y; -Infinity where there is none and outside the picture.
+    top: heightAt,
     async look(x, z, r) {
       if (busy) return false;
       busy = true;
@@ -33,6 +42,7 @@ function makeSolid({ THREE, renderer, scene, before, after, surfaceAt, size = 76
       cam.updateMatrixWorld(); cam.updateProjectionMatrix();
       const old = renderer.getRenderTarget(), alpha = renderer.getClearAlpha(), tone = renderer.toneMapping;
       renderer.getClearColor(clear);
+      const now = how();
       before();
       try {
         renderer.setRenderTarget(rt); renderer.clear(true, true, false); renderer.render(scene, cam);
@@ -43,16 +53,13 @@ function makeSolid({ THREE, renderer, scene, before, after, surfaceAt, size = 76
       renderer.setRenderTarget(old); renderer.setClearColor(clear, alpha);
       const px = new Uint8Array(size * size * 4);
       try { await renderer.readRenderTargetPixelsAsync(out, 0, 0, size, size, px); } finally { busy = false; }
-      grid = px; at = { x, z, r };
+      grid = px; at = { x, z, r, how: now };
       return true;
     },
     // Metres of house over the ground at (x, z); 0 on the open street or outside the picture.
     over(x, z) {
-      if (!grid) return 0;
-      const i = Math.floor((x - at.x + at.r) / (2 * at.r) * size), j = Math.floor((at.z + at.r - z) / (2 * at.r) * size);
-      if (i < 0 || j < 0 || i >= size || j >= size) return 0;
-      const k = (j * size + i) * 4, d = (grid[k] * 256 + grid[k + 1]) / 65535;
-      return d > 0.9995 ? 0 : Math.max(0, TOP - d * FAR - surfaceAt(x, z));
+      const y = grid ? heightAt(x, z) : -Infinity;
+      return y > -Infinity ? Math.max(0, y - surfaceAt(x, z)) : 0;
     },
   };
 }
@@ -81,7 +88,7 @@ export function atStrap({ s, x, y }, turn, grip, size = 1) {
 }
 export const SEAT_TOP = 0.86, FLOOR = 0.35;
 
-export async function makeStreet({ THREE, renderer, scene, uniforms, surfaceAt, ways, pts, rules = null, trams, before, after, small = false, models = 'models/', hour = () => 15, raised = () => 0, things }) {
+export async function makeStreet({ THREE, renderer, scene, uniforms, surfaceAt, ways, pts, rules = null, trams, before, after, how, small = false, models = 'models/', hour = () => 15, raised = () => 0, things }) {
   const [folk, garage] = await Promise.all([loadPeople(models), loadCars(models)]);
   const crowd = makeCrowd({ THREE, uniforms, data: folk, caps: small ? [10, 60, 260] : [20, 120, 520], cast: 130, layer: MOVER_LAYER });
   const fleet = makeFleet({ THREE, uniforms, data: garage, caps: small ? [7, 30, 240] : [12, 60, 440], cast: 170, layer: MOVER_LAYER });
@@ -89,7 +96,7 @@ export async function makeStreet({ THREE, renderer, scene, uniforms, surfaceAt, 
   group.name = 'street';
   const wires = makeWires({ THREE, uniforms });
   group.add(crowd.group, fleet.group, wires.group);
-  const solid = makeSolid({ THREE, renderer, scene, before, after, surfaceAt });
+  const solid = makeSolid({ THREE, renderer, scene, before, after, surfaceAt, how });
   // The dark under a car and round a pair of shoes: without it everything floats.
   const BLOBS = 700, blobGeo = new THREE.InstancedBufferGeometry();
   blobGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, 0, -1, 1, 0, -1, 1, 0, 1, -1, 0, 1]), 3));
@@ -204,7 +211,7 @@ export async function makeStreet({ THREE, renderer, scene, uniforms, surfaceAt, 
     return out;
   }
 
-  let looking = false;
+  let looking = false, city = '', since = 0;             // what the city looks like (how), and since when
   return {
     group, crowd, fleet, cars, people, solid, wires, life,
     get parked() { return life.parked; }, get stops() { return life.stops; }, get graph() { return life.graph; }, want: life.count,
@@ -219,7 +226,10 @@ export async function makeStreet({ THREE, renderer, scene, uniforms, surfaceAt, 
       const dt = last ? Math.min(0.12, Math.max(0, (now - last) / 1000)) : 0.016;
       last = now;
       life.step(at, dt);
-      if (!looking && (!solidAt || Math.hypot(at.x - solidAt.x, at.z - solidAt.z) > 70)) {
+      const is = how?.() ?? '';
+      if (is !== city) { city = is; since = now; }
+      // The picture of the houses is taken anew further on, and when others stand there: a year chosen, a period alone.
+      if (!looking && (!solidAt || Math.hypot(at.x - solidAt.x, at.z - solidAt.z) > 70 || solid.how !== city && now - since > 700)) {
         looking = true;
         const a = { x: at.x, z: at.z };
         solid.look(a.x, a.z, R).then(() => { solidAt = a; looking = false; life.housed(); hang(); }, () => { looking = false; });

@@ -2,6 +2,7 @@
 import { ShapeUtils, Vector2 } from './vendor/three.core.js';
 import { parse, ATTR_FLOATS } from './tile.js';
 import { AWNING, CANOPY, Extra, notchOf, cutWall, mouthsOf, passages, openRoof, readStreets } from './openings.js';
+import { graded } from './graded.js';
 
 // In decimetres a 500 m block's winding sum can pass 2^31 — always use float doubles here.
 const shoelace2 = (xz, s, e) => {
@@ -108,7 +109,7 @@ function writeAttrs(t, pos, bld, idx, top, streets) {
     if (open) attr.set([open.cloth ? AWNING : CANOPY, open.paint], b * ATTR_FLOATS + 10);
     gMin = Math.min(gMin, t.ground[b]); gMax = Math.max(gMax, t.ground[b]);
   }
-  return { pos, bld, idx, attr, origin: t.origin, nB: t.nB, gMin: t.nB ? gMin : 0, gMax: t.nB ? gMax : 0, top };
+  return { pos, bld, idx, attr, origin: t.origin, nB: t.nB, ground: t.ground, gMin: t.nB ? gMin : 0, gMax: t.nB ? gMax : 0, top };
 }
 
 function buildV1(t, streets) {
@@ -733,6 +734,8 @@ self.onmessage = ({ data: { buf, id, streets } }) => {
   m.pos = tight(m.pos); m.bld = tight(m.bld); m.wall = tight(m.wall);
   m.idx = narrow.from(m.idx);
   if (m.flatIdx) m.flatIdx = narrow.from(m.flatIdx);
+  m.grade = graded(m.pos, m.bld, m.idx, m.ground);
+  if (m.flatIdx) m.flatGrade = graded(m.pos, m.bld, m.flatIdx, m.ground);
   const transfer = [m.pos.buffer, m.bld.buffer, m.wall.buffer, m.idx.buffer, m.attr.buffer];
   if (m.flatIdx) transfer.push(m.flatIdx.buffer);
   self.postMessage({ id, ...m }, transfer);
