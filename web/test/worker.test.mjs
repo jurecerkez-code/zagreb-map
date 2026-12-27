@@ -4,10 +4,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { parse, ATTR_FLOATS } from '../tile.js';
 
-let build;
+let build, sewn;
 before(async () => {
   globalThis.self ??= {}; // worker.js sets self.onmessage when it loads
-  ({ build } = await import('../worker.js'));
+  ({ build, sewn } = await import('../worker.js'));
 });
 
 const fixture = () => {
@@ -174,4 +174,64 @@ test('a kiosk the pipeline cut out at 8 m where the model has it already is not 
   assert.equal(drawnTop(build(two(3, 8.4))), 84);
   const apart = two(3, 8); apart.xz = Int16Array.from([...square(0, 0, 70), ...square(200, 0, 72)]);
   assert.equal(drawnTop(build(apart)), 80);
+});
+
+// The open edges of a roof: those with a triangle on one side only.
+const openEdges = ({ rtri }) => {
+  const n = new Map();
+  for (let i = 0; i < rtri.length; i += 3) for (let k = 0; k < 3; k++) {
+    const e = [rtri[i + k], rtri[i + (k + 1) % 3]].sort((a, b) => a - b).join();
+    n.set(e, (n.get(e) ?? 0) + 1);
+  }
+  return [...n].filter(([, c]) => c === 1).length;
+};
+const roofOf = tris => {                                       // wound as the tiles are, every triangle with its own corners
+  const out = { rxz: [], ry: [], rtri: [] };
+  for (const t of tris) {
+    const [a, b, c] = t, turned = (b[0] - a[0]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[0] - a[0]) > 0;
+    for (const p of turned ? [a, c, b] : t) { out.rtri.push(out.ry.length); out.rxz.push(p[0], p[2]); out.ry.push(p[1]); }
+  }
+  return { rxz: Int16Array.from(out.rxz), ry: Uint16Array.from(out.ry), rtri: Uint16Array.from(out.rtri) };
+};
+// A round tower's cone, 12 sides, its foot at 100 dm and 50 dm out, cut off at 20 dm from the middle where it is 160 high.
+const cone = (skip = () => false) => {
+  const at = (k, r, y) => { const a = 2 * Math.PI * k / 12; return [Math.round(200 + r * Math.cos(a)), y, Math.round(200 + r * Math.sin(a))]; };
+  return Array.from({ length: 12 }, (_, k) => [
+    [at(k, 50, 100), at(k + 1, 50, 100), at(k + 1, 20, 160)], [at(k, 50, 100), at(k + 1, 20, 160), at(k, 20, 160)],
+  ]).flat().filter((_, i) => !skip(i));
+};
+
+test('a cone that lost its tip gets it back, as steep as the rest', () => {
+  const cut = roofOf(cone()), whole = sewn(cut, () => true);
+  assert.equal(whole.ry.length, cut.ry.length + 1);
+  const tip = whole.ry.length - 1;
+  assert.ok(Math.abs(whole.ry[tip] - 200) <= 4, `the tip at ${whole.ry[tip]}`);
+  assert.ok(Math.hypot(whole.rxz[2 * tip] - 200, whole.rxz[2 * tip + 1] - 200) < 2);
+  assert.equal(openEdges(whole), 12);                          // the eave, and nothing else
+});
+
+test('a yard in the outline stays a yard', () => {
+  const cut = roofOf(cone()), yard = (x, z) => Math.hypot(x - 200, z - 200) > 19;
+  assert.equal(sewn(cut, yard).ry.length, cut.ry.length);
+  assert.equal(openEdges(sewn(cut, yard)), 24);
+});
+
+test('the thin triangle a slope lost is put back', () => {
+  // two slopes side by side whose points along the shared edge do not match, a sliver between them missing
+  const roof = roofOf([[[0, 100, 0], [100, 100, 0], [100, 130, 60]], [[0, 100, 0], [98, 131, 64], [0, 150, 100]], [[98, 131, 64], [100, 150, 100], [0, 150, 100]]]);
+  const whole = sewn(roof, () => true);
+  assert.equal(whole.rtri.length / 3, 4);
+  assert.equal(openEdges(whole), 6);                           // the way round: no edge is open within
+});
+
+test('one slope a hand above the next is tiled down to it, with no wall between', () => {
+  // the ridge's two sides, the southern one lying 5 dm lower along the ridge
+  const t = pitched(NONE, [5]);
+  t.roofs = [roofOf([[[0, 60, 0], [200, 60, 0], [200, 90, 50]], [[0, 60, 0], [200, 90, 50], [0, 90, 50]], [[0, 85, 50], [200, 85, 50], [200, 60, 100]], [[0, 85, 50], [200, 60, 100], [0, 60, 100]]])];
+  const m = build(t), walls = [];
+  for (let k = 0; k < m.idx.length; k += 3) {
+    const p = [0, 1, 2].map(o => [0, 1, 2].map(c => m.pos[3 * m.idx[k + o] + c]));
+    if (p.every(q => Math.abs(q[2] - 50) < 5) && Math.max(...p.map(q => q[1])) === 90) walls.push(Math.min(...p.map(q => q[1])));
+  }
+  assert.ok(walls.length && walls.every(y => y > 80), `down to ${walls}`);
 });

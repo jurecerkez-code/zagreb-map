@@ -191,28 +191,258 @@ export function withoutLid(roof, foot, slip = -1) {
   return { rxz, ry, rtri: tri };
 }
 
+// How often each edge a > b of a roof is left over, in a square of its corners: a Map was half of this worker's time. One
+// square serves every roof it is large enough for, and whoever writes in it wipes it again.
+const EDGES = new Int8Array(1 << 20);
+const edgeSquare = n => (n * n <= EDGES.length ? EDGES : new Int8Array(n * n));
+
+// A roof as one skin. The city's model comes in faces, and the pipeline left out every triangle under 5 dm2: along a curve,
+// a round tower's cone or where a slope meets it, half of the thin ones are gone, and the slits between the rest had walls
+// hung in them. Points two decimetres apart become one, and a slit between two open edges that part from the same point
+// by a hand (GAP), or run side by side, is filled with what was there. What is still open, though the outline has no yard there
+// (`house(x, z)`: is this under its roof?), is closed below.
+const WELD = 2, GAP = 7, LARGEST = 6000;                       // decimetres; corners, a roof of more stays as it is
+export function sewn(roof, house = null) {
+  const { rxz, ry, rtri } = roof, n = ry.length;
+  if (n > LARGEST) return roof;
+  const same = new Int32Array(n), order = new Float64Array(n);
+  for (let i = 0; i < n; i++) order[i] = (rxz[2 * i] + 32768) * 65536 + i;
+  order.sort();
+  for (let k = 0; k < n; k++) {
+    const i = order[k] % 65536, x = rxz[2 * i], y = ry[i], z = rxz[2 * i + 1];
+    let near = Infinity;
+    same[i] = i;
+    for (let h = k - 1; h >= 0; h--) {
+      const o = order[h] % 65536, dx = x - rxz[2 * o];
+      if (dx > WELD) break;
+      const dy = Math.abs(y - ry[o]), dz = Math.abs(z - rxz[2 * o + 1]), d = dx + dy + dz;
+      if (same[o] === o && dy <= WELD && dz <= WELD && d < near) { near = d; same[i] = o; }
+    }
+  }
+  // The open edges, each with the roof on its right and nothing on its left, which is how the tiles wind every triangle
+  // (a thin one may look turned over once its corners are rounded: its winding still holds). Two triangles that meet run
+  // along their edge in opposite directions, and it is open no more.
+  const tri = [], open = edgeSquare(n), keys = [];
+  const run = (a, b) => { const back = b * n + a, k = a * n + b; if (open[back] > 0) open[back]--; else if (++open[k] === 1) keys.push(k); };
+  for (let i = 0; i < rtri.length; i += 3) {
+    const a = same[rtri[i]], b = same[rtri[i + 1]], c = same[rtri[i + 2]];
+    if (a === b || b === c || c === a) continue;
+    tri.push(a, b, c);
+    run(a, b); run(b, c); run(c, a);
+  }
+  const far = (p, q) => { const x = rxz[2 * p] - rxz[2 * q], y = ry[p] - ry[q], z = rxz[2 * p + 1] - rxz[2 * q + 1]; return Math.sqrt(x * x + y * y + z * z); };
+  // Filling one slit may leave the next: a few rounds, until there is none.
+  const first = new Int32Array(n);
+  for (let round = 0; round < 4; round++) {
+    const edges = keys.length, after = new Int32Array(edges), before = tri.length;
+    first.fill(-1);
+    for (let e = 0; e < edges; e++) if (open[keys[e]] > 0) { const a = Math.floor(keys[e] / n); after[e] = first[a]; first[a] = e; }
+    for (let e = 0; e < edges; e++) {
+      if (open[keys[e]] <= 0) continue;
+      const v = keys[e] % n, p = (keys[e] - v) / n;
+      let best = -1, gap = GAP;
+      for (let f = first[v]; f >= 0; f = after[f]) {
+        if (open[keys[f]] <= 0) continue;
+        const q = keys[f] % n;
+        if (q === p) continue;
+        const d = far(p, q);
+        if (d < gap && Math.min(far(v, p), far(v, q)) > 2 * d) { gap = d; best = q; }
+      }
+      if (best < 0) continue;
+      tri.push(p, v, best);
+      open[keys[e]]--; open[v * n + best]--; run(p, best);
+    }
+    if (tri.length === before) break;
+  }
+  // A slit open at both ends: a > b on its one side, c > d back along the other.
+  const long = [];
+  for (const k of keys) if (open[k] > 0) { const b = k % n; if (far((k - b) / n, b) >= 10) long.push(k); }
+  if (long.length > 16) {
+    // By how far east they end: only a few are near.
+    const m = long.length, sorted = new Float64Array(m), from = new Int32Array(m), to = new Int32Array(m), east = new Int32Array(m);
+    for (let e = 0; e < m; e++) sorted[e] = (rxz[2 * (long[e] % n)] + 32768) * 65536 + e;
+    sorted.sort();
+    for (let e = 0; e < m; e++) { const k = long[sorted[e] % 65536]; to[e] = k % n; from[e] = (k - to[e]) / n; east[e] = rxz[2 * to[e]]; }
+    for (let e = 0; e < m; e++) {
+      const a = from[e], b = to[e], x = rxz[2 * a];
+      if (open[a * n + b] <= 0) continue;
+      let gap = Math.min(2 * GAP, far(a, b) / 3), best = -1, lo = 0, hi = m;
+      while (lo < hi) { const mid = (lo + hi) >> 1; if (east[mid] < x - gap) lo = mid + 1; else hi = mid; }
+      for (let f = lo; f < m && east[f] <= x + gap; f++) {
+        if (f === e || a === to[f] || b === from[f] || open[from[f] * n + to[f]] <= 0) continue;
+        const wide = Math.max(far(a, to[f]), far(b, from[f]));
+        if (wide < gap) { gap = wide; best = f; }
+      }
+      if (best < 0) continue;
+      const c = from[best], d = to[best];
+      tri.push(a, b, c, a, c, d);
+      open[a * n + b]--; open[c * n + d]--; run(a, d); run(c, b);
+    }
+  }
+  const out = [];                                              // from, to, from, to
+  for (const k of keys) for (; open[k] > 0; open[k]--) out.push(Math.floor(k / n), k % n);
+  return house && out.length ? capped(rxz, ry, tri, out, house) : { rxz, ry, rtri: new Uint16Array(tri) };
+}
+// The holes left in a roof with these open edges: walked round, the hole on the left, and closed ear by ear, the shortest
+// bridge first. A crack where a point of one slope lies along the edge of the next is such a hole too, but with no width.
+const MOUTH = 40, WIDE = 10000;                                // decimetres, and dm2: a larger one is not a flaw but a gap
+function capped(rxz, ry, tri, open, house) {
+  const n = ry.length, tips = [], whole = { rxz, rtri: new Uint16Array(tri) };
+  const cross = (a, b, c) => (rxz[2 * b] - rxz[2 * a]) * (rxz[2 * c + 1] - rxz[2 * a + 1]) - (rxz[2 * b + 1] - rxz[2 * a + 1]) * (rxz[2 * c] - rxz[2 * a]);
+  const flat = (a, b) => { const x = rxz[2 * a] - rxz[2 * b], z = rxz[2 * a + 1] - rxz[2 * b + 1]; return Math.sqrt(x * x + z * z); };
+  const first = new Int32Array(n).fill(-1), after = new Int32Array(open.length / 2);
+  for (let e = 0; e < after.length; e++) { after[e] = first[open[2 * e]]; first[open[2 * e]] = e; }
+  // The loops: at each point on to the open edge next round from the one come by.
+  const loops = [], angle = (a, b) => Math.atan2(rxz[2 * b + 1] - rxz[2 * a + 1], rxz[2 * b] - rxz[2 * a]);
+  const at = new Int32Array(n).fill(-1);
+  for (let e = 0; e < after.length; e++) while (first[open[2 * e]] >= 0) {
+    const start = open[2 * e], path = [start];
+    at[start] = 0;
+    let u = start, v = open[2 * first[start] + 1];
+    first[start] = after[first[start]];
+    for (;;) {
+      if (at[v] >= 0) {                                        // back where the walk has been: a loop of its own
+        const loop = path.splice(at[v] + 1);
+        for (const p of loop) at[p] = -1;
+        loop.push(v);
+        if (loop.length > 2) loops.push(loop);
+      } else { at[v] = path.length; path.push(v); }
+      let best = first[v], prev = -1;
+      if (best < 0) break;
+      if (after[best] >= 0) {
+        const back = angle(v, u);
+        let least = Infinity;
+        for (let f = first[v], h = -1; f >= 0; h = f, f = after[f]) {
+          const turn = (back - angle(v, open[2 * f + 1]) + 4 * Math.PI) % (2 * Math.PI) || 2 * Math.PI;
+          if (turn < least) { least = turn; best = f; prev = h; }
+        }
+      }
+      if (prev < 0) first[v] = after[best]; else after[prev] = after[best];
+      u = v; v = open[2 * best + 1];
+    }
+    for (const p of path) at[p] = -1;
+  }
+  const area = l => { let a = 0; for (let i = 1; i < l.length - 1; i++) a += cross(l[0], l[i], l[i + 1]); return a / 2; };
+  const holes = [];
+  for (const l of loops) {
+    const a = area(l), n = l.length;
+    if (a > -20) { if (a < WIDE) holes.push(l); continue; }
+    // The way round the roof itself. Where it runs into a slit and comes out again beside where it went in, that is a hole.
+    if (n <= 24) continue;
+    const xs = new Int32Array(2 * n), zs = new Int32Array(2 * n), way = new Float64Array(2 * n);   // twice round
+    for (let i = 0; i < 2 * n; i++) { xs[i] = rxz[2 * l[i % n]]; zs[i] = rxz[2 * l[i % n] + 1]; if (i) way[i] = way[i - 1] + Math.sqrt((xs[i] - xs[i - 1]) ** 2 + (zs[i] - zs[i - 1]) ** 2); }
+    for (let i = 0; i < n; i++) {
+      let best = 0, gap = MOUTH;
+      for (let k = 3, most = Math.min(n - 3, 400); k < most; k++) {
+        const dx = xs[i + k] - xs[i], dz = zs[i + k] - zs[i];
+        if (dx >= gap || dx <= -gap || dz >= gap || dz <= -gap) continue;
+        const d = Math.sqrt(dx * dx + dz * dz);
+        if (d < gap && way[i + k] - way[i] > 4 * d && Math.abs(ry[l[i]] - ry[l[(i + k) % n]]) < 25 && house(xs[i] + dx / 2, zs[i] + dz / 2)) { gap = d; best = k; }
+      }
+      if (!best) continue;
+      const cut = Array.from({ length: best + 1 }, (_, k) => l[(i + k) % n]), a = area(cut);
+      if (a > 0 && a < WIDE) { holes.push(cut); i += best; }
+    }
+  }
+  const over = ids => {
+    let x = 0, z = 0;
+    for (const p of ids) { x += rxz[2 * p] / ids.length; z += rxz[2 * p + 1] / ids.length; }
+    return house(x, z) && !roofed(whole, x, z);
+  };
+  // How fast the roof climbs to the edge of a hole, half its triangles more and half less.
+  const climb = l => {
+    const on = new Set(l), all = [];
+    for (let i = 0; i < whole.rtri.length; i += 3) for (let k = 0; k < 3; k++) {
+      const a = tri[i + k], b = tri[i + (k + 1) % 3], c = tri[i + (k + 2) % 3];
+      if (!on.has(a) || !on.has(b) || on.has(c)) continue;
+      const off = Math.abs(cross(a, b, c)) / flat(a, b);
+      if (off > 5) all.push(((ry[a] + ry[b]) / 2 - ry[c]) / off);
+    }
+    return all.sort((a, b) => a - b)[all.length >> 1] ?? 0;
+  };
+  for (const l of holes) {
+    if (l.length > 400) continue;
+    const clip = most => {
+      for (let done = false; !done && l.length > 2; ) {
+        let best = -1, least = most;
+        done = true;
+        for (let i = 0; i < l.length; i++) {
+          const a = l[(i + l.length - 1) % l.length], b = l[i], c = l[(i + 1) % l.length], side = cross(a, b, c);
+          if (side < 0) continue;
+          const w = flat(a, c), d = Math.sqrt(w * w + (ry[a] - ry[c]) ** 2);
+          if (d >= least) continue;
+          // A crack; or thin whichever way it is looked at; or a piece of roof, not a wall, not over a lower roof. None over a yard.
+          const thin = Math.hypot(side, w * (ry[b] - ry[a]) - flat(a, b) * (ry[c] - ry[a])) < GAP * d;
+          if (!(thin && side < 2 * w) && !house((rxz[2 * a] + rxz[2 * b] + rxz[2 * c]) / 3, (rxz[2 * a + 1] + rxz[2 * b + 1] + rxz[2 * c + 1]) / 3)) continue;
+          if (!thin && (side < 0.6 * (Math.max(ry[a], ry[b], ry[c]) - Math.min(ry[a], ry[b], ry[c])) * d || !over([a, b, c]))) continue;
+          if (side && l.some(p => p !== a && p !== b && p !== c && cross(a, b, p) > 0 && cross(b, c, p) > 0 && cross(c, a, p) > 0)) continue;
+          best = i; least = d;
+        }
+        if (best >= 0) { tri.push(l[(best + l.length - 1) % l.length], l[best], l[(best + 1) % l.length]); l.splice(best, 1); done = false; }
+      }
+    };
+    // A round one that every side climbs to is where a cone's tip was: up it goes, as steeply as the cone. What else hangs
+    // on to it, a slit down the cone, goes first.
+    const slope = l.length > 6 && area(l) > 100 ? climb(l) : 0;
+    if (slope > 0.4) for (const most of [15, 20, 27, 36, 48]) {
+      clip(most);
+      const a = area(l);
+      let round = 0, low = Infinity, high = 0, x = 0, z = 0;
+      for (let i = 0; i < l.length; i++) { const p = l[i]; round += flat(p, l[(i + 1) % l.length]); low = Math.min(low, ry[p]); high = Math.max(high, ry[p]); x += rxz[2 * p] / l.length; z += rxz[2 * p + 1] / l.length; }
+      if (l.length < 7 || 4 * Math.PI * a < 0.8 * round * round || high - low > 10 || !over(l)) continue;
+      for (let i = 0; i < l.length; i++) tri.push(l[i], l[(i + 1) % l.length], n + tips.length / 3);
+      tips.push(Math.round(x), Math.round((low + high) / 2 + Math.min(slope, 3) * Math.sqrt(a / Math.PI)), Math.round(z));
+      l.length = 0;
+      break;
+    }
+    clip(Infinity);
+  }
+  if (tips.length) {
+    rxz = Int16Array.from([...rxz, ...tips.filter((_, i) => i % 3 !== 1)]);
+    ry = Uint16Array.from([...ry, ...tips.filter((_, i) => i % 3 === 1)]);
+  }
+  return { rxz, ry, rtri: new Uint16Array(tri) };
+}
+// Is a point of the tile (decimetres) under building b's own roof: inside its outline, and in none of its yards?
+export function houseAt(t, b) {
+  const p = t.partStart[b];
+  return (x, z) => {
+    let q = false;
+    for (let r = t.ringStart[p]; r < t.ringStart[p + 1]; r++) {
+      for (let i = t.vertStart[r], e = t.vertStart[r + 1], j = e - 1; i < e; j = i++) {
+        const xi = t.xz[2 * i], zi = t.xz[2 * i + 1], xj = t.xz[2 * j], zj = t.xz[2 * j + 1];
+        if ((zi > z) !== (zj > z) && x < (xj - xi) * (z - zi) / (zj - zi) + xi) q = !q;
+      }
+    }
+    return q;
+  };
+}
+
 const RIM = 6;              // numbers to an edge of a rim, laid flat: every wall of the city looks through its building's
 // The rim of a building's real roof, ax, ay, az, cx, cy, cz an edge, turned so that a wall hung from one (a and c at
 // its foot, then c and a on top) faces out. With every triangle turned to face up, two roof planes that meet run along
 // their shared edge in opposite directions and cancel; an edge left over has roof on one side only. A closed shell (a
 // roof modelled with its underside) folds at its rim, where both run the same way: that is an edge left over too.
 function roofRim({ rxz, ry, rtri }) {
-  const edges = new Map();
+  const size = ry.length, square = size <= LARGEST ? edgeSquare(size) : null, sums = square ?? new Map(), keys = [];
   for (let i = 0; i < rtri.length; i += 3) {
-    let [a, b, c] = [rtri[i], rtri[i + 1], rtri[i + 2]];
+    let a = rtri[i], b = rtri[i + 1], c = rtri[i + 2];
     const area = (rxz[2 * b + 1] - rxz[2 * a + 1]) * (rxz[2 * c] - rxz[2 * a]) - (rxz[2 * b] - rxz[2 * a]) * (rxz[2 * c + 1] - rxz[2 * a + 1]);
     if (!area) continue;                                       // an upright triangle has no side in plan
-    if (area < 0) [b, c] = [c, b];
-    for (const [p, q] of [[a, b], [b, c], [c, a]]) {
-      const key = p < q ? p * 65536 + q : q * 65536 + p;
-      edges.set(key, (edges.get(key) ?? 0) + (p < q ? 1 : -1));
+    if (area < 0) { const d = b; b = c; c = d; }
+    for (let k = 0; k < 3; k++) {
+      const p = k === 0 ? a : k === 1 ? b : c, q = k === 0 ? b : k === 1 ? c : a, key = p < q ? p * size + q : q * size + p, one = p < q ? 1 : -1;
+      if (square) { if (!square[key]) keys.push(key); square[key] += one; }
+      else { if (!sums.has(key)) keys.push(key); sums.set(key, (sums.get(key) ?? 0) + one); }
     }
   }
   let n = 0;
-  const rim = new Float64Array(edges.size * RIM);
-  for (const [key, net] of edges) {
+  const rim = new Float64Array(keys.length * RIM);
+  for (const key of keys) {
+    const net = square ? square[key] : sums.get(key);
     if (!net) continue;
-    const lo = Math.floor(key / 65536), hi = key % 65536, p = net > 0 ? lo : hi, q = net > 0 ? hi : lo;
+    if (square) square[key] = 0; else sums.set(key, 0);
+    const lo = Math.floor(key / size), hi = key % size, p = net > 0 ? lo : hi, q = net > 0 ? hi : lo;
     rim[n] = rxz[2 * p]; rim[n + 1] = ry[p]; rim[n + 2] = rxz[2 * p + 1];
     rim[n + 3] = rxz[2 * q]; rim[n + 4] = ry[q]; rim[n + 5] = rxz[2 * q + 1];
     n += RIM;
@@ -272,7 +502,33 @@ function roofed({ rxz, rtri }, x, z) {
   return false;
 }
 
+// Where each triangle of a roof lies in plan: least and most x, least and most z.
+function boxes({ rxz, rtri }) {
+  const out = new Int16Array(rtri.length / 3 * 4);
+  for (let i = 0, o = 0; i < rtri.length; i += 3, o += 4) {
+    const a = 2 * rtri[i], b = 2 * rtri[i + 1], c = 2 * rtri[i + 2];
+    out[o] = Math.min(rxz[a], rxz[b], rxz[c]); out[o + 1] = Math.max(rxz[a], rxz[b], rxz[c]);
+    out[o + 2] = Math.min(rxz[a + 1], rxz[b + 1], rxz[c + 1]); out[o + 3] = Math.max(rxz[a + 1], rxz[b + 1], rxz[c + 1]);
+  }
+  return out;
+}
+// The roof's height over (x, z), the highest between `least` and `most`; -1 where there is none.
+function roofAt({ rxz, ry, rtri }, box, x, z, least, most) {
+  let high = -1;
+  for (let o = 0; o < box.length; o += 4) {
+    if (x < box[o] || x > box[o + 1] || z < box[o + 2] || z > box[o + 3]) continue;
+    const i = o / 4 * 3, a = rtri[i], b = rtri[i + 1], c = rtri[i + 2];
+    const ax = rxz[2 * a] - x, bx = rxz[2 * b] - x, cx = rxz[2 * c] - x, az = rxz[2 * a + 1] - z, bz = rxz[2 * b + 1] - z, cz = rxz[2 * c + 1] - z;
+    const p = bx * cz - bz * cx, q = cx * az - cz * ax, r = ax * bz - az * bx, all = p + q + r;
+    if (!all || p * all < 0 || q * all < 0 || r * all < 0) continue;
+    const y = (p * ry[a] + q * ry[b] + r * ry[c]) / all;
+    if (y > high && y >= least && y <= most) high = y;
+  }
+  return high;
+}
+
 const SLIVER = 3;           // decimetres
+const LAP = 12;             // decimetres: a lower step than this between two slopes is roofed over, not walled
 
 // How high the walls already drawn stand along the whole edge from a to c (within 4 dm of it): -1 where any of three
 // points on it has none.
@@ -304,7 +560,7 @@ function buildV2(t) {
   }
   for (let b = 0; b < t.nB; b++) {
     if (!t.roofs[b]) continue;
-    const r = roofs[b] = withoutLid(t.roofs[b], footprint(t, b), SLIP_DM - t.ground[b]);
+    const r = roofs[b] = sewn(withoutLid(t.roofs[b], footprint(t, b), SLIP_DM - t.ground[b]), houseAt(t, b));
     extraVerts += r.rxz.length / 2;
     extraIdx += r.rtri.length;
     rims[b] = roofRim(r);
@@ -379,15 +635,30 @@ function buildV2(t) {
       const t0 = start + real.rtri[i], t1 = start + real.rtri[i + 1], t2 = start + real.rtri[i + 2], up = climbs(pos, t0, t1, t2);
       idx[k++] = t0; idx[k++] = up ? t1 : t2; idx[k++] = up ? t2 : t1;
     }
-    const body = Math.round(t.height[t.partStart[b]] * 10);
+    const body = Math.round(t.height[t.partStart[b]] * 10), house = houseAt(t, b), box = boxes(real);
     for (let i = 0; i < rim.length; i += RIM) {
       const ax = rim[i], ay = rim[i + 1], az = rim[i + 2], cx = rim[i + 3], cy = rim[i + 4], cz = rim[i + 5];
       if (Math.max(ay, cy) > body + 3) {
         if (reach(walls, ax, az, cx, cz) >= Math.min(ay, cy) - 3) continue;      // a part's own wall reaches it
+        const L = wallLength(ax, az, cx, cz), nx = (az - cz) / L, nz = (cx - ax) / L;
+        const beside = (f, y) => {
+          const x = ax + (cx - ax) * f + 2 * nx, z = az + (cz - az) * f + 2 * nz;
+          return house(x, z) ? roofAt(real, box, x, z, y - LAP, y + 2) : -1;
+        };
+        const ha = beside(0.1, ay), hc = ha < 0 ? -1 : beside(0.9, cy);
+        if (hc >= 0) {
+          // One slope of the same roof passes a hand above the next: the step between them is tiled like both.
+          point(pos, v, Math.round(ax + 3 * nx), Math.max(0, Math.round(Math.min(ay, ha) - 1)), Math.round(az + 3 * nz));
+          point(pos, v + 1, Math.round(cx + 3 * nx), Math.max(0, Math.round(Math.min(cy, hc) - 1)), Math.round(cz + 3 * nz));
+          point(pos, v + 2, cx, cy, cz); point(pos, v + 3, ax, ay, az);
+          bld.fill(b, v, v + 4);
+          quad(idx, k, v);
+          v += 4; k += 6;
+          continue;
+        }
         // A rim above the walls: a tower's storeys over a lower roof, a gable, a raised eave. A wall hangs from it to
         // the height the footprint's walls reach; without it the upper roof floated over the street.
         point(pos, v, ax, Math.min(ay, body), az); point(pos, v + 1, cx, Math.min(cy, body), cz); point(pos, v + 2, cx, cy, cz); point(pos, v + 3, ax, ay, az);
-        const L = wallLength(ax, az, cx, cz);
         if (Math.abs(ay - cy) < 0.12 * L) runs(wall, v, L);   // near level: a storey, with windows
         bld.fill(b, v, v + 4);
         quad(idx, k, v);

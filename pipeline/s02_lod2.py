@@ -315,7 +315,8 @@ def main(argv: list[str] | None = None) -> None:
         starts, tstarts = [0], [0]
         xz, y, tri = [], [], []
         for _, r in roof_rows:
-            xz.append(np.asarray(r["xz"], np.float32))
+            # Eastings and northings in full: a float32 holds a northing of five million metres to half a metre only.
+            xz.append(np.asarray(r["xz"], np.float64))
             y.append(np.asarray(r["y"], np.float32))
             tri.append(np.asarray(r["tri"], np.int32) + starts[-1])
             starts.append(starts[-1] + len(r["xz"]))
