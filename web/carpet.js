@@ -19,7 +19,7 @@ export const GAUGE = 1.0;         // Zagreb's trams run on metre gauge
 export const RANGE = { road: 4, walk: 12, rail: 2, paint: 1 };   // metres one channel spans
 const CELL = 200, FLOATS = 8;
 const KIND = { road: 0, walk: 1, rail: 2, dash: 3, zebra: 4 };
-const LAWN = 0.25;               // the paint channel's value on a lawn: any paint is over it
+const LAWN = 0.25, WOODS = 0.12;  // the paint channel's value on a lawn and in a wood: any paint is over it
 const DRIVE = 3;                  // metres: a way in to a yard or a garage lies level with the pavement it crosses, with no kerbs of its own
 
 // The mapped ways and tracks newer than they are ([x, z, …] each), as one set of ways and points.
@@ -209,6 +209,28 @@ export const STREET_GLSL = /* glsl */`
     float worn = 0.45 * wNoise(p / 23.0) + 0.35 * wNoise(p / 5.3 + 3.0) + 0.20 * wNoise(p / 1.1);
     return mix(vec3(0.044, 0.064, 0.020), vec3(0.098, 0.099, 0.046), smoothstep(0.25, 0.80, worn)) * 0.95;
   }
+  // Under the trees of a wood: leaves lying as they fell, earth where the slope has shed them, ivy over both in patches.
+  Stuff underTrees(vec2 p, float d) {
+    float big = wNoise(p / 6.3 + 11.0), mid = wNoise(p / 1.9 + 5.0), near = 1.0 - smoothstep(9.0, 34.0, d);
+    float ivy = smoothstep(0.42, 0.66, 0.50 * big + 0.25 * mid + 0.25 * wNoise(p / 0.7)), bare = smoothstep(0.60, 0.80, wNoise(p / 4.1 + 31.0));
+    vec3 leaves = mix(vec3(0.070, 0.052, 0.034), vec3(0.102, 0.080, 0.054), mid);
+    vec2 g = vec2(0.0);
+    if (near > 0.0) {
+      // Two layers of them, a hand wide, each its own way round and its own brown.
+      for (int k = 0; k < 2; k++) {
+        vec2 q = p * (k == 0 ? 9.0 : 12.5) + float(k) * 7.3, i = floor(q), e = fract(q) - 0.5;
+        float own = wHash(i + float(k) * 19.0), a = own * 6.2832, w = 0.5 * abs(dot(e, vec2(-sin(a), cos(a)))) + 0.28 * length(e);
+        float leaf = (1.0 - smoothstep(0.16, 0.20, w)) * near;
+        leaves = mix(leaves * mix(1.0, 0.86, near), mix(vec3(0.082, 0.052, 0.028), vec3(0.176, 0.130, 0.080), fract(own * 7.0)), leaf);
+        g += vec2(cos(a), sin(a)) * (own - 0.5) * 0.5 * leaf;
+      }
+    }
+    vec3 c = mix(leaves, vec3(0.052, 0.044, 0.034) * (0.8 + 0.4 * mid), bare * 0.7);
+    float tuft = wNoise(p * 17.0) * near + 0.5 * (1.0 - near);
+    c = mix(c, vec3(0.022, 0.041, 0.014) * (0.55 + 1.0 * tuft), ivy * mix(0.75, 0.95, uLeafy));
+    g = mix(g, vec2(tuft - wNoise(p * 17.0 + vec2(0.35, 0.0)), tuft - wNoise(p * 17.0 + vec2(0.0, 0.35))) * near, ivy);
+    return Stuff(mix(c, c * vec3(0.62, 0.92, 0.55) + vec3(0.0, 0.010, 0.0), uLeafy * 0.55), g, 0.96);
+  }
   // The street at p over the bare ground c, lit. eye: from the camera to p.
   vec3 realStreet(vec3 c, vec3 p, vec3 n, float vis, vec3 eye) {
     float d = length(eye);
@@ -222,7 +244,9 @@ export const STREET_GLSL = /* glsl */`
     // A lawn drawn to its own outline: grass whatever the 16 m mask says, up to its edge.
     float plot = smoothstep(${(LAWN * 0.25).toFixed(3)}, ${(LAWN * 0.75).toFixed(3)}, T.a) * (1.0 - smoothstep(${(LAWN * 1.2).toFixed(3)}, ${(LAWN * 1.4).toFixed(3)}, T.a));
     c = mix(c, turfAt(p.xz), plot * (1.0 - turfHere));
-    float green = max(max(turfHere, plot), smoothstep(0.0, 0.05, c.g - max(c.r, c.b)));
+    // A wood's floor: last autumn's leaves, bare earth where the slope sheds them, ivy in patches (pipeline/s27_squares.py).
+    float under = smoothstep(${(WOODS * 0.35).toFixed(3)}, ${(WOODS * 0.75).toFixed(3)}, T.a) * (1.0 - smoothstep(${(WOODS * 1.25).toFixed(3)}, ${(WOODS * 1.6).toFixed(3)}, T.a));
+    float green = max(max(max(turfHere, plot), under), smoothstep(0.0, 0.05, c.g - max(c.r, c.b)));
     float blot = wNoise(p.xz / 3.1), wide = wNoise(p.xz / 14.0);
     float out_ = length(p.xz);
     // Bare town ground beside a pavement is paved too, up to the walls; grass stays grass.
@@ -233,6 +257,7 @@ export const STREET_GLSL = /* glsl */`
     // The bare ground.
     Stuff s = Stuff(c, vec2(0.0), 0.95);
     if (onWalk < 0.99 && uStOn > 0.5) s = lawn(p.xz, c * mix(1.0, mix(0.86, 1.12, wNoise(p.xz / 9.0) * 0.6 + blot * 0.4), mid), d);
+    if (under > 0.0 && onWalk < 0.99) { Stuff u = underTrees(p.xz, d); s = Stuff(mix(s.c, u.c, under), mix(s.g, u.g, under), mix(s.rough, u.rough, under)); }
     vec2 onMark = p.xz - vec2(${SETTS.x.toFixed(1)}, ${SETTS.z.toFixed(1)});
     onMark = vec2(dot(onMark, vec2(${SETTS.along.join(', ')})), dot(onMark, vec2(${SETTS.along[1]}, ${-SETTS.along[0]})));
     bool cobbled = all(greaterThan(onMark, vec2(${SETTS.from.map(v => v.toFixed(1)).join(', ')}))) && all(lessThan(onMark, vec2(${SETTS.to.map(v => v.toFixed(1)).join(', ')})));
@@ -452,8 +477,8 @@ const FRAG = /* glsl */`
   }
 `;
 
-// The paved squares and the town's lawns (pipeline/s27_squares.py squares.bin.gz) as polygons: { lawn, rings: [Float32Array
-// of x, z in metres: the outline, then its holes], box }.
+// The paved squares, the town's lawns and its woods (pipeline/s27_squares.py squares.bin.gz) as polygons: { lawn, wood, rings:
+// [Float32Array of x, z in metres: the outline, then its holes], box }.
 export function parseSquares(buf) {
   const v = new DataView(buf);
   if (v.getUint32(0, true) !== 0x31525153) throw new Error('not the squares');       // 'SQR1'
@@ -468,11 +493,11 @@ export function parseSquares(buf) {
       const a = ring[2 * j] = x / 100, b = ring[2 * j + 1] = z / 100;
       if (a < box[0]) box[0] = a; if (b < box[1]) box[1] = b; if (a > box[2]) box[2] = a; if (b > box[3]) box[3] = b;
     }
-    if (kind[i] === 2) out.at(-1).rings.push(ring); else out.push({ lawn: kind[i] === 1, rings: [ring], box });
+    if (kind[i] === 2) out.at(-1).rings.push(ring); else out.push({ lawn: kind[i] === 1, wood: kind[i] === 3, rings: [ring], box });
   }
   return out;
 }
-// Those that reach into the window: triangles as corners [x, z, 1 for a lawn], and the squares' outlines as street pieces.
+// Those that reach into the window: triangles as corners [x, z, 1 for a lawn, 2 for a wood], and the squares' outlines as street pieces.
 // triangles(rings) cuts one up, once: corner numbers through all its rings.
 export function areaPieces(areas, x, z, R, triangles) {
   const near = areas.filter(({ box: b }) => b[2] > x - R && b[0] < x + R && b[3] > z - R && b[1] < z + R), edges = [];
@@ -480,10 +505,10 @@ export function areaPieces(areas, x, z, R, triangles) {
   for (const a of near) { a.idx ??= triangles(a.rings); n += a.idx.length; }
   const corners = new Float32Array(3 * n);
   let o = 0;
-  for (const { rings, idx, lawn } of near) {
+  for (const { rings, idx, lawn, wood } of near) {
     const all = rings.length === 1 ? rings[0] : Float32Array.from(rings.flatMap(q => [...q]));
-    for (const i of idx) { corners[o++] = all[2 * i]; corners[o++] = all[2 * i + 1]; corners[o++] = lawn ? 1 : 0; }
-    if (lawn) continue;
+    for (const i of idx) { corners[o++] = all[2 * i]; corners[o++] = all[2 * i + 1]; corners[o++] = wood ? 2 : lawn ? 1 : 0; }
+    if (lawn || wood) continue;
     for (const q of rings) for (let i = 0, j = q.length - 2; i < q.length; j = i, i += 2) edges.push(q[j], q[j + 1], q[i], q[i + 1], 0, KIND.walk, 0, 0);
   }
   return { corners, edges };
@@ -514,7 +539,7 @@ export function makeCarpet({ THREE, renderer, uniforms, ways, pts, size = 2048 }
   };
   const ground = new THREE.BufferGeometry(), fill = new THREE.Mesh(ground, new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, uniforms: { uAt: at },
     vertexShader: 'precision highp float; in vec3 p; uniform vec3 uAt; flat out float vLawn; void main() { vLawn = p.z; gl_Position = vec4((p.xy - uAt.xy) / uAt.z, 0.0, 1.0); }',
-    fragmentShader: `precision highp float; flat in float vLawn; out vec4 o; void main() { o = vLawn > 0.5 ? vec4(0.0, 0.0, 0.0, ${LAWN.toFixed(2)}) : vec4(0.0, 0.62, 0.0, 0.0); }`,
+    fragmentShader: `precision highp float; flat in float vLawn; out vec4 o; void main() { o = vLawn > 0.5 ? vec4(0.0, 0.0, 0.0, vLawn > 1.5 ? ${WOODS.toFixed(2)} : ${LAWN.toFixed(2)}) : vec4(0.0, 0.62, 0.0, 0.0); }`,
     depthTest: false, depthWrite: false, side: THREE.DoubleSide, transparent: true,
     blending: THREE.CustomBlending, blendEquation: THREE.MaxEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor }));
   fill.frustumCulled = false; fill.visible = false;

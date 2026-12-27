@@ -6,14 +6,17 @@
 // no building and no street in it may take a small tree (gardenShare).
 const PER = { forest: 1, wood: 1, scrub: 0.5, orchard: 0.8, park: 0.3, garden: 0.2 };        // the share of the cells with a tree
 const TALL = { forest: 1.75, wood: 1.65, scrub: 0.6, orchard: 0.55, park: 1.25, garden: 0.7 };  // against a street tree
+const CLOSE = 26, UNDER = 14;                  // cells: this near a wood has a second tree between every four, and bushes under them
 export const GARDEN = 255;                     // the class of a cell no map calls green
 const hash = (i, k) => { const s = Math.sin(i * 12.9898 + k * 78.233) * 43758.5453; return s - Math.floor(s); };
 
 // The cells of the mask within `reach` of (x, z) that take a tree, nearest first, `cap` at most: [cell, class] pairs in one
 // flat array. mask: a byte a cell, 0 or 1 + the class; m: { w, h, cell, x0, z0 }; taken(cell): a mapped tree is there; crown(cell): what the
 // picture shows (parseCrowns), of which `share` are planted, the wide ones first, so that the cap reaches as far as the view.
-export function woodCells({ mask, m, classes, x, z, reach, cap, taken = () => false, garden = null, crown = () => undefined, share = 1 }) {
-  const per = classes.map(c => PER[c] ?? 0), ci = Math.round((x - m.x0) / m.cell), cj = Math.round((z - m.z0) / m.cell), n = Math.ceil(reach / m.cell), out = [];
+// In a wood near by a cell given as w x h more than it is means the tree between it and the next ones east and south, and
+// two and three times as much a bush in it: none in a cell a way runs through (lane).
+export function woodCells({ mask, m, classes, x, z, reach, cap, taken = () => false, garden = null, crown = () => undefined, share = 1, lane = null }) {
+  const per = classes.map(c => PER[c] ?? 0), dense = [false, ...classes.map(c => c === 'forest' || c === 'wood')], ci = Math.round((x - m.x0) / m.cell), cj = Math.round((z - m.z0) / m.cell), n = Math.ceil(reach / m.cell), out = [];
   const at = (i, j) => (i < 0 || j < 0 || i >= m.w || j >= m.h ? 0 : mask[j * m.w + i]);
   // ring by ring, so that a full house leaves out the farthest
   for (let r = 0; r <= n && out.length < cap * 2; r++) {
@@ -25,6 +28,9 @@ export function woodCells({ mask, m, classes, x, z, reach, cap, taken = () => fa
       const seen = crown(cell);
       if (seen !== undefined) {                            // the picture knows: a tree where it shows one, none where not
         if (seen && hash(cell, 1) < share * (0.5 + seen.r / 8)) out.push(cell, v ? v - 1 : GARDEN);
+        if (seen && r <= CLOSE && dense[v] && at(i + 1, j) === v && at(i, j + 1) === v && at(i + 1, j + 1) === v
+          && [1, m.w, m.w + 1].every(k => crown(cell + k))) out.push(cell + m.w * m.h, v - 1);
+        if (seen && lane && r <= UNDER && dense[v] && !lane[cell]) out.push(cell + 2 * m.w * m.h, v - 1, cell + 3 * m.w * m.h, v - 1);
         continue;
       }
       if (!v && garden && i >= 0 && j >= 0 && i < m.w && j < m.h) {
@@ -91,9 +97,18 @@ export function makeCanopy({ THREE, mask, m, classes, mapped, material, surfaceA
   const taken = new Set();
   for (let i = 0; i < mapped.length; i += 3) taken.add(cellOf(mapped[i], mapped[i + 2]));
   const tall = classes.map(c => TALL[c] ?? 1);
-  let last = null, garden = null;
+  // The tree in the middle of four that the picture shows, with a crown a little less wide than theirs.
+  const bush = (cell, k) => ({ x: m.x0 + (cell % m.w + hash(cell, 7 + k) - 0.5) * m.cell, z: m.z0 + (Math.floor(cell / m.w) + hash(cell, 9 + k) - 0.5) * m.cell, r: 0, s: 0.17 + 0.12 * hash(cell, 11 + k) });
+  const between = cell => {
+    const four = [0, 1, m.w, m.w + 1].map(k => crown(cell + k)), mean = f => four.reduce((n, t) => n + f(t), 0) / 4;
+    return { x: mean(t => t.x), z: mean(t => t.z), r: 0.8 * mean(t => t.r) };
+  };
+  let last = null, garden = null, lane = null, planted = 0;
   return {
     mesh,
+    // How often it was planted, and what stands: x, y, z, the scale and the phase of tree k.
+    get planted() { return planted; },
+    tree: k => [off.array[3 * k], off.array[3 * k + 1], off.array[3 * k + 2], scale.array[k], phase.array[k]],
     get count() { return g.instanceCount; },
     // Look at (x, z) from `dist` metres: plant again once the view has moved by a good part of what it shows.
     look(x, z, dist, on) {
@@ -102,21 +117,22 @@ export function makeCanopy({ THREE, mask, m, classes, mapped, material, surfaceA
       const reach = Math.min(3400, Math.max(700, dist * 1.7));
       if (last && Math.hypot(x - last.x, z - last.z) < last.reach * 0.22 && reach < last.reach * 1.35 && reach > last.reach * 0.55) return;
       last = { x, z, reach };
-      const cells = woodCells({ mask, m, classes, x, z, reach, cap, taken: c => taken.has(c), garden, crown, share: Math.max(1e-3, Math.min(2, cap / (0.55 * Math.PI * (reach / m.cell) ** 2))) }), n = cells.length / 2;
+      const cells = woodCells({ mask, m, classes, x, z, reach, cap, taken: c => taken.has(c), garden, lane, crown, share: Math.max(1e-3, Math.min(2, cap / (0.55 * Math.PI * (reach / m.cell) ** 2))) }), n = cells.length / 2;
       for (let k = 0; k < n; k++) {
-        const cell = cells[2 * k], v = cells[2 * k + 1], seen = crown(cell), px = seen ? seen.x : m.x0 + (cell % m.w + 0.8 * (hash(cell, 2) - 0.5)) * m.cell, pz = seen ? seen.z : m.z0 + (Math.floor(cell / m.w) + 0.8 * (hash(cell, 3) - 0.5)) * m.cell;
-        const s = seen && scaleOf ? scaleOf(cell, seen.r * 10) : (v === GARDEN ? 0.62 : tall[v]) * (0.8 + 0.4 * hash(cell, 4)), h = 0.86 + 0.2 * hash(cell, 5);
+        const cell = cells[2 * k], v = cells[2 * k + 1], layer = Math.floor(cell / (m.w * m.h)), own = cell % (m.w * m.h), seen = !layer ? crown(cell) : layer < 2 ? between(own) : bush(own, layer), px = seen ? seen.x : m.x0 + (cell % m.w + 0.8 * (hash(cell, 2) - 0.5)) * m.cell, pz = seen ? seen.z : m.z0 + (Math.floor(cell / m.w) + 0.8 * (hash(cell, 3) - 0.5)) * m.cell;
+        const s = seen?.s ?? (seen && scaleOf ? scaleOf(cell, seen.r * 10) : (v === GARDEN ? 0.62 : tall[v]) * (0.8 + 0.4 * hash(cell, 4))), h = 0.86 + 0.2 * hash(cell, 5);
         off.array[3 * k] = px; off.array[3 * k + 1] = surfaceAt(px, pz); off.array[3 * k + 2] = pz;
         scale.array[k] = s; phase.array[k] = hash(cell, 6);
         colour.array[3 * k] = h; colour.array[3 * k + 1] = h * 1.04; colour.array[3 * k + 2] = h * 0.92;
       }
       g.instanceCount = n;
       for (const a of [off, scale, colour, phase]) { a.clearUpdateRanges(); a.addUpdateRange(0, n * a.itemSize); a.needsUpdate = true; }
+      planted++;
       mesh.visible = n > 0;
     },
     // What the gardens are read from, once it is all in: the photograph's means ({ w, h, rgba, x0, z0, cell }) and the streets.
     gardens({ photo, ways, pts }) {
-      const street = streetCells(ways, pts, m), known = new Map();
+      const street = lane = streetCells(ways, pts, m), known = new Map();
       garden = cell => {
         if (known.has(cell)) return known.get(cell);
         const x = m.x0 + (cell % m.w) * m.cell, z = m.z0 + Math.floor(cell / m.w) * m.cell;

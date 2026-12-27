@@ -56,6 +56,16 @@ test('where the picture knows, it alone says where a tree stands', () => {
   const thin = cellsOf({ crown, share: 0.3 }).filter(c => c % 40 < 20);
   assert.ok(thin.length < read.length * 0.55 && thin.length > read.length * 0.15);
 });
+test('a wood near by has a tree between every four and bushes under them, never on a way; a park has neither', () => {
+  const crown = c => ({ x: c % 40 * 16, z: Math.floor(c / 40) * 16, r: 6 }), lane = new Uint8Array(1600);
+  for (let j = 0; j < 40; j++) lane[j * 40 + 20] = 1;
+  const got = cellsOf({ crown, lane, share: 2 }), layer = k => got.filter(c => Math.floor(c / 1600) === k);
+  assert.equal(new Set(got).size, got.length);
+  assert.ok(layer(1).length > 300 && layer(2).length > 300 && layer(2).length === layer(3).length);
+  assert.ok(layer(2).every(c => c % 40 !== 20));
+  assert.ok(cellsOf({ crown, lane, share: 2, mask: field(3) }).every(c => c < 1600));
+  assert.ok(cellsOf({ crown, share: 2 }).every(c => c < 3200));     // no bush before the ways are known
+});
 test('a crown of the file stands within its own cell', () => {
   const buf = new ArrayBuffer(20 + 8), v = new DataView(buf), b = new Uint8Array(buf);
   v.setUint32(0, 0x31504e43, true); [3, 5, 2, 2].forEach((n, i) => v.setInt32(4 + 4 * i, n, true));

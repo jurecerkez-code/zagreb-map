@@ -8,7 +8,7 @@ Crowns: the map fills parks, woods and gardens with a tree to a cell of its 16 m
 city's picture of 2022 (as pipeline/s25_trees.py reads it) says which cells have one, where in the cell and how wide.
 
 Out, in the streets' version (web/data/current.json streets_version):
-  squares.bin.gz   'SQR1', rings r, corners n (u32 each); r x u8, a ring's kind (0 a square's, 1 a lawn's, 2 a hole in the
+  squares.bin.gz   'SQR1', rings r, corners n (u32 each); r x u8, a ring's kind (0 a square's, 1 a lawn's, 3 a wood's, 2 a hole in the
                    one before), filled up to four; r x u32 its corners; n x i32 x and n x i32 z, each the step in cm from
                    the corner before. Lawns are all of the town's within LAWNS metres, not the squares' alone.
   canopy.bin.gz    'CNP1', first column, first row, columns, rows of the mask it covers (i32 each); a byte a cell: the crown's
@@ -29,6 +29,7 @@ from .s25_trees import GREEN as GREEN_BY
 
 PAVED = ("plaza", "pedestrian")
 GREEN = ("grass", "flowerbed", "garden", "meadow", "village_green", "grassland", "playground")
+WOODS = ("forest", "wood")
 LEAST_AREA = 6.0                           # m²: slivers left over where outlines disagree
 LAWNS = 5000                               # metres round the square whose lawns are drawn to their own outline
 REACH = 5000                               # metres round the square where the crowns are read
@@ -44,10 +45,10 @@ def paved_less_green(paved, green):
     return [p for p in shapely.get_parts(shapely.simplify(ground, 0.08)) if p.geom_type == "Polygon" and p.area >= LEAST_AREA]
 
 
-def packed(paved, lawns) -> tuple[bytes, int, int]:
+def packed(paved, lawns, woods=()) -> tuple[bytes, int, int]:
     """Rings one after another: each polygon's outline, then its holes; how many rings, how many corners."""
     kinds, sizes, corners = [], [], []
-    for kind, polygons in ((0, paved), (1, lawns)):
+    for kind, polygons in ((0, paved), (1, lawns), (3, woods)):
         for p in polygons:
             for k, ring in enumerate((p.exterior, *p.interiors)):
                 c = np.round(np.asarray(ring.coords)[:-1] * 100).astype(np.int64)
@@ -172,12 +173,19 @@ def main() -> None:
     flat = np.isin(shapely.get_type_id(shape), (3, 6))
     squares = shapely.union_all(shapely.make_valid(shape[flat & np.isin(kind, PAVED)]))
     green = shape[flat & np.isin(kind, GREEN)]
-    middle = shapely.get_coordinates(shapely.centroid(green))
-    near = np.hypot(middle[:, 0], middle[:, 1]) < LAWNS
-    lawns = [p for p in shapely.get_parts(shapely.simplify(shapely.make_valid(green[near]), 0.3)) if p.geom_type == "Polygon" and p.area >= LEAST_AREA]
-    blob, rings, corners = packed(paved_less_green(shape[flat & np.isin(kind, PAVED)], green), lawns)
+    here = shapely.Point(0, 0).buffer(LAWNS)
+
+    def plots(of, tidy):
+        of = of[shapely.dwithin(of, shapely.Point(0, 0), LAWNS)]
+        own = shapely.intersection(shapely.make_valid(shapely.simplify(shapely.make_valid(of), tidy)), here)
+        return [p for p in shapely.get_parts(own) if p.geom_type == "Polygon" and p.area >= LEAST_AREA]
+    lawns = plots(green, 0.3)
+    wild = pq.read_table(OVERTURE / "land.parquet", columns=["geometry", "class"])
+    wild = local([g for g, k in zip(wild["geometry"].to_pylist(), wild["class"].to_pylist(), strict=True) if k in WOODS])
+    woods = plots(wild[np.isin(shapely.get_type_id(wild), (3, 6))], 0.5)
+    blob, rings, corners = packed(paved_less_green(shape[flat & np.isin(kind, PAVED)], green), lawns, woods)
     (folder / "squares.bin.gz").write_bytes(gzip.compress(blob, 9, mtime=0))
-    print(f"squares and {len(lawns):,} lawns: {rings:,} rings, {corners:,} corners; {(folder / 'squares.bin.gz').stat().st_size:,} bytes")
+    print(f"squares, {len(lawns):,} lawns and {len(woods):,} woods: {rings:,} rings, {corners:,} corners; {(folder / 'squares.bin.gz').stat().st_size:,} bytes")
     s = pq.read_table(OVERTURE / "segment.parquet", columns=["geometry", "class", "subtype"])
     ways = local(s["geometry"].to_pylist())
     kind = np.array(s["class"].to_pylist(), dtype=object)

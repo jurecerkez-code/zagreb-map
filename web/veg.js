@@ -289,7 +289,7 @@ export async function makeVeg({ THREE, renderer = null, base, scene, uniforms, o
           if (vSunView > 0.5 || MSAA < 0.5) { if (cover < fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))))) discard; cover = 1.0; }
           vec3 n = normalize(vN);
           vec3 bark = mix(vec3(0.150, 0.125, 0.100), vec3(0.215, 0.195, 0.165), vShot.w) * (0.35 + 1.1 * t.r)
-            * mix(1.0, 0.45, far);      // a bare crown afar is as much its own twigs' shade as their sunlit bark: a dark haze, no pale star
+            * mix(0.80, 0.45, far);      // a bare crown afar is as much its own twigs' shade as their sunlit bark: a dark haze, no pale star
           vec3 leaf = mix(leafOf(vShot.w, uGreen), vCrown.rgb, vCrown.a * uGreen) * (0.45 + 0.9 * t.r) * vColor;
           vec3 wood = mix(bark, leaf, t.g);
           wood = mix(wood, vec3(0.80, 0.84, 0.90), uSnow * smoothstep(0.45, 0.75, t.r) * 0.75);
@@ -343,7 +343,7 @@ export async function makeVeg({ THREE, renderer = null, base, scene, uniforms, o
   }
   // The woods and parks between the mapped trees, in the real look.
   const canopy = surfaceAt ? makeCanopy({ THREE, mask, m, classes, mapped: offsets, surfaceAt, scaleOf, crown: lone ? parseCrowns(lone, m) : undefined, cap: small ? 6000 : 16000,
-    material: treeMaterial({ ...treeMat.uniforms, uNearAt: { value: new THREE.Vector4(0, 0, 0, 0) } }) }) : null;
+    material: treeMaterial({ ...treeMat.uniforms, uNearAt: treeMat.uniforms.uNearAt }) }) : null;
   if (canopy) group.add(canopy.mesh);
 
   // ---- the grown trees round the eye
@@ -483,19 +483,22 @@ export async function makeVeg({ THREE, renderer = null, base, scene, uniforms, o
       const on = uniforms.uReal.value >= 0.5 && dist < 260, from = camera.position, u = treeMat.uniforms.uNearAt.value;
       grown.mesh.visible = on;
       if (!on) { u.w = 0; nearAt = null; return; }
-      if (nearAt && Math.hypot(nearAt.x - from.x, nearAt.z - from.z) < 5) return;
-      nearAt = { x: from.x, z: from.z };
+      if (nearAt && nearAt.of === canopy?.planted && Math.hypot(nearAt.x - from.x, nearAt.z - from.z) < 5) return;
+      nearAt = { x: from.x, z: from.z, of: canopy?.planted };
       const found = [];
       for (let a = Math.floor((from.x - NEAR) / CELL); a <= Math.floor((from.x + NEAR) / CELL); a++) {
         for (let b = Math.floor((from.z - NEAR) / CELL); b <= Math.floor((from.z + NEAR) / CELL); b++) {
           for (const i of cells.get(a * 65536 + b) ?? []) { const d = Math.hypot(offsets[i * 3] - from.x, offsets[i * 3 + 2] - from.z); if (d < NEAR) found.push([d, i]); }
         }
       }
+      // The canopy's are numbered on from the mapped ones; it lies nearest first from where it was planted.
+      const many = offsets.length / 3, tree = i => (i < many ? [offsets[i * 3], offsets[i * 3 + 1], offsets[i * 3 + 2], scales[i], phases[i]] : canopy.tree(i - many));
+      for (let k = 0; k < (canopy?.count ?? 0); k++) { const [x, , z] = canopy.tree(k), d = Math.hypot(x - from.x, z - from.z); if (d < NEAR) found.push([d, many + k]); }
       found.sort((p, q) => p[0] - q[0]);
       const cap = small ? 26 : 90;
       // All the trees inside one circle are grown and all outside it are pictures: the circle ends where the places do.
       u.set(from.x, from.z, 0, found.length > cap ? found[cap][0] - 0.01 : NEAR);
-      grown.place(found.slice(0, cap).map(([, i]) => [offsets[i * 3], offsets[i * 3 + 1], offsets[i * 3 + 2], scales[i], Math.floor(phases[i] * KINDS), phases[i] * 97, phases[i], (phases[i] * 37) % 1]));
+      grown.place(found.slice(0, cap).map(([, i]) => { const [x, y, z, s, f] = tree(i); return [x, y, z, s, Math.floor(f * KINDS), f * 97, f, (f * 37) % 1]; }));
     },
     // the animation a render loop can call: the cabinets move along the mapped line, and the crowns lean in the wind
     step(dt) {
