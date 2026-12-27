@@ -2,7 +2,7 @@
 
 [Open the map](https://jurecerkez-code.github.io/zagreb-map/) · [Source on GitHub](https://github.com/jurecerkez-code/zagreb-map)
 
-![Zagreb, building by building](web/og.png)
+![Zagreb, building by building](web/og.jpg)
 
 An interactive 3D map of Zagreb: buildings, streets, terrain and trams. Built from public data and served as a static page on GitHub Pages.
 

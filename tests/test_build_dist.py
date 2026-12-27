@@ -410,7 +410,7 @@ def test_the_page_describes_itself_without_javascript():
     html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
     ld = json.loads(re.search(r'<script type="application/ld\+json">(.*?)</script>', html, re.S).group(1))
     assert ld["@type"] == "WebApplication" and ld["url"] == "https://jurecerkez-code.github.io/zagreb-map/"
-    assert ld["image"] == "https://jurecerkez-code.github.io/zagreb-map/og.png" and (ROOT / "web" / "og.png").is_file()
+    assert ld["image"] == "https://jurecerkez-code.github.io/zagreb-map/og.jpg" and (ROOT / "web" / "og.jpg").is_file()
     assert '<link rel="canonical" href="https://jurecerkez-code.github.io/zagreb-map/">' in html
     assert re.search(r"<noscript><p[^>]*>[^<]*Zagreb", html)
 

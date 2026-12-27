@@ -25,7 +25,7 @@ test('README matches the shipped build commands, dataset facts and fork identity
   assert.ok(readme.includes('HFH_NO_CURRENT=1'));
   assert.ok(readme.includes('node scripts/web-tests.mjs'));
   assert.ok(readme.includes('npx playwright test e2e/fonts.spec.mjs'));
-  for (const file of ['web/og.png', 'scripts/serve.py', 'pipeline/sources.yml', 'e2e/fonts.spec.mjs']) {
+  for (const file of ['web/og.jpg', 'scripts/serve.py', 'pipeline/sources.yml', 'e2e/fonts.spec.mjs']) {
     assert.ok(readme.includes(file), `README must link ${file}`);
     assert.ok(existsSync(new URL(`../../${file}`, import.meta.url)), `${file} must exist`);
   }
