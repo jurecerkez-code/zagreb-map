@@ -11,7 +11,7 @@
 // Under the pointer, hitAt walks the drawn trams' own boxes (the pick pass leaves the trams out, as it leaves the boats
 // out: it reads a building id from a pixel) and reports how far along the ray the tram lies, so app.js can ask the pick
 // pass whether a building stands in front of it. The tooltip itself is web/boat-tip.js, mounted a second time.
-import { parseTrams, makeNet, tramClock, tramInfo, tramHtml, matchLive, LIVE, spaceOut, spacing } from './trams.js';
+import { parseTrams, makeNet, tramNow, tramInfo, tramHtml, matchLive, LIVE, spaceOut, spacing } from './trams.js';
 import { gunzip } from './gz.js';
 import { poseTram, hitTram, makeTramSet, loadTram, WIDTH } from './tram-model.js';
 import { MOVER_LAYER } from './real.js';
@@ -30,6 +30,13 @@ export async function makeTrams({ THREE, base, scene, camera, surfaceAt, uniform
   const [shapeBuf, tripBuf, stopBuf, railBuf] = await Promise.all(['trams_shapes.bin.gz', 'trams_trips.bin.gz',
     'trams_stops.bin.gz', 'trams_rails.bin.gz'].map(f => fetch(`${base}${f}`).then(r => r.arrayBuffer()).then(gunzip)));
   const net = makeNet(trams, shapeBuf, tripBuf, stopBuf);
+  // The second of the day in Zagreb; with it the timetable turns to the date's own, past midnight too.
+  let today = '';
+  const tramClock = () => {
+    const now = tramNow();
+    if (now.day !== today) net.setDay(today = now.day);
+    return now.sec;
+  };
 
   const group = new THREE.Group();
   group.name = 'trams';
@@ -250,7 +257,7 @@ export async function makeTrams({ THREE, base, scene, camera, surfaceAt, uniform
   // When the first tram goes out, "4:05", for the hours when none is.
   function wakes(sec = tramClock()) {
     let best = Infinity;
-    for (let t = 0; t < net.nTrips; t++) { const s = net.startOf(t) + sec - net.clockOf(t, sec); if (s > sec && s < best) best = s; }
+    for (let t = 0; t < net.nTrips; t++) if (net.runs(t, sec)) { const s = net.startOf(t) + sec - net.clockOf(t, sec); if (s > sec && s < best) best = s; }
     return best === Infinity ? null : `${Math.floor(best / 3600) % 24}:${String(Math.floor(best / 60) % 60).padStart(2, '0')}`;
   }
 
@@ -265,6 +272,8 @@ export async function makeTrams({ THREE, base, scene, camera, surfaceAt, uniform
   const inViewSphere = new THREE.Sphere();
   return {
     group, net,
+    // The track that is newer than the map's streets (line 8 to Kamenarka), as points: the street is laid with it too.
+    newRails: trams.rails.index.filter(w => w.zet).map(w => railPts.slice(w.offset * 2, (w.offset + w.count) * 2)),
     step, hitAt, boarding, statusOf, wakes, placeOf, trackOf, loadNear,
     // The tram the visitor sits in: it is always the full model, and its panes know which side they are seen from.
     ride(trip) { riding = trip ?? null; return riding === null ? null : loadNear(); },

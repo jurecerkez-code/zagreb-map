@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { parseTrams, makeNet, matchLive, tramClock, tramInfo, tramHtml, ZONE, RIDE_PROFILE, runProfile, dwellFor } from '../trams.js';
+import { parseTrams, makeNet, matchLive, tramClock, tramNow, kindOfDay, dayBefore, tramInfo, tramHtml, ZONE, RIDE_PROFILE, runProfile, dwellFor } from '../trams.js';
 import { makeT } from '../i18n.js';
 
 const I18N = Object.fromEntries(['en', 'hr'].map(l => [l, JSON.parse(readFileSync(new URL(`../i18n/${l}.json`, import.meta.url), 'utf8'))]));
@@ -174,4 +174,48 @@ test('after midnight the night trams run: the timetable writes them 24:30, the c
   const [m] = matchLive(night, [{ id: 'v', trip: 'x', route: '17', x: 40, z: 0, ts: 0 }], () => 300).values();
   assert.equal(m.trip, 0, 'the feed finds it too');
   assert.ok(Math.abs(m.late) < 900, `late by ${m.late} s, not by a day`);
+});
+
+// One pattern of three calls on shape 0, driven by three trips: a weekday's at 100 s, a Sunday's at 200 s, and one that
+// leaves at 23:58:20 on both and arrives after midnight.
+const PACKED = { ...JSON_T, trip_ids: ['1501_15_1', '1501_15_2', '1501_15_3'], calendar: { '2026-12-25': 1, '2026-12-27': 1, '2026-12-28': 0,
+  '2026-12-29': 0, '2027-01-03': 1, '2027-01-04': 0 }, columns: { trips: ['shape', 'start_s', 'end_s', 'line', 'headsign', 'pattern', 'days'] } };
+const packed = () => makeNet(parseTrams(PACKED), f32(shapes), i32([0, 100, 700, 0, 0, 0, 1, 0, 200, 800, 0, 0, 0, 2, 0, 86300, 86900, 0, 0, 0, 1]),
+  i32([0, 0, 0, 0, 0, 0, 200, 220, 10000, 1, 0, 600, 600, 20000, 2]));
+
+test('each date has its own trips, and a tram past midnight still belongs to the day it left on', () => {
+  const n = packed();
+  assert.deepEqual(n.runningAt(300), [0, 1, 2], 'no date yet: every trip of the file');
+  n.setDay('2026-12-28');
+  assert.deepEqual(n.runningAt(300), [0], 'a Monday; the night tram would be Sunday\'s, and Sunday has none');
+  assert.deepEqual(n.runningAt(86350), [2]);
+  n.setDay('2026-12-29');
+  assert.deepEqual(n.runningAt(300), [0, 2], 'Monday\'s night tram is still out in Tuesday\'s first minutes');
+  n.setDay('2027-01-03');
+  assert.deepEqual(n.runningAt(300), [1], 'a Sunday');
+  assert.equal(n.nextStopAt(1, 50).sec, 400, 'the pattern\'s seconds count from the trip\'s own start');
+  assert.equal(n.peakRunning(), 1, 'the most of one kind of day, not of all together');
+});
+
+test('a date ZET has not planned is taken for what its day of the week mostly is', () => {
+  const { calendar } = PACKED;
+  assert.equal(kindOfDay(calendar, '2026-12-25'), 1, 'Christmas, a Friday');
+  assert.equal(kindOfDay(calendar, '2027-06-07'), 0, 'a Monday after the timetable has run out');
+  assert.equal(kindOfDay(calendar, '2027-06-06'), 1, 'and a Sunday');
+  assert.equal(dayBefore('2027-01-01'), '2026-12-31');
+  assert.equal(dayBefore('2027-03-29'), '2027-03-28', 'across the change of the clock');
+});
+
+test('the date and the second are Zagreb\'s', () => {
+  assert.deepEqual(tramNow(new Date('2026-12-26T23:30:05.250Z')), { day: '2026-12-27', sec: 1805.25 });
+  assert.equal(tramNow(new Date('2027-06-06T22:00:00Z')).day, '2027-06-07');
+});
+
+test('the feed\'s name of a trip is taken only for the day\'s own trip, on its line and near its time', () => {
+  const n = packed(), v = trip => ({ id: 'v', trip, route: '17', x: 50, z: 0, ts: 0 });
+  n.setDay('2026-12-28');
+  assert.equal(n.tripOf('0_5_1501_15_1'), 0, 'the service in front of it does not matter');
+  assert.equal(matchLive(n, [v('0_5_1501_15_1')], () => 250).get('v').trip, 0);
+  assert.equal(matchLive(n, [v('0_5_1501_15_2')], () => 250).get('v').trip, 0, 'trip 1 is a Sunday\'s: the tram finds the Monday\'s own');
+  assert.equal(matchLive(n, [v('0_5_1501_15_3')], () => 250).get('v').trip, 0, 'a tram of the late evening does not run at 0:04');
 });

@@ -4,11 +4,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
-import { parseTrams, makeNet, matchLive, tramsDataPath } from '../trams.js';
+import { parseTrams, makeNet, matchLive, tramNow, tramsDataPath } from '../trams.js';
 
 const at = f => new URL(`../${f}`, import.meta.url), dir = tramsDataPath(JSON.parse(readFileSync(at('data/current.json'), 'utf8')));
 const bin = f => { const b = gunzipSync(readFileSync(at(dir + f))); return b.buffer.slice(b.byteOffset, b.byteOffset + b.length); };
 const net = makeNet(parseTrams(JSON.parse(readFileSync(at(`${dir}trams.json`), 'utf8'))), bin('trams_shapes.bin.gz'), bin('trams_trips.bin.gz'), bin('trams_stops.bin.gz'));
+net.setDay('2027-01-07');                                       // an ordinary Thursday
 const SEC = 12 * 3600, lineOf = t => net.lineOf(t)?.short || net.lineOf(t)?.id;
 // Every tram out at noon, `late` seconds behind its timetable and a few metres off its rail, as GPS has it.
 const fleet = (sec, late) => net.runningAt(sec - 200).flatMap((t, i) => {
@@ -45,4 +46,26 @@ test('once a tram has moved, its way is known: none is matched to a trip that ru
 
 test('a tram far from every track, or of a line that does not run, is left out rather than guessed', () => {
   assert.equal(matchLive(net, [{ id: 'a', trip: 'x', route: '6', x: 9000, z: -9000, ts: 0 }, { id: 'b', trip: 'y', route: '99', x: 0, z: 23, ts: 0 }], () => SEC).size, 0);
+});
+
+test('ZET\'s own last answer fits the timetable of its day: the same lines, the same trips, as many trams', () => {
+  const feed = JSON.parse(readFileSync(new URL('./fixtures/zet-2026-12-25.json', import.meta.url), 'utf8'));
+  const now = tramNow(new Date(feed.ts * 1000));
+  assert.equal(now.day, '2026-12-25');
+  net.setDay(now.day);
+  const m = matchLive(net, feed.vehicles, v => tramNow(new Date(v.ts * 1000)).sec);
+  const named = feed.vehicles.filter(v => m.get(v.id) && m.get(v.id).trip === net.tripOf(v.trip));
+  assert.ok(named.length >= 85, `${named.length} of ${feed.vehicles.length} trams are on the trip ZET names`);
+  const out = net.runningAt(now.sec).length;
+  assert.ok(Math.abs(out - feed.vehicles.length) <= 9, `${out} trams by the timetable, ${feed.vehicles.length} on the street`);
+  net.setDay('2027-01-07');
+});
+
+test('lines 1 and 3 rest on Sundays and holidays, and every day to the end of March is planned', () => {
+  const lines = day => { net.setDay(day); return new Set(net.runningAt(SEC).map(lineOf)); };
+  for (const day of ['2026-12-27', '2027-01-01', '2027-01-06', '2027-02-14']) assert.ok(!lines(day).has('1') && !lines(day).has('3'), day);
+  for (const day of ['2026-12-28', '2027-01-07']) assert.ok(lines(day).has('1') && lines(day).has('3'), day);
+  const days = Object.keys(net.trams.calendar).sort();
+  assert.deepEqual([days.length, days[0], days.at(-1)], [101, '2026-12-21', '2027-03-31']);
+  net.setDay('2027-01-07');
 });

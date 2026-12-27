@@ -19,6 +19,20 @@ export const RANGE = { road: 4, walk: 12, rail: 2, paint: 1 };   // metres one c
 const CELL = 200, FLOATS = 8;
 const KIND = { road: 0, walk: 1, rail: 2, dash: 3, zebra: 4, lane: 5 };
 
+// The mapped ways and tracks newer than they are ([x, z, …] each), as one set of ways and points.
+export function withRails({ ways, points }, tracks) {
+  if (!tracks.length) return { ways, points };
+  const all = new Float32Array(points.length + tracks.reduce((n, t) => n + t.length, 0)), more = [];
+  all.set(points);
+  let o = points.length;
+  for (const t of tracks) {
+    all.set(t, o);
+    more.push({ o: o / 2, c: t.length / 2, w: 7, cls: 'tram' });
+    o += t.length;
+  }
+  return { ways: ways.concat(more), points: all };
+}
+
 // The ways in a coarse grid, by the cells their boxes touch.
 export function indexWays(ways, pts) {
   const cells = new Map();

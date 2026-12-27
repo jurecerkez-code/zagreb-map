@@ -6,10 +6,13 @@ and lie 0.6 m from those shapes at the median. This step matches each shape to t
 nearby rail segments, so a route never hops to the parallel track), smooths the result the way a rail bends, and writes
 a new tram version: same trips, same times, same names; new shape points and new distances for the stop calls.
 
-    uv run python -m pipeline.s18_tram_rails --src v20261110-trams --dst v20261226-rails
+    uv run python -m pipeline.s18_tram_rails --src /tmp/zet --dst v20261227-days
+
+Trams repeat themselves: 11,708 trips of ten kinds of day keep to some 350 patterns of stops and seconds. The page gets
+each pattern once, its seconds counted from the trip's start, and every trip's row names its pattern and its days.
 
 Nothing is invented: where no rail lies within SEARCH_M of a shape (a depot loop nobody mapped), the shape's own line is
-kept there.
+kept there. A track newer than the map's rails (line 8 to Kamenarka) is laid along that line, marked `zet` in the index.
 """
 from __future__ import annotations
 
@@ -28,6 +31,8 @@ SEARCH_M = 7.0      # rails further than this from the shape are not candidates
 SIGMA_D = 1.4       # metres: how far a GTFS shape typically lies from its own rail
 SIGMA_A = 0.16      # radians: how much one step may turn away from the rail it is on
 SMOOTH_M = 2.6      # metres: the smoothing kernel, well under the tightest Zagreb curve (about 18 m)
+NEW_M = 12.0        # metres: a route this far from every rail, for NEW_RUN_M of its way, runs on a track not mapped yet
+NEW_RUN_M = 60.0
 TOL_M = 0.035       # metres: how much the thinned line may leave the smoothed one
 
 
@@ -147,10 +152,49 @@ def remap(old: np.ndarray, new: np.ndarray, dists: np.ndarray) -> np.ndarray:
     return np.array(out)
 
 
+def new_track(lines: list[np.ndarray], tree: cKDTree) -> list[np.ndarray]:
+    """The stretches the routes drive where no rail is mapped, each track once, from mapped rail to mapped rail."""
+    laid: list[np.ndarray] = []
+    for line in lines:
+        p = resample(line, 2.0)
+        off = tree.query(p)[0]
+        at = np.flatnonzero(off > NEW_M)
+        for run in np.split(at, np.flatnonzero(np.diff(at) > 30) + 1):
+            if len(run) * 2.0 < NEW_RUN_M:
+                continue
+            a, b = run[0], run[-1]
+            while a > 0 and off[a] > 0.5:
+                a -= 1
+            while b < len(p) - 1 and off[b] > 0.5:
+                b += 1
+            way = p[a:b + 1]
+            if laid and np.mean(cKDTree(np.concatenate(laid)).query(way)[0] < 1.5) > 0.5:
+                continue
+            laid.append(way)
+    return [thin(w, 0.05) for w in laid]
+
+
+def pack_calls(trips: np.ndarray, stops: np.ndarray, start: np.ndarray, days: list[int]) -> tuple[np.ndarray, np.ndarray]:
+    """Trips with two more columns (their pattern, their days) and the stop calls of each pattern once."""
+    seen: dict[tuple[int, bytes], int] = {}
+    calls, which = [], []
+    for t in range(len(trips)):
+        own = stops[start[t]:start[t + 1]].copy()
+        own[:, 1:3] -= trips[t, 1]
+        own[:, 0] = 0
+        key = (int(trips[t, 0]), own.tobytes())
+        if key not in seen:
+            seen[key] = len(seen)
+            own[:, 0] = seen[key]
+            calls.append(own)
+        which.append(seen[key])
+    return np.c_[trips, which, days].astype("<i4"), np.concatenate(calls).astype("<i4")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--src", default="v20261110-trams")
-    ap.add_argument("--dst", default="v20261226-rails")
+    ap.add_argument("--src", required=True)
+    ap.add_argument("--dst", required=True)
     args = ap.parse_args()
     src, dst = DATA / args.src, DATA / args.dst
     meta = json.loads((src / "trams.json").read_text())
@@ -195,12 +239,25 @@ def main() -> None:
     meta["shapes"] = index
     meta["rail_match"] = {"source": args.src, "step": "pipeline/s18_tram_rails.py",
                           "off_p95_m": round(float(np.percentile(np.concatenate(off_after), 95)), 2)}
+    trips, calls = pack_calls(trips, stops, start, meta.pop("trip_days"))
+    meta["columns"] = {"trips": ["shape", "start_s", "end_s", "line", "headsign", "pattern", "days"],
+                       "stops": ["pattern", "arrive_after_s", "depart_after_s", "dist_cm", "name"]}
+    added = new_track([n for _, n in lines], tree)
+    for way in added:
+        meta["rails"]["index"].append({"offset": len(rails), "count": len(way), "zet": True})
+        rails = np.concatenate([rails, way])
+    meta["rails"].update(ways=len(meta["rails"]["index"]), points=len(rails))
+    print(f"new track: {[round(float(np.hypot(*np.diff(w, axis=0).T).sum())) for w in added]} m")
+    # Only the stops a tram calls at.
+    names = np.unique(calls[:, 4])
+    calls[:, 4] = np.searchsorted(names, calls[:, 4])
+    meta["stop_names"] = [meta["stop_names"][k] for k in names]
     (dst / "trams.json").write_text(json.dumps(meta, ensure_ascii=False, separators=(",", ":")))
     pack = lambda a, t: gzip.compress(np.asarray(a, t).tobytes(), 9, mtime=0)  # noqa: E731
     (dst / "trams_shapes.bin.gz").write_bytes(pack(np.concatenate([n for _, n in lines]), "<f4"))
-    (dst / "trams_stops.bin.gz").write_bytes(pack(stops, "<i4"))
-    for same in ("trams_trips.bin.gz", "trams_rails.bin.gz"):
-        (dst / same).write_bytes((src / same).read_bytes())
+    (dst / "trams_stops.bin.gz").write_bytes(pack(calls, "<i4"))
+    (dst / "trams_trips.bin.gz").write_bytes(pack(trips, "<i4"))
+    (dst / "trams_rails.bin.gz").write_bytes(pack(rails, "<f4"))
     print(f"{offset} points, off the rails p95 {meta['rail_match']['off_p95_m']} m, "
           f"{(dst / 'trams_shapes.bin.gz').stat().st_size / 1024:.0f} KB of shapes")
 

@@ -14,12 +14,27 @@
 // the street, not one shifted by a laptop's time zone.
 export const ZONE = 'Europe/Zagreb';
 
-// Seconds since midnight in Zagreb, with the fraction of the second: the schedule counts in seconds of the day.
-export function tramClock(date = new Date(), zone = ZONE) {
-  const p = new Intl.DateTimeFormat('en-GB', { timeZone: zone, hour: '2-digit', minute: '2-digit', second: '2-digit',
-    hourCycle: 'h23' }).formatToParts(date);
-  const at = k => Number(p.find(x => x.type === k)?.value || 0);
-  return at('hour') * 3600 + at('minute') * 60 + at('second') + (date.getMilliseconds() || 0) / 1000;
+// Zagreb's date ("2026-12-27") and the seconds since its midnight, with the fraction of the second: the schedule counts
+// in seconds of the day, and what runs depends on the date.
+const clocks = new Map();
+export function tramNow(date = new Date(), zone = ZONE) {
+  if (!clocks.has(zone)) clocks.set(zone, new Intl.DateTimeFormat('en-GB', { timeZone: zone, year: 'numeric', month: '2-digit',
+    day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }));
+  const p = Object.fromEntries(clocks.get(zone).formatToParts(date).map(x => [x.type, x.value]));
+  return { day: `${p.year}-${p.month}-${p.day}`,
+    sec: p.hour * 3600 + p.minute * 60 + Number(p.second) + (date.getMilliseconds() || 0) / 1000 };
+}
+export const tramClock = (date, zone) => tramNow(date, zone).sec;
+
+// The kind of day a date is on ZET's own calendar ({ "2026-12-27": 3, … }). A date it does not have (the timetable has
+// run out) is taken for what its day of the week mostly is there.
+const utc = day => new Date(`${day}T12:00:00Z`);
+export const dayBefore = day => new Date(utc(day) - 86400000).toISOString().slice(0, 10);
+export function kindOfDay(calendar, day) {
+  if (calendar[day] !== undefined) return calendar[day];
+  const wd = utc(day).getUTCDay(), count = new Map();
+  for (const [d, k] of Object.entries(calendar)) if (utc(d).getUTCDay() === wd) count.set(k, (count.get(k) || 0) + 1);
+  return [...count].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
 }
 
 // ---------- The ride's pace (issue #26) ----------
@@ -79,6 +94,8 @@ export function parseTrams(json) {
     shapes: json.shapes,
     rails: json.rails || { ways: 0, points: 0, index: [] },
     tripIds: json.trip_ids,
+    calendar: json.calendar || null,
+    byPattern: !!json.columns?.trips?.includes('pattern'),
     headsigns: json.headsigns,
     stopNames: json.stop_names,
     vehicle: { model: vehicle.model || '', length: Number(vehicle.length_m) || 0,
@@ -86,11 +103,35 @@ export function parseTrams(json) {
   };
 }
 
-// The schedule over the three binaries: shape points (x, z), trips (5 ints), stop calls (5 ints).
+// The packed file has each pattern of stops once, in seconds from a trip's start, and seven ints a trip: the last two are
+// its pattern and the kinds of day it runs on (a bit each). Written out: five ints a trip, its own stop calls, its days.
+function unpack(packed, calls) {
+  const n = packed.length / 7, trips = new Int32Array(n * 5), days = new Int32Array(n), from = [];
+  for (let c = 0; c < calls.length; c += 5) from[calls[c]] ??= c;
+  from.push(calls.length);
+  let size = 0;
+  for (let t = 0; t < n; t++) { const p = packed[t * 7 + 5]; size += from[p + 1] - from[p]; }
+  const stops = new Int32Array(size);
+  for (let t = 0, at = 0; t < n; t++) {
+    for (let k = 0; k < 5; k++) trips[t * 5 + k] = packed[t * 7 + k];
+    days[t] = packed[t * 7 + 6];
+    const p = packed[t * 7 + 5], start = trips[t * 5 + 1];
+    for (let c = from[p]; c < from[p + 1]; c += 5, at += 5) {
+      stops[at] = t;
+      stops[at + 1] = calls[c + 1] + start;
+      stops[at + 2] = calls[c + 2] + start;
+      stops[at + 3] = calls[c + 3];
+      stops[at + 4] = calls[c + 4];
+    }
+  }
+  return { trips, stops, days };
+}
+
+// The schedule over the three binaries: shape points (x, z), trips and stop calls (five ints each, once unpacked).
 export function makeNet(trams, shapeBuf, tripBuf, stopBuf) {
   const pts = new Float32Array(shapeBuf);
-  const trips = new Int32Array(tripBuf);
-  const stops = new Int32Array(stopBuf);
+  const { trips, stops, days } = trams.byPattern ? unpack(new Int32Array(tripBuf), new Int32Array(stopBuf))
+    : { trips: new Int32Array(tripBuf), stops: new Int32Array(stopBuf), days: null };
   const nTrips = trips.length / 5;
   const nShapes = trams.shapes.length;
 
@@ -117,8 +158,10 @@ export function makeNet(trams, shapeBuf, tripBuf, stopBuf) {
   }
   for (let t = 0; t < nTrips; t++) stopStart[t + 1] += stopStart[t];
 
+  // The feed's "0_4_1501_15_10007" is trip "1501_15_10007" on service 0_4; the file has the trip's own part.
   const tripByExternalId = new Map();
   trams.tripIds.forEach((id, i) => tripByExternalId.set(id, i));
+  const tripOf = id => tripByExternalId.get(id) ?? tripByExternalId.get(String(id).replace(/^\d+_\d+_/, ''));
 
   const shapeOf = t => trips[t * 5];
   const startOf = t => trips[t * 5 + 1];
@@ -129,6 +172,16 @@ export function makeNet(trams, shapeBuf, tripBuf, stopBuf) {
   // The timetable counts the hours of a service day, so a night tram leaves at 24:30 or 25:10. Before noon such a trip's
   // clock is the day's plus twenty-four hours: at ten past midnight it reads 24:10. An answer put in again stays itself.
   const clockOf = (t, sec) => (sec < 43200 && endOf(t) > 86400 ? sec + 86400 : sec);
+
+  // Which trips the date has: until setDay is called, all of them. A trip on its second day (24:10) is the day before's.
+  let today = -1, yesterday = -1;
+  const bitOf = day => { const k = kindOfDay(trams.calendar, day); return k === null ? 0 : 1 << k; };
+  function setDay(day) {
+    if (!trams.calendar) return;
+    today = bitOf(day);
+    yesterday = bitOf(dayBefore(day));
+  }
+  const runs = (t, sec) => !days || (days[t] & (clockOf(t, sec) >= 86400 ? yesterday : today)) !== 0;
 
   // The point, and the direction of travel, `d` metres along shape s. The direction is the segment's, so a tram
   // always points the way its shape runs; on the last point it keeps the last segment's. `along` is the distance the
@@ -275,36 +328,40 @@ export function makeNet(trams, shapeBuf, tripBuf, stopBuf) {
     return n ? { name: trams.stopNames[stops[c + 4]] || '', d: stops[c + 3] / 100, sec: stops[c + 1], index: n - 1 } : null;
   }
 
-  // Every trip running at second `sec`: the schedule's own answer to how many trams are on the street.
+  // Every trip running at second `sec` of the day: the schedule's own answer to how many trams are on the street.
   function runningAt(sec) {
     const out = [];
-    for (let t = 0; t < nTrips; t++) { const own = clockOf(t, sec); if (own >= startOf(t) && own <= endOf(t)) out.push(t); }
+    for (let t = 0; t < nTrips; t++) { const own = clockOf(t, sec); if (own >= startOf(t) && own <= endOf(t) && runs(t, sec)) out.push(t); }
     return out;
   }
 
   // The most trams that can ever be running at once, from the starts and ends alone: the capacity of one
   // InstancedMesh, so a busy second never writes past it.
   function peakRunning() {
-    const events = [];
-    for (let t = 0; t < nTrips; t++) { events.push([startOf(t), 1], [endOf(t), -1]); }
-    events.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-    let n = 0, peak = 0;
-    for (const [, k] of events) { n += k; peak = Math.max(peak, n); }
-    return Math.max(1, peak);
+    let peak = 1;
+    for (const kind of trams.calendar ? new Set(Object.values(trams.calendar)) : [null]) {
+      const events = [];
+      for (let t = 0; t < nTrips; t++) if (kind === null || !days || days[t] & 1 << kind) events.push([startOf(t), 1], [endOf(t), -1]);
+      events.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+      let n = 0;
+      for (const [, k] of events) { n += k; peak = Math.max(peak, n); }
+    }
+    return peak;
   }
 
   return {
-    trams, trips, nTrips, tripByExternalId,
+    trams, trips, nTrips, tripByExternalId, tripOf, setDay, runs,
     lineOf, headsignOf, pointAt, positionAt, projectAt, nextStopAt, runningAt, peakRunning, runAt, secondAt, clockOf,
     shapeOf, startOf, endOf, lengthOf: t => shapeLength[shapeOf(t)],
   };
 }
 
 // ---------- The live feed on the timetable ----------
-// ZET's feed names a trip of the day's own service, and the timetable this map carries is one published day: the ids of
-// two services never meet (on 26 December 2026 none of 91 trams matched). So a live tram is put on a trip by what can
-// be checked: its line, the track it stands on, the way it moves, and then the smallest difference in time. What the
-// trip lends it is the way from stop to stop; where it is, comes from the feed.
+// ZET's feed names a trip of the day's own service, and while this map's timetable is the one ZET drives by, that is the
+// trip. ZET publishes a new one every few weeks and numbers its trips anew, so the name is taken only when the tram is on
+// that trip's line, on its track and not far off its time. Otherwise a live tram is put on a trip by what can be checked:
+// its line, the track it stands on, the way it moves, and then the smallest difference in time. What the trip lends it is
+// the way from stop to stop; where it is, comes from the feed.
 // The timetable lets two trams stand at one stop in the same minute, and a feed's fixes are only so exact; on the rails
 // one of them waits behind the other. spaceOut moves the later of two trams on one track back until GAP metres lie
 // between their middles, and lets it go on when the first has left. list: { trip, d, x, z, heading } each, changed in
@@ -412,7 +469,7 @@ export function spaceOut(list, place, state, dt) {
   return list;
 }
 
-export const LIVE = { offTrack: 45, staleS: 600, moved: 35, maxShiftS: 5400 };
+export const LIVE = { offTrack: 45, staleS: 600, moved: 35, maxShiftS: 5400, namedS: 2700 };
 
 // vehicles: the feed's trams ({ id, trip, route, x, z, ts }); fixSec(v): the second of the day of its fix; was: the last
 // answer's Map by vehicle id, for the way it moves and to keep a tram on its trip. Answers Map id -> { trip, d, late,
@@ -440,17 +497,22 @@ export function matchLive(net, vehicles, fixSec, was = new Map()) {
       }
       return shapes.get(s);
     };
-    const exact = net.tripByExternalId.get(v.trip);
-    const keep = exact ?? old?.trip;
-    if (keep !== undefined && !taken.has(keep)) {
+    const named = net.tripOf(v.trip);
+    const keep = [named, old?.trip].find(t => {
+      if (t === undefined || taken.has(t) || !net.runs(t, day) || !place(t)) return false;
+      if (t !== named || t === old?.trip) return true;
+      const line = net.lineOf(t);
+      return (!v.route || [line?.short, line?.id].includes(String(v.route)))
+        && Math.abs(net.clockOf(t, day) - net.secondAt(t, place(t).d)) < LIVE.namedS;
+    });
+    if (keep !== undefined) {
       const p = place(keep);
-      if (p) {
-        taken.add(keep);
-        out.set(v.id, { trip: keep, d: p.d, late: net.clockOf(keep, day) - net.secondAt(keep, p.d), x: v.x, z: v.z, ts: v.ts, from });
-        continue;
-      }
+      taken.add(keep);
+      out.set(v.id, { trip: keep, d: p.d, late: net.clockOf(keep, day) - net.secondAt(keep, p.d), x: v.x, z: v.z, ts: v.ts, from });
+      continue;
     }
     for (const t of byLine.get(String(v.route)) ?? []) {
+      if (!net.runs(t, day)) continue;
       const sec = net.clockOf(t, day);
       if (sec < net.startOf(t) - LIVE.maxShiftS || sec > net.endOf(t) + LIVE.maxShiftS) continue;
       const p = place(t);

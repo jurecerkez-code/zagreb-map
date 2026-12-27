@@ -9,7 +9,7 @@ An interactive 3D map of Zagreb: buildings, streets, terrain and trams. Built fr
 ## Use it
 
 - The map opens **as it is**: facades, roofs from the city's model, shadows, trees by season, rain and snow.
-- **Ride a tram** as a passenger. Pick one that is at a stop now, look out at the real streets, and switch a radio on. The tram follows ZET's live positions; without them it follows the timetable, and the screen says so.
+- **Ride a tram** as a passenger. Pick one that is at a stop now, look out at the real streets, and switch a radio on. The tram follows ZET's live positions; without them it follows ZET's timetable for that very date, holidays included, and the screen says so.
 - **By year**: move through **1200 to 2026** on the timeline, with **six construction-period classes**. Unknown stays explicitly unknown.
 - Click a building for its recorded year or period, source, height, floors and available address details.
 - Search streets, addresses, districts and known buildings.

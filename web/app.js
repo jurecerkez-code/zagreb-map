@@ -80,7 +80,7 @@ import { ERA_GLSL, FACADE_GLSL, SKIN_GLSL } from './facade.js';
 import { makePosterPass, posterInks, posterColours, posterYear, nearestIndex } from './poster.js';
 import { DISPLAY_FOG_GLSL, syncDisplaySky } from './display-fog.js';
 import { REAL_GLSL, SHADOWMAP_GLSL, realUniforms, setDaylight, daylight, makeSunShadows, makeSkyMap, STILL_LAYER, HOUSE_LAYER, MOVER_LAYER } from './real.js';
-import { STREET_GLSL, UNDER_CARPET_GLSL, carpetUniforms, makeCarpet, loadStreet } from './carpet.js';
+import { STREET_GLSL, UNDER_CARPET_GLSL, carpetUniforms, makeCarpet, loadStreet, withRails } from './carpet.js';
 import { STYLE_GLSL, WALLS_GLSL, wallUniforms, loadFacades, loadShops, markLooks, markStoreys, readLooks } from './walls.js';
 import { makeStartupQueue, buildInfoAllowed } from './startup-load.js';
 import { makeMapUpdateMonitor, makeMapUpdateChip } from './cache-update.js';
@@ -5356,6 +5356,7 @@ async function startRoads(baseGrid) {
   roadsStarted = true;
   try {
     roads = await makeRoads({ THREE, compiled, base: DATA, baseGrid, scene, surfaceAt, uniforms, config });
+    Object.assign(roads, withRails(roads, trams?.newRails ?? []));
     window.__roads = () => roads;
     roads.setNight(!!uniforms.uNight.value);
     console.log('streets', roads.drawn);
