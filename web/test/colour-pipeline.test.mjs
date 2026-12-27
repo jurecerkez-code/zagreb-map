@@ -47,6 +47,7 @@ test('every real ShaderMaterial writes the required ordered display tail', () =>
     ['cafe.js', 'const FRAG =', 'fragmentShader: FRAG', 1, 'o'],
     ['dust.js', 'const FRAG =', 'fragmentShader: FRAG', 1, 'o'],
     ['trg.js', 'const FRAG =', 'fragmentShader: FRAG', 1, 'o'],
+    ['furniture.js', 'const FRAG =', 'fragmentShader: FRAG', 2, 'o'],      // a shelter's pane ends early, with its own tail
     ['cathedral.js', 'const FRAG =', 'fragmentShader: FRAG', 1, 'o'],
     // the tram's body, its lit signs and its glass share one tail by name, checked below
     ['tram-model.js', 'const TAIL =', 'fragmentShader: BODY', 1, 'gl_FragColor'],
