@@ -197,6 +197,28 @@ export function withoutLid(roof, foot, slip = -1) {
   return { rxz, ry, rtri: tri, lid };
 }
 
+// Along many a street the model takes the last metres of a house for a roof a metre or two over the pavement, where its
+// photograph saw half wall and half street: a blank box before the shops, and nothing in the wall above it. A strip like
+// that is dropped (`low` its triangles, `strip` its rim, for the walls that stood round it); a wide one, a terrace, stays.
+const KNEE = 22, TALL = 50, NARROW = 45;                       // decimetres
+export function withoutKnee(roof) {
+  const { rxz, ry, rtri } = roof, low = [], tri = [];
+  let top = 0, lowArea = 0;
+  for (const y of ry) if (y > top) top = y;
+  if (top < TALL) return roof;
+  for (let i = 0; i < rtri.length; i += 3) {
+    const [a, b, c] = [rtri[i], rtri[i + 1], rtri[i + 2]];
+    if (Math.max(ry[a], ry[b], ry[c]) > KNEE) { tri.push(a, b, c); continue; }
+    low.push(a, b, c);
+    lowArea += Math.abs((rxz[2 * b] - rxz[2 * a]) * (rxz[2 * c + 1] - rxz[2 * a + 1]) - (rxz[2 * c] - rxz[2 * a]) * (rxz[2 * b + 1] - rxz[2 * a + 1])) / 2;
+  }
+  if (!low.length || !tri.length) return roof;
+  const strip = roofRim({ rxz, ry, rtri: low });
+  let round = 0;
+  for (let i = 0; i < strip.length; i += RIM) round += Math.hypot(strip[i + 3] - strip[i], strip[i + 5] - strip[i + 2]);
+  return 2 * lowArea > NARROW * round ? roof : { rxz, ry, rtri: tri, strip, low };
+}
+
 // How often each edge a > b of a roof is left over, in a square of its corners: a Map was half of this worker's time. One
 // square serves every roof it is large enough for, and whoever writes in it wipes it again.
 const EDGES = new Int8Array(1 << 20);
@@ -533,6 +555,24 @@ function roofAt({ rxz, ry, rtri }, box, x, z, least, most) {
   return high;
 }
 
+// How far down a wall goes that hangs from edge i of a rim, (nx, nz) out of the house: to the wall below it, or to the
+// roof that lies before it but no higher than `body`, where the walls round the house end. To the ground where the house is
+// open there, and where less than a storey would be left under it: what lies there hides the rest.
+const STOREY = 26;
+function footOf(roof, box, house, walls, rim, i, nx, nz, body) {
+  const ax = rim[i], az = rim[i + 2], cx = rim[i + 3], cz = rim[i + 5], most = Math.min(rim[i + 1], rim[i + 4]), have = reach(walls, ax, az, cx, cz);
+  let foot = body, open = 0, off = 0;
+  for (const f of ALONG) {
+    const x = ax + (cx - ax) * f + 3 * nx, z = az + (cz - az) * f + 3 * nz;
+    if (!house(x, z)) { off++; continue; }
+    const y = roofAt(roof, box, x, z, 0, most);
+    if (y < 0) open++; else if (y < foot) foot = Math.round(y) - 1;
+  }
+  if (open === ALONG.length) return 0;
+  if (have >= 0) return Math.min(have, foot);
+  return foot < STOREY || roof.strip && open + off === ALONG.length ? 0 : foot;       // beside a strip that is gone no wall was drawn
+}
+
 const SLIVER = 3;           // decimetres
 const LAP = 12;             // decimetres: a lower step than this between two slopes is roofed over, not walled
 
@@ -566,8 +606,9 @@ function buildV2(t, streets) {
   }
   for (let b = 0; b < t.nB; b++) {
     if (!t.roofs[b]) continue;
-    const bare = withoutLid(t.roofs[b], footprint(t, b), SLIP_DM - t.ground[b]), r = roofs[b] = sewn(bare, houseAt(t, b));
-    r.lid = bare.lid;
+    const bare = withoutLid(t.roofs[b], footprint(t, b), SLIP_DM - t.ground[b]), own = withoutKnee(bare), house = houseAt(t, b);
+    const r = roofs[b] = sewn(own, own.low ? (x, z) => house(x, z) && !roofed({ rxz: own.rxz, rtri: own.low }, x, z) : house);
+    r.lid = bare.lid; r.strip = own.strip;
     extraVerts += r.rxz.length / 2;
     extraIdx += r.rtri.length;
     rims[b] = roofRim(r);
@@ -609,7 +650,8 @@ function buildV2(t, streets) {
           // part whose plate was taken away has no walls of its own.
           const under = p > t.partStart[b] && found === null
             && (have >= 0 || roof === real?.lid || roofed(real, (ax + cx) / 2, (az + cz) / 2));
-          if (!under && !open && have < eave && !(stands.get(key) >= eave)) {
+          const before = found === null && real?.strip && rimOver(real.strip, (ax + cx) / 2, (az + cz) / 2) < Infinity;       // stood round a strip that is gone
+          if (!under && !before && !open && have < eave && !(stands.get(key) >= eave)) {
             stands.set(key, eave);
             if (rim) walls.push(ax, az, cx, cz, eave);
             const notch = mouths && !foot ? notchOf(ax, az, cx, cz, eave, mouths) : null;
@@ -680,7 +722,9 @@ function buildV2(t, streets) {
         }
         // A rim above the walls: a tower's storeys over a lower roof, a gable, a raised eave. A wall hangs from it to
         // the height the footprint's walls reach; without it the upper roof floated over the street.
-        point(pos, v, ax, Math.min(ay, body), az); point(pos, v + 1, cx, Math.min(cy, body), cz); point(pos, v + 2, cx, cy, cz); point(pos, v + 3, ax, ay, az);
+        // Where what lies before it is lower than those walls, it goes down to that, or to the ground.
+        const foot = footOf(real, box, house, walls, rim, i, nx, nz, body);
+        point(pos, v, ax, Math.min(ay, foot), az); point(pos, v + 1, cx, Math.min(cy, foot), cz); point(pos, v + 2, cx, cy, cz); point(pos, v + 3, ax, ay, az);
         if (Math.abs(ay - cy) < 0.12 * L) runs(wall, v, L);   // near level: a storey, with windows
         bld.fill(b, v, v + 4);
         quad(idx, k, v);
