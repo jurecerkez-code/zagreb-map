@@ -219,7 +219,7 @@ test('?fade= and the terrain worker go through web/terrain.js\'s checked helpers
   // and the flat water is drawn only with it, so the land never shows the sky's colour while the terrain loads (the
   // final review's VIEWER-4): with the terrain in, its own water at the levels replaces it
   assert.match(src, lines('if (!TERRAIN) await showFlat();', 'return waterBuf;'));
-  assert.match(src, lines('async function showFlat() {', 'await loadLand();', 'flat.add(water);', '}'));
+  assert.match(src, lines('async function showFlat() {', 'await loadLand();', 'sheet.visible = false;', 'flat.add(water);', '}'));
   assert.equal([...src.matchAll(/flat\.add\(water\)/g)].length, 1);
   assert.match(src, lines(
     'try { await loadTerrain(base); }',

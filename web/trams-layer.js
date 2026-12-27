@@ -223,7 +223,7 @@ export async function makeTrams({ THREE, base, scene, camera, surfaceAt, uniform
   // Where a drawn tram is on its timetable, its own lateness counted in: at a stop until `leaves` seconds from now, or
   // `arrives` seconds short of the next one. `at` is that stop's place along the track.
   function statusOf(e, sec = tramClock()) {
-    const run = net.runAt(e.trip, e.d), own = sec - e.late, stop = net.nextStopAt(e.trip, e.d);
+    const run = net.runAt(e.trip, e.d), own = net.clockOf(e.trip, sec - e.late), stop = net.nextStopAt(e.trip, e.d);
     if (!run || !stop) return null;
     const standing = Math.abs(stop.d - e.d) < 1 && run.dep > own && Math.abs(run.d0 - e.d) < 1;
     return { stop: stop.name || '', at: stop.d, standing, leaves: standing ? run.dep - own : null, arrives: standing ? 0 : Math.max(0, run.arr - own, (e.held || 0) / 8) };
@@ -243,7 +243,7 @@ export async function makeTrams({ THREE, base, scene, camera, surfaceAt, uniform
   // When the first tram goes out, "4:05", for the hours when none is.
   function wakes(sec = tramClock()) {
     let best = Infinity;
-    for (let t = 0; t < net.nTrips; t++) { const s = net.startOf(t); if (s > sec && s < best) best = s; }
+    for (let t = 0; t < net.nTrips; t++) { const s = net.startOf(t) + sec - net.clockOf(t, sec); if (s > sec && s < best) best = s; }
     return best === Infinity ? null : `${Math.floor(best / 3600) % 24}:${String(Math.floor(best / 60) % 60).padStart(2, '0')}`;
   }
 

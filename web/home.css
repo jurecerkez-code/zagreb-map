@@ -43,6 +43,7 @@
 
 /* The two things to do first: get on a tram, and watch the city grow. */
 .home-acts { position: fixed; z-index: 9; left: 50%; bottom: calc(env(safe-area-inset-bottom, 0px) + 34px); transform: translateX(-50%); display: flex; align-items: center; gap: 10px; }
+.home-acts > button { flex: none; white-space: nowrap; }
 .grow-open { display: inline-flex; align-items: center; gap: 9px; min-height: 48px; padding: 0 20px 0 16px; border: 1px solid rgba(255, 255, 255, .2); border-radius: 999px; cursor: pointer;
   background: rgba(11, 13, 51, .74); color: #fff; font: 600 15px/1 var(--font, inherit); white-space: nowrap; -webkit-backdrop-filter: blur(14px) saturate(140%); backdrop-filter: blur(14px) saturate(140%); }
 .grow-open:hover { background: rgba(30, 35, 96, .86); }
@@ -140,3 +141,17 @@ body:not(.real) .home-acts { left: 352px; bottom: calc(env(safe-area-inset-botto
 }
 @media (max-height: 480px) { .film-year { font-size: 44px; } .film-floor { gap: 4px; padding-top: 40px; padding-bottom: 6px; } .film::before, .film::after { height: 10px; } .film-floor { bottom: 10px; } }
 @media (prefers-reduced-motion: reduce) { .film::before, .film::after, .film-tag::before, .film-tag p { animation: none; } }
+
+/* The building's card, About and the sheets over the real city: one dark sheet nearly without transparency, so small
+   text needs no patch of its own behind it (zagreb-lab.css puts one there, for its clearer glass). */
+:root[data-ui] .real :is(.card, .card.pinned, .about, .lab-more, .look) { background: rgba(13, 16, 58, .95); }
+.real .card { border-radius: 16px; overflow: hidden auto; box-shadow: 0 18px 50px rgba(4, 6, 24, .38); }
+.real .card :is(.lab-kicker, .y, .dating a, .card-wrong, section, .fact), .real .about-tabs, .real .about :is(a, .lab-kicker) { background: transparent; }
+.real .card .lab-kicker { display: none; }
+.real .card .y { padding: 0; border: 0; font: 650 34px/1.05 var(--display, Inter), system-ui, sans-serif; letter-spacing: -.03em; }
+.real .card .card-head h3 { font-size: 19px; }
+.real .card :is(dd, .photo figcaption) { font-family: inherit; }
+.real .card .photo figcaption { padding: 7px 16px 0; background: transparent; color: var(--ui-muted); letter-spacing: 0; text-transform: none; }
+.real .card .photo img { border-radius: 0; }
+.real .card.monument .photo img { max-height: 300px; object-position: 50% 6%; }
+.real .card .monument-credit { padding: 0 16px 12px; }

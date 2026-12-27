@@ -232,7 +232,7 @@ test('@zagreb-lab Croatian is real translated chrome, not an English mockup', as
   await expect(page.locator('.look-open')).toContainText('Izgled');
   await page.locator('#lab-more-button').click();
   await expect(page.locator('#lab-more-title')).toHaveText('Više');
-  await expect(page.locator('#lab-more-items .north-open')).toContainText('Sjever');
+  await expect(page.locator('#lab-more-items .north-open')).toContainText('Kompas');
   await expect(page.locator('#lab-spec')).toContainText('Podloga');
 });
 

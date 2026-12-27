@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { parseTrams, makeNet, tramClock, tramInfo, tramHtml, ZONE, RIDE_PROFILE, runProfile, dwellFor } from '../trams.js';
+import { parseTrams, makeNet, matchLive, tramClock, tramInfo, tramHtml, ZONE, RIDE_PROFILE, runProfile, dwellFor } from '../trams.js';
 import { makeT } from '../i18n.js';
 
 const I18N = Object.fromEntries(['en', 'hr'].map(l => [l, JSON.parse(readFileSync(new URL(`../i18n/${l}.json`, import.meta.url), 'utf8'))]));
@@ -143,4 +143,18 @@ test('the tooltip\'s HTML is escaped and leaves out the lines with nothing to sa
   assert.ok(html.includes('tram-title'));
   assert.ok(!html.includes('tram-next'), 'no next stop, no line');
   assert.equal(tramHtml({ ...bare, route: '<b>x</b>' }, esc).includes('&lt;b&gt;'), true);
+});
+
+test('after midnight the night trams run: the timetable writes them 24:30, the clock says 0:30', () => {
+  const night = makeNet(parseTrams(JSON_T), f32(shapes), i32([0, 86000, 87000, 0, 0, 1, 90000, 90200, 0, 1]),
+    i32([0, 86000, 86000, 0, 0, 0, 87000, 87000, 20000, 2, 1, 90000, 90000, 0, 0, 1, 90200, 90200, 8000, 1]));
+  assert.deepEqual(night.runningAt(86200), [0], 'ten to midnight and a bit');
+  assert.deepEqual(night.runningAt(300), [0], 'the same tram, five past midnight');
+  assert.deepEqual(night.runningAt(3700), [1], '25:01:40 is 1:01:40');
+  assert.deepEqual(night.runningAt(43300), [], 'noon knows no night tram');
+  assert.ok(night.positionAt(0, 300).d > night.positionAt(0, 86200).d, 'it keeps going');
+  assert.equal(night.clockOf(0, night.clockOf(0, 300)), 86700, 'put in again it stays itself');
+  const [m] = matchLive(night, [{ id: 'v', trip: 'x', route: '17', x: 40, z: 0, ts: 0 }], () => 300).values();
+  assert.equal(m.trip, 0, 'the feed finds it too');
+  assert.ok(Math.abs(m.late) < 900, `late by ${m.late} s, not by a day`);
 });

@@ -472,6 +472,10 @@ scene.add(flat);
 const land = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color: THEME.land }));
 const water = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color: THEME.water }));
 land.position.y = -0.05;
+// Until the land is in the first houses stand on a plain sheet of its colour, not in the sky.
+const sheet = new THREE.Mesh(new THREE.CircleGeometry(14000, 48).rotateX(-Math.PI / 2), land.material);
+sheet.position.y = -0.5;
+flat.add(sheet);
 water.position.y = -0.4;
 // Whether the water's polygons are in: showFlat adds the water mesh even when water.bin failed, as an empty mesh, and
 // the boats sail only on water that is drawn (boatsNow).
@@ -492,6 +496,7 @@ async function loadLand() {
 // The flat map: the land, then the water with it (its geometry arrives with loadBase, before or after).
 async function showFlat() {
   await loadLand();
+  sheet.visible = false;
   flat.add(water);
 }
 
@@ -1406,7 +1411,7 @@ async function loadMonuments() {
     streets: { nearestStreet: (x, z) => roads?.nearestStreet?.(x, z) } });
   monuments.setOn(monumentsOn);
   if (trg) monuments.cede(trg.stands);
-  if (column) monuments.cede([COLUMN.id]);
+  if (column) monuments.cede([COLUMN.id], COLUMN.tall);
   monuments.place();
   scene.add(monuments.group);
   switcher.markLayers();
@@ -2020,6 +2025,8 @@ const TERRAIN_FRAG = /* glsl */`
             photoGround = mix(photoGround, vec4(clip.rgb, 1.0), clip.a);
           }
           c = mix(c, photoGround.rgb, photoGround.a);
+        } else if (uReal > 0.0 && uFotoGround < 0.5) {
+          c = mix(c, vec3(0.102, 0.107, 0.096), uReal);   // while the photograph is on the line: its own mean, not the drawing's paper
         }
         // The mapped green cover (parks, meadows, the Medvednica forest) painted over the ground: a texture, not
         // geometry, so it follows the hills by construction and can never sink under them.
@@ -2287,7 +2294,7 @@ async function loadTerrain(base) {
   waterLevels.geometry.boundingSphere = waterLevels.geometry.boundingBox.getBoundingSphere(new THREE.Sphere());
   waterLevels.renderOrder = 2;
   flat.add(waterLevels);            // hidden in the pick pass, as the flat water is
-  land.visible = water.visible = false;
+  land.visible = water.visible = sheet.visible = false;
   const waterPolys = parsePolygons(waterBuf);
   waterAt = (x, z) => levelAt(waterPolys, m.levels, x, z);
   for (const l of labels) if (l.mesh && l.L.water) l.mesh.material.userData.level.value = waterAt(l.x, l.z);
@@ -2400,11 +2407,15 @@ const pickPixel = new Uint8Array(4);
 // layer 1, so they simply do not exist here (only what survived the pick's own masks ever moved to the mask list:
 // veg, labels, monuments, stories, faints, plaques, the metro, the weather, boats, trams and the highlight).
 let pickMask = -1;
+// A tile's far twin (flat roofs) wears the pick's paint too: left in its own, its colour would be read as a building.
+function pickDress(as) {
+  for (const m of meshes) { m.material = m.userData[as]; if (m.userData.flat) m.userData.flat.material = m.userData.flat.userData[as]; }
+  for (const m of terrainMeshes) m.material = m.userData[as];
+}
 function pickSetup(x, y) {
   const w = renderer.domElement.clientWidth, h = renderer.domElement.clientHeight;
   camera.setViewOffset(w, h, x, y, 1, 1);
-  for (const m of meshes) m.material = m.userData.pick;
-  for (const m of terrainMeshes) m.material = m.userData.pick;
+  pickDress('pick');
   pickMask = camera.layers.mask;
   camera.layers.set(1);
   renderer.setRenderTarget(pickTarget);
@@ -2415,8 +2426,7 @@ function pickSetup(x, y) {
 function pickRestore() {
   renderer.setRenderTarget(null);
   renderer.setClearColor(skyNow(), 1);
-  for (const m of meshes) m.material = m.userData.draw;
-  for (const m of terrainMeshes) m.material = m.userData.draw;
+  pickDress('draw');
   camera.layers.mask = pickMask;
   camera.clearViewOffset();
 }
@@ -2619,8 +2629,10 @@ let slideAt = 0;                  // the pinned card's photo in the year strip (
 // a tall card (a photo and an excerpt) never covers them or a timeline handle; it scrolls inside when it is taller
 // than that room. The hover card follows the pointer anywhere; on a phone the card is a sheet (styles.css).
 function placeCard(x, y) {
+  // As it is has no timeline; the two things to do there take its place.
+  const foot = [hist, document.querySelector('.home-acts')].map(e => e.getBoundingClientRect()).filter(r => r.height > 0).map(r => r.top);
   const room = card.classList.contains('pinned') && !phone.matches
-    ? [document.querySelector('.corner').getBoundingClientRect().bottom + 8, hist.getBoundingClientRect().top - 8]
+    ? [document.querySelector('.corner').getBoundingClientRect().bottom + 8, Math.min(innerHeight, ...foot) - 8]
     : [12, innerHeight - 12];
   card.style.maxHeight = card.classList.contains('pinned') && !phone.matches ? `${Math.max(160, room[1] - room[0])}px` : '';
   const r = card.getBoundingClientRect();
@@ -2831,7 +2843,7 @@ function pinMonument(m, x, y) {
     };
   }
   const renderMount = card.querySelector('.monument-render-mount');
-  try {
+  if (renderMount) try {
     const preview = monuments.renderCard(m);   // synchronous offscreen target + readback, only once per monument id
     preview.canvas.setAttribute('aria-label', T('monument.render'));
     preview.canvas.title = `${m.name || T(`monument.type.${m.kind}`)} · ${T('monument.render')}`;
@@ -4897,8 +4909,7 @@ function applyLook(name) {
   });
   weather.retheme(THEME);
   applySky();
-  land.material.color.set(THEME.land);
-  water.material.color.set(THEME.water);
+  paintFlat();
   uniforms.uLand.value.set(THEME.land);
   uniforms.uWater.value.set(THEME.water);
   uniforms.uQuay.value.set(THEME.quay);
@@ -5004,7 +5015,7 @@ async function loadColumn() {
   column = await makeColumn({ THREE, uniforms, surfaceAt, invalidate: () => arrive(300) });
   column.group.children[0].layers.enable(SOLID_LAYER);
   scene.add(column.group);
-  monuments?.cede([COLUMN.id]);
+  monuments?.cede([COLUMN.id], COLUMN.tall);
   arrive(300);
 }
 function boxOfChurch() {
@@ -5072,7 +5083,14 @@ function stepEye(dt, now) {
   if (eye.step(dt, now, { on: ride.inside && realOn(), dark: uniforms.uNight.value > 0.5, soft: kind === 'rain' || kind === 'snow', probe: eyeProbe, p: camera.position })) syncDaylight();
 }
 // The light follows the sun's mode and the weather; both looks share uSun, only this one has colours by the hour.
+// The land and the water before the terrain is in: the drawing's paper by year, the city's own ground in the real look.
+function paintFlat() {
+  const real = document.body.classList.contains('real'), night = uniforms.uNight.value > 0.5;
+  land.material.color.set(real ? (night ? 0x15171d : 0x9b9c93) : THEME.land);
+  water.material.color.set(real ? (night ? 0x0d1420 : 0x5f7480) : THEME.water);
+}
 function syncDaylight() {
+  paintFlat();
   const kind = weather?.kind;
   setDaylight(uniforms, daylight({ elevation: Math.max(-2, sunState?.elevation ?? 38), night: uniforms.uNight.value > 0.5,
     overcast: kind === 'rain' ? 0.92 : kind === 'snow' ? 0.85 : 0 }), eye.gain);

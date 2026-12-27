@@ -1,4 +1,4 @@
-// The monument card's quiet golden-hour view. No DOM is touched at module scope: the canvas and ImageData factories are
+// The monument card's own view, in soft daylight. No DOM is touched at module scope: the canvas and ImageData factories are
 // injectable, and Node can exercise the complete renderer -> readback -> canvas path without a browser or a GL context.
 import { monumentFront } from './monument-forms.js';
 
@@ -23,8 +23,8 @@ export function monumentView(m, { surfaceAt = () => 0, streets = {}, base = null
     size: [MONUMENT_RENDER_WIDTH, MONUMENT_RENDER_HEIGHT], h, ground, base: baseY, front, target,
     camera: { position: [x + front.vector[0] * horizontal, target[1] + rise, z + front.vector[1] * horizontal],
       fov: 35, near: Math.max(0.03, h * 0.01), far: Math.max(100, h * 30) },
-    background: '#f4e3c0',
-    light: { color: '#ffd39a', direction: [front.vector[0] * 0.8, 0.38, front.vector[1] * 0.8] },
+    background: '#c3cfd8',
+    light: { color: '#fff1dc', direction: [front.vector[0] * 0.8, 0.38, front.vector[1] * 0.8] },
   };
 }
 
@@ -32,6 +32,13 @@ export function flipRenderPixels(source, width, height) {
   const flipped = new Uint8ClampedArray(width * height * 4), stride = width * 4;
   for (let y = 0; y < height; y++) flipped.set(source.subarray(y * stride, (y + 1) * stride), (height - 1 - y) * stride);
   return flipped;
+}
+
+// A render target holds linear light; a canvas shows sRGB. Unencoded, stone reads as brass.
+const SRGB = Uint8ClampedArray.from({ length: 256 }, (_, i) => { const c = i / 255; return 255 * (c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055); });
+export function encodePixels(rgba) {
+  for (let i = 0; i < rgba.length; i += 4) for (let k = 0; k < 3; k++) rgba[i + k] = SRGB[rgba[i + k]];
+  return rgba;
 }
 
 export function pixelVariance(rgba) {
@@ -74,12 +81,9 @@ export function makeMonumentPreview(T, {
       uniforms.uSun?.value?.set(...view.light.direction).normalize();
       if (uniforms.uFog?.value?.set) uniforms.uFog.value.set(1e9, 1e9 + 1);
       if (uniforms.uFogColor?.value?.set) uniforms.uFogColor.value.set(view.background);
-      // The custom monument shader has no Light objects: give its directional light and palette the golden tint.
-      if (uniforms.uStone?.value?.lerp) uniforms.uStone.value.lerp(new T.Color('#ffe0a3'), 0.12);
-      for (const c of uniforms.uFig?.value || []) c.lerp?.(new T.Color(view.light.color), 0.07);
       scene.add(mesh);
       ground = new T.Mesh(new T.CircleGeometry(view.h * 4, 48),
-        new T.MeshBasicMaterial({ color: '#b9a273', side: T.DoubleSide }));
+        new T.MeshBasicMaterial({ color: '#8d8a82', side: T.DoubleSide }));
       ground.rotation.x = -Math.PI / 2; ground.position.set(m.x, view.ground - 0.035, m.z);
       scene.add(ground);
 
@@ -87,7 +91,7 @@ export function makeMonumentPreview(T, {
       renderer.setRenderTarget(target);
       renderer.render(scene, camera);
       renderer.readRenderTargetPixels(target, 0, 0, width, height, pixels);
-      const flipped = flipRenderPixels(pixels, width, height);
+      const flipped = encodePixels(flipRenderPixels(pixels, width, height));
       if (!ImageDataClass) throw new Error('monument preview needs ImageData');
       const canvas = createCanvas(); canvas.width = width; canvas.height = height;
       const context = canvas.getContext('2d');

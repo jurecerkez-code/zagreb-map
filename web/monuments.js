@@ -264,9 +264,11 @@ export function makeMonuments(THREE, { list, uniforms, surfaceAt, camera, render
     mat.uniforms.uWater.value.set(C.water); mat.uniforms.uGold.value.set(C.gold);
   }
   // Those the real look draws itself (web/trg.js) leave it there; their cards and the map by year keep the small ones.
-  function cede(ids) {
+  // tall: how high that model stands, in metres, where it was judged from photographs.
+  function cede(ids, tall = null) {
     list.forEach((m, i) => {
       if (!ids.includes(m.id)) return;
+      m.modelled = true; m.tall = tall;
       const [k, j] = slot[i], span = meshes[k].geometry.getAttribute('aSpan');
       span.setW(j, 10 + span.getW(j) % 10); span.needsUpdate = true;
     });
@@ -344,7 +346,8 @@ export function monumentCard(m, { T, esc, link, lang, photoHtml }) {
   const facts = [
     m.by?.length && [esc(T(m.by.length > 1 ? 'monument.sculptors' : 'monument.sculptor')), m.by.map(esc).join(', ')],
     [esc(T('monument.material')), esc(T(`monument.mat.${m.mat}`))],
-    [esc(T('monument.height')), esc(m.hsrc && !/estimate/.test(m.hsrc) ? T('monument.height.m', { m: m.h }) : T('monument.height.est', { m: m.h }))],
+    [esc(T('monument.height')), esc(m.hsrc && !/estimate/.test(m.hsrc) ? T('monument.height.m', { m: m.h })
+      : m.tall ? T('monument.height.photo', { m: Math.round(m.tall) }) : T('monument.height.est', { m: m.h }))],
     m.ins && [esc(T('monument.inscription')), `<q>${esc(m.ins)}</q>`],
   ].filter(Boolean);
   const exLang = m.ex?.[lang] ? lang : m.ex?.hr ? 'hr' : m.ex?.en ? 'en' : null;
@@ -355,7 +358,8 @@ export function monumentCard(m, { T, esc, link, lang, photoHtml }) {
   const renderLabel = esc(T('monument.render'));
   const mediaId = `monument-media-${hashAngle(m.id || m.name || 'map')}`;
   const renderFigure = `<figure class="monument-render"><div class="monument-render-mount"></div><figcaption>${renderLabel}</figcaption></figure>`;
-  const media = photoHtml ? `<div class="monument-media">
+  // One the real look models itself stands in the city as its photograph shows it: no drawing of the small one beside it.
+  const media = photoHtml && m.modelled ? photoHtml : photoHtml ? `<div class="monument-media">
     <div class="monument-media-tabs" role="tablist" aria-label="${esc(T('monument.media'))}">
       ${['photo', 'render'].map((tab, i) => `<button type="button" role="tab" id="${mediaId}-${tab}-tab" data-monument-tab="${tab}"
         aria-controls="${mediaId}-${tab}-panel" aria-selected="${i === 0}" tabindex="${i === 0 ? 0 : -1}">${esc(T(`monument.${tab}`))}</button>`).join('')}

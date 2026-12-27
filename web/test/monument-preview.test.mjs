@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as THREE from '../vendor/three.core.js';
 import { makeMonuments, monumentCard, FIGURE_AT } from '../monuments.js';
-import { monumentView, makeMonumentPreview, flipRenderPixels, pixelVariance, nextMonumentMediaTab } from '../monument-preview.js';
+import { monumentView, makeMonumentPreview, flipRenderPixels, encodePixels, pixelVariance, nextMonumentMediaTab } from '../monument-preview.js';
 
 const close = (got, want, tolerance = 1e-6) => assert.ok(Math.abs(got - want) <= tolerance, `${got} != ${want}`);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -46,7 +46,7 @@ function statueLayer(m = { id: 'node/statue', name: 'Nikola Tesla', kind: 'statu
   return { layer, m };
 }
 
-test('card camera is 3h from the centre, on the monument front and under a golden light', () => {
+test('card camera is 3h from the centre, on the monument front and under a warm, low light', () => {
   const { m } = statueLayer();
   const view = monumentView(m, { surfaceAt: () => 7, streets: {} });
   assert.deepEqual(view.size, [512, 384]);
@@ -66,6 +66,10 @@ test('card camera is 3h from the centre, on the monument front and under a golde
     streets: { ways: [{ o: 0, c: 2 }], points: new Float32Array([-10, 15, 10, 15]) } });
   assert.equal(streetView.front.source, 'street');
   assert.ok(streetView.camera.position[2] < 20);
+});
+
+test('the readback is linear light and the canvas shows sRGB', () => {
+  assert.deepEqual([...encodePixels(new Uint8ClampedArray([0, 55, 255, 128]))], [0, 128, 255, 128], 'alpha stays');
 });
 
 test('readback pixels are vertically flipped and luminance variance detects a blank buffer', () => {
@@ -93,9 +97,7 @@ test('offscreen render target returns populated canvas pixels, restores the city
   const image = first.canvas.writes[0];
   assert.equal(image.width, 512); assert.equal(image.height, 384);
   const i = 0; // WebGL bottom row (y=383) becomes canvas top row (y=0).
-  assert.equal(image.data[i], 115); // (0 * 17 + 383 * 13) & 255
-  assert.equal(image.data[i + 1], 99);
-  assert.equal(image.data[i + 2], 121);
+  assert.deepEqual([...image.data.slice(i, i + 3)], [...encodePixels(new Uint8ClampedArray([115, 99, 121, 255]))].slice(0, 3)); // (0 * 17 + 383 * 13) & 255, shown in sRGB
   assert.equal(image.data[i + 3], 255);
   assert.ok(first.variance > 100 && Number(first.canvas.dataset.pixelVariance) === first.variance);
   assert.ok(first.canvas.className.includes('monument-render-canvas'));

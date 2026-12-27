@@ -119,6 +119,10 @@ export function makeNet(trams, shapeBuf, tripBuf, stopBuf) {
   const lineOf = t => trams.lines[trips[t * 5 + 3]] || null;
   const headsignOf = t => trams.headsigns[trips[t * 5 + 4]] || '';
 
+  // The timetable counts the hours of a service day, so a night tram leaves at 24:30 or 25:10. Before noon such a trip's
+  // clock is the day's plus twenty-four hours: at ten past midnight it reads 24:10. An answer put in again stays itself.
+  const clockOf = (t, sec) => (sec < 43200 && endOf(t) > 86400 ? sec + 86400 : sec);
+
   // The point, and the direction of travel, `d` metres along shape s. The direction is the segment's, so a tram
   // always points the way its shape runs; on the last point it keeps the last segment's. `along` is the distance the
   // point was clamped to, which the trip's own answer already knows.
@@ -175,6 +179,7 @@ export function makeNet(trams, shapeBuf, tripBuf, stopBuf) {
   // Where trip t is at second `sec` of the day on the ADJUSTED calls (the dwell rule lands here too): null outside
   // its [start,end] window.
   function positionAt(t, sec) {
+    sec = clockOf(t, sec);
     const s = startOf(t), e = endOf(t);
     if (sec < s || sec > e) return null;
     const n = stopStart[t + 1] - stopStart[t];
@@ -200,6 +205,7 @@ export function makeNet(trams, shapeBuf, tripBuf, stopBuf) {
   // The call window standing around `d` (for the delay model and the HUD): the tram stands between the previous
   // run's adjusted arrive and its adjusted depart; call windows are how a standing tram reads on the map.
   function standAt(t, sec) {
+    sec = clockOf(t, sec);
     const n = stopStart[t + 1] - stopStart[t];
     if (!n) return null;
     const runs = runsOf(t);
@@ -270,7 +276,7 @@ export function makeNet(trams, shapeBuf, tripBuf, stopBuf) {
   // Every trip running at second `sec`: the schedule's own answer to how many trams are on the street.
   function runningAt(sec) {
     const out = [];
-    for (let t = 0; t < nTrips; t++) if (sec >= startOf(t) && sec <= endOf(t)) out.push(t);
+    for (let t = 0; t < nTrips; t++) { const own = clockOf(t, sec); if (own >= startOf(t) && own <= endOf(t)) out.push(t); }
     return out;
   }
 
@@ -287,7 +293,7 @@ export function makeNet(trams, shapeBuf, tripBuf, stopBuf) {
 
   return {
     trams, trips, nTrips, tripByExternalId,
-    lineOf, headsignOf, pointAt, positionAt, projectAt, nextStopAt, runningAt, peakRunning, runAt, secondAt,
+    lineOf, headsignOf, pointAt, positionAt, projectAt, nextStopAt, runningAt, peakRunning, runAt, secondAt, clockOf,
     shapeOf, startOf, endOf, lengthOf: t => shapeLength[shapeOf(t)],
   };
 }
@@ -365,7 +371,7 @@ export function matchLive(net, vehicles, fixSec, was = new Map()) {
   }
   const out = new Map(), taken = new Set(), wanted = [];
   for (const v of vehicles) {
-    const old = was.get(v.id), sec = fixSec(v);
+    const old = was.get(v.id), day = fixSec(v);
     let from = old?.from ?? null;                               // where it was, once it has moved enough to say which way
     if (old && Math.hypot(v.x - old.x, v.z - old.z) > LIVE.moved) from = { x: old.x, z: old.z };
     const shapes = new Map();                                    // one projection a shape: a line runs a handful of them
@@ -385,11 +391,12 @@ export function matchLive(net, vehicles, fixSec, was = new Map()) {
       const p = place(keep);
       if (p) {
         taken.add(keep);
-        out.set(v.id, { trip: keep, d: p.d, late: sec - net.secondAt(keep, p.d), x: v.x, z: v.z, ts: v.ts, from });
+        out.set(v.id, { trip: keep, d: p.d, late: net.clockOf(keep, day) - net.secondAt(keep, p.d), x: v.x, z: v.z, ts: v.ts, from });
         continue;
       }
     }
     for (const t of byLine.get(String(v.route)) ?? []) {
+      const sec = net.clockOf(t, day);
       if (sec < net.startOf(t) - LIVE.maxShiftS || sec > net.endOf(t) + LIVE.maxShiftS) continue;
       const p = place(t);
       if (!p) continue;

@@ -446,7 +446,8 @@ export const WALLS_GLSL = /* glsl */`
     // The photograph's mean holds a roof's shade and its moss with its clay: give the clay its colour back.
     float lum = dot(base, vec3(0.3, 0.6, 0.1));
     vec3 own = max(vec3(0.0), mix(vec3(lum), base * vec3(1.06, 0.97, 0.90), 1.0 + 0.9 * smoothstep(1.05, 1.5, base.r / max(base.b, 0.01))));
-    vec3 c = photo ? own : mix(felt, clay, pitched);
+    // Until the roofs' colours are in, a roof drawn flat from afar is most likely clay as well.
+    vec3 c = photo ? own : mix(felt, clay, max(pitched, uFoto > 0.5 ? 0.0 : step(h11(gid + 3.0), 0.8)));
     float near = 1.0 - smoothstep(60.0, 260.0, d);
     if (look >= ${f(COPPER)}) {
       // Copper gone green, in sheets with standing seams that run down the slope, streaked by the rain.
