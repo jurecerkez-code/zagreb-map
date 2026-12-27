@@ -321,13 +321,14 @@ export function makeSkyMap({ THREE, renderer, scene, uniforms, before, after, si
           c.y = N.y - 1 - c.y;
           float h = 1e5, px = 2.0 * uHalf / float(N.x);
           for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) h = min(h, at(c + ivec2(i, j)));
-          float a = 0.0, b = 0.0, shop = 0.0;
+          float a = 0.0, b = 0.0, shop = 0.0, low = h;
           for (int k = 0; k < 16; k++) {
             float t = (float(k) + 0.5) * 0.39269908, r = max(1.3, px * 1.9);
             vec2 d = vec2(cos(t), sin(t));
             float s0 = 0.0, s1 = 0.0, by = 0.0;
             for (int i = 0; i < 9; i++) {
               float u = at(c + ivec2(round(d * r / px))) - h;
+              if (r < 40.0) low = min(low, h + u);
               s0 = max(s0, (u - 0.4) / r);
               s1 = max(s1, (u - ${SKY_STEP.toFixed(1)}) / r);
               if (u > 2.6) by = max(by, exp(-r / 2.4));
@@ -338,6 +339,8 @@ export function makeSkyMap({ THREE, renderer, scene, uniforms, before, after, si
             shop += by;
           }
           // After dark the shops light the pavement under their windows, the more the nearer the town's middle.
+          // A roof is no pavement: what stands well over the ground about it gets none.
+          shop *= 1.0 - smoothstep(3.5, 6.0, h - low);
           vec2 w = uMid + (vUv * 2.0 - 1.0) * uHalf;
           o = vec4(a / 16.0, b / 16.0, h - uTop + ${(DEEP / 2).toFixed(1)}, uDark * shop / 16.0 * mix(1.70, 0.12, smoothstep(500.0, 2400.0, length(w))));
         }` }));
@@ -357,12 +360,21 @@ export function makeSkyMap({ THREE, renderer, scene, uniforms, before, after, si
       rounds = new THREE.Mesh(geo, new THREE.ShaderMaterial({
         glslVersion: THREE.GLSL3, depthTest: false, depthWrite: false, transparent: true, side: THREE.DoubleSide,
         blending: THREE.CustomBlending, blendSrc: THREE.ZeroFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneFactor,
-        uniforms: { uMid: quad.material.uniforms.uMid, uHalf: quad.material.uniforms.uHalf },
-        vertexShader: `in vec2 aLamp; uniform vec2 uMid; uniform float uHalf; out vec2 q;
-          void main() { q = position.xy * ${REACH.toFixed(1)}; vec2 at = (aLamp + q - uMid) / uHalf; gl_Position = vec4(at, 0.0, 1.0); }`,
+        uniforms: { uMid: quad.material.uniforms.uMid, uHalf: quad.material.uniforms.uHalf, tHigh: quad.material.uniforms.tHigh },
+        // The lamp hangs under the eaves: what it lights lies about as high as its own foot, never a roof beside it.
+        vertexShader: `precision highp float; precision highp int; in vec2 aLamp; uniform highp sampler2D tHigh; uniform vec2 uMid; uniform float uHalf; out vec2 q; flat out float foot;
+          void main() {
+            q = position.xy * ${REACH.toFixed(1)};
+            vec2 at = (aLamp + q - uMid) / uHalf, f = (aLamp - uMid) / uHalf * 0.5 + 0.5;
+            ivec2 N = textureSize(tHigh, 0), c = ivec2(vec2(f.x, 1.0 - f.y) * vec2(N));
+            foot = 0.0;
+            for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) foot = max(foot, texelFetch(tHigh, clamp(c + 2 * ivec2(i, j), ivec2(0), N - 1), 0).r);
+            gl_Position = vec4(at, 0.0, 1.0);
+          }`,
         // #24: an amount of light, no display colour.
-        fragmentShader: `precision highp float; in vec2 q; out vec4 o;
-          void main() { float r = length(q); o = vec4(0.0, 0.0, 0.0, 1.05 * pow(1.0 + r * r / ${(9 * 9).toFixed(1)}, -1.5) * smoothstep(${REACH.toFixed(1)}, ${(REACH * 0.5).toFixed(1)}, r)); }`,
+        fragmentShader: `precision highp float; in vec2 q; flat in float foot; uniform highp sampler2D tHigh; out vec4 o;
+          void main() { ivec2 N = textureSize(tHigh, 0), c = ivec2(gl_FragCoord.xy); c.y = N.y - 1 - c.y;
+            float r = length(q), over = (foot - texelFetch(tHigh, c, 0).r) * ${(DEEP - NEAR).toFixed(1)}; o = vec4(0.0, 0.0, 0.0, 1.05 * pow(1.0 + r * r / ${(9 * 9).toFixed(1)}, -1.5) * smoothstep(${REACH.toFixed(1)}, ${(REACH * 0.5).toFixed(1)}, r) * (1.0 - smoothstep(4.5, 7.0, over))); }`,
       }));
       rounds.frustumCulled = false;
     }

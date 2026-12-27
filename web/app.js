@@ -56,6 +56,7 @@ import { RELIEF_KEY, RELIEF_MAX, RELIEF_STEP, initialRelief, reliefNote, reliefV
 import { howto } from './howto.js';
 import { makeNorth } from './north.js';
 import { makeOpening, viewBetween, OPENING } from './opening.js';
+import { poolKerbs } from './pools.js';
 import { holdsPicture, makeQuality, STEPS, makeStopwatch } from './quality.js';
 import { funicularMesh } from './funicular.js';
 import { mountSearch } from './searchbox.js';
@@ -1371,7 +1372,8 @@ function makeRoofYearsLayer() {
     textOf: g => { const b = building(g); return b.yflag === YFLAG.UNKNOWN || b.yflag === YFLAG.PERIOD ? '' : boundClass(b) ? T(`roof.bound.${boundClass(b)}`) : yearLine(b, '', T); },
     hidden: g => g !== forcedGid && hiddenByMap(building(g)),
     blocked: () => uniforms.uBlind.value > 0 || (!!quest && !questEl.hidden) || faintOn || document.body.classList.contains('scene-on'),
-    priority: () => [pinnedGid, forcedGid], theme: () => THEME, font: () => FONT, fontReady: () => fontReady });
+    priority: () => [pinnedGid, forcedGid], theme: () => THEME, font: () => FONT, fontReady: () => fontReady,
+    quiet: () => realWant > 0.5 && !film?.open, floor: surfaceAt });
   roofYears.setOn(roofYearsOn);
   roofYears.retheme();
   scene.add(roofYears.group);
@@ -1915,6 +1917,24 @@ const WALL_VERT = /* glsl */`
     gl_Position = projectionMatrix * viewMatrix * w;
   }
 `;
+// A fountain's stone rim (web/pools.js): on the ground as drawn, never under its own water.
+const KERB_VERT = /* glsl */`
+  ${GRID_GLSL}
+  ${TERRAIN_GLSL}
+  in float aUp;
+  in float aLevel;
+  out vec3 vWorld;
+  out vec3 vNormal;
+  out float vWallH;
+  void main() {
+    vec4 w = modelMatrix * vec4(position.x, 0.0, position.z, 1.0);
+    w.y = max(hEff(w.xz), aLevel * uRelief) + aUp;
+    vNormal = vec3(0.0, 1.0, 0.0);
+    vWorld = w.xyz;
+    vWallH = 9.0;   // stone all through
+    gl_Position = projectionMatrix * viewMatrix * w;
+  }
+`;
 const WATER_VERT = /* glsl */`
   uniform float uRelief;
   in float aLevel;
@@ -1967,7 +1987,15 @@ const GROUND_GLSL = /* glsl */`
     vec3 r = reflect(dir, normalize(vec3(w.x, 1.0, w.y)));
     float fres = 0.03 + 0.97 * pow(1.0 - clamp(-dir.y, 0.0, 1.0), 5.0);
     vec3 deep = vec3(0.045, 0.075, 0.065) * realLight(vec3(0.0, 1.0, 0.0), vis, 1.0);
-    return mix(deep, skyLin(vec3(r.x, abs(r.y), r.z)), fres) + uSunE * pow(max(dot(r, uSun), 0.0), 260.0) * vis * 2.0;
+    vec3 up = vec3(r.x, abs(r.y), r.z), seen = skyLin(up);
+    // Between houses a basin mirrors their fronts low down, and the sky only over the eaves.
+    float town = 1.0 - smoothstep(1400.0, 2400.0, length(p.xz));
+    if (town > 0.0) {
+      float way = atan(up.x, up.z) * 7.0, eaves = 0.24 + 0.16 * wNoise(vec2(way, floor(p.x / 60.0) + 0.5));
+      vec3 fronts = mix(vec3(0.26, 0.23, 0.19), vec3(0.42, 0.36, 0.28), wNoise(vec2(way * 1.7, 4.0))) * realLight(normalize(vec3(-up.x, 0.15, -up.z)), 0.4, 0.8);
+      seen = mix(seen, fronts * (1.0 - 0.45 * step(0.55, fract(way * 3.0)) * step(0.4, fract(up.y * 22.0))), town * (1.0 - smoothstep(eaves - 0.02, eaves + 0.02, up.y)));
+    }
+    return mix(deep, seen, fres) + uSunE * pow(max(dot(r, uSun), 0.0), 260.0) * vis * 2.0;
   }
 `;
 const TERRAIN_FRAG = /* glsl */`
@@ -2070,6 +2098,9 @@ const TERRAIN_FRAG = /* glsl */`
         if (uHgtShow > 0.5) c = vec3(clamp(cityHeight(vWorld.xz) / 120.0, 0.0, 1.0), clamp(cityHeight(vWorld.xz) / 40.0, 0.0, 1.0), 0.15);
       } else if (uKind < 1.5) {
         vec3 n = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
+        #ifdef KERB
+          if (uReal > 0.0) c = mix(c, mix(vec3(0.27, 0.26, 0.24), vec3(0.40, 0.385, 0.35), wNoise(vWorld.xz / 1.3) * 0.72 + 0.28 * wHash(floor(vWorld.xz * 14.0))), uReal);
+        #endif
         c = mix(uLand, c, smoothstep(1.0, 3.0, vWallH));   // low banks keep the land, quays turn to stone
         float lit = sunShadow(vWorld, n);
         if (uReal > 0.0) real = c * 0.8 * realLight(n, lit, 1.0);
@@ -2204,6 +2235,19 @@ function stepClipmap() {
   uniforms.uClipOn.value = clipWanted() && clipmap.stats.loaded > 0 ? 1 : 0;
 }
 
+// The fountains: a kerb around each basin, and its water up to it (the terrain's file has every water at least a metre down).
+function rimPools(polys, m, geometryOf) {
+  const rim = poolKerbs(polys, m.levels, { skip: (x, z) => Math.hypot(x - COLUMN.x, z - COLUMN.z) < COLUMN.r, ground: (x, z) => ground.surfaceAt(x, z, 1, uCutK.value) });
+  if (!rim.pools) return;
+  const water = waterLevels.geometry, at = water.attributes.position, level = water.attributes.aLevel;
+  for (let k = 0; k < at.count; k++) level.array[k] = rim.raised.get(`${at.getX(k)},${at.getZ(k)}`) ?? level.array[k];
+  level.needsUpdate = true;
+  const kerbs = new THREE.Mesh(geometryOf(rim.xz, rim.idx, { aUp: rim.up, aLevel: rim.level }), terrainMaterial(KERB_VERT, 'uQuay', 1, false, THREE.DoubleSide, { KERB: 1 }));
+  kerbs.name = 'kerbs';
+  kerbs.geometry.boundingBox = water.boundingBox;
+  kerbs.geometry.boundingSphere = water.boundingSphere;
+  waterLevels.add(kerbs);   // drawn, and hidden in the pick pass, with their water
+}
 async function loadTerrain(base) {
   performance.mark('terrain-start');
   if (!TERRAIN) return;
@@ -2299,6 +2343,7 @@ async function loadTerrain(base) {
   const waterPolys = parsePolygons(waterBuf);
   waterAt = (x, z) => levelAt(waterPolys, m.levels, x, z);
   for (const l of labels) if (l.mesh && l.L.water) l.mesh.material.userData.level.value = waterAt(l.x, l.z);
+  rimPools(waterPolys, m, geometryOf);
   terrainState = 'ready';
   performance.measure('terrain', 'terrain-start');
   setRelief(relief, true);          // the city rises (at once for a visitor who asked for less motion)
@@ -5610,7 +5655,7 @@ window.__dbg = { get settled() { return settled; },
   get sun() { return sunState; }, applySunMode, get sunMode() { return sunMode; },
   get monuments() { return monuments; }, pinMonument, setMonuments, scenePlayer, renderer, setReal, sunShadows, skyMap, get life() { return life; }, stepLife, stats, goHome, viewAt, pick, uniforms, camera, controls, setLayer, layers, pinCard, showCard, building, get attrTally() { return attrTally; }, setHideEst, setPhotoOnly, setPlaques, get plaquesOn() { return plaquesOn; }, setMetro, get metroOn() { return metroOn; }, get storyLayers() { return [...storyLayers]; }, metroLayer,
   get ferries() { return ferries; }, setBoats, get boatTip() { return boatTip.shown; }, get boatsOn() { return boatsOn; }, pinStation, plaqueGroup, get photoGids() { return photoGids; }, meshes, labelGroup, get labels() { return labels; }, flyTo, faceNorth, startPlay, questClick, startQuest, get quests() { return quests; },
-  get trams() { return trams; }, get tramTip() { return tramTip.shown; }, tramOver,
+  get trams() { return trams; }, get roads() { return roads; }, get tramTip() { return tramTip.shown; }, tramOver,
   get riding() { return ride ? ride.trip : null; }, startRide, endRide, sitAt, get ride() { return ride; }, rideLook, stepRide, boarding, radio,
   surfaceAt, setRelief, chooseRelief, get relief() { return relief; }, terrain: () => ({ state: terrainState, source: TERRAIN?.source, relief: uRelief.value, cutK: uCutK.value, chunks: chunkMeshes.length }),
   get timelineLabels() { return placedLabels; }, get pinned() { return pinnedGid; }, districtOf,

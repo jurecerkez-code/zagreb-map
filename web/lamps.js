@@ -1,7 +1,7 @@
 // The street lamps after dark. OpenStreetMap knows 5,821 of Zagreb's, most of them in the middle of the town; along the
-// carriageways where it knows none, a lamp stands every 34 metres, on alternate sides, as they do. Those are typical, not
-// surveyed, and only the real look draws them ("O karti" says so). Pure.
-const LIT = new Set(['primary', 'secondary', 'tertiary', 'residential', 'unclassified', 'living_street', 'trunk']);
+// carriageways, the pedestrian streets and the tram tracks where it knows none, a lamp stands every 34 metres, on
+// alternate sides, as they do. Those are typical, not surveyed, and only the real look draws them ("O karti" says so). Pure.
+const LIT = new Set(['pedestrian', 'primary', 'secondary', 'tertiary', 'residential', 'unclassified', 'living_street', 'trunk', 'tram']);
 export const EVERY = 34, KNOWN = 45;
 
 // mapped: x, z of each known lamp; ways, pts: the streets as web/roads-layer.js has them. Returns x, z of every lamp,
