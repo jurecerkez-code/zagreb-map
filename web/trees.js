@@ -6,6 +6,10 @@
 import { SHADOWMAP_GLSL, REAL_GLSL } from './real.js';
 
 export const KINDS = 4, VIEWS = 3, TALL = 8.6;       // metres of a tree of scale 1 (web/veg.js)
+// A leaf's colour, from autumn (green 0) to summer (1). The greens are the crowns of the City's orthophoto.
+export const LEAF_GLSL = /* glsl */`vec3 leafOf(float hue, float green) {
+    return mix(mix(vec3(0.200, 0.110, 0.038), vec3(0.260, 0.165, 0.055), hue), mix(vec3(0.068, 0.096, 0.034), vec3(0.108, 0.134, 0.054), hue), green);
+  }`;
 const W = 1024;
 
 // A repeatable stream of numbers from a seed.
@@ -139,7 +143,7 @@ const WOOD = /* glsl */`
     return mix(mix(barkHash(i), barkHash(i + vec2(1.0, 0.0)), f.x), mix(barkHash(i + vec2(0.0, 1.0)), barkHash(i + vec2(1.0, 1.0)), f.x), f.y);
   }
   vec3 barkOf(float hue, float up) { return mix(vec3(0.150, 0.125, 0.100), vec3(0.215, 0.195, 0.165), hue) * mix(0.75, 1.1, up); }
-  vec3 leafOf(float hue, float green) { return mix(mix(vec3(0.200, 0.110, 0.038), vec3(0.260, 0.165, 0.055), hue), mix(vec3(0.080, 0.140, 0.032), vec3(0.120, 0.175, 0.050), hue), green); }
+  ${LEAF_GLSL}
 `;
 const NEAR_FRAG = /* glsl */`
   precision highp float;

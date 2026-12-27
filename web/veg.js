@@ -13,7 +13,8 @@ import { chooseDataFile, decodeVeg2, VEG2_FORMAT } from './compact-data.js';
 import { gunzip } from './gz.js';
 export { gunzip } from './gz.js';
 import { REAL_GLSL, SHADOWMAP_GLSL, STILL_LAYER } from './real.js';
-import { makeTrees, KINDS, VIEWS } from './trees.js';
+import { CLIPMAP_GLSL } from './ortho-clipmap.js';
+import { makeTrees, KINDS, LEAF_GLSL, VIEWS } from './trees.js';
 import { makeCanopy } from './canopy.js';
 
 // The trees' seasons (#33): the crown keeps the look's own colour and takes a hue shift on top, month by month. Every
@@ -185,7 +186,11 @@ export async function makeVeg({ THREE, renderer = null, base, scene, uniforms, o
       uniform vec4 uNearAt;              // where the grown trees stand (web/trees.js), and how far out
       varying float vSunView;
       varying vec4 vShot;                // the picture's kind, its lower view, the mix to the next one, the hue
+      varying vec4 vCrown;               // its colour in the City's photograph, and how sure that is a crown
+      varying float vSeen;               // how far the photographed crown stands in for it, seen from above
+      ${CLIPMAP_GLSL}
       void main() {
+        vCrown = vec4(0.0); vSeen = 0.0;
         vUv = uv;
         vColor = iColor * uSeason;   // #33: the season is a hue shift of the tree's own colour, never a darkening
         // Spherical billboard in the view matrix's own axes: the map is seen from above, where a merely
@@ -204,6 +209,15 @@ export async function makeVeg({ THREE, renderer = null, base, scene, uniforms, o
           vShot = vec4(floor(iPhase * ${KINDS}.0), min(floor(steep), ${VIEWS - 2}.0), 0.0, fract(iPhase * 37.0));
           vShot.z = steep - vShot.y;
           if (iPhase > 0.5) vUv.x = 1.0 - vUv.x;
+          if (uClipOn > 0.5) {
+            vec4 p = orthoAt(iOffset.xz, vec2(3.0, 0.0), vec2(0.0, 3.0));
+            float lum = dot(p.rgb, vec3(0.3, 0.59, 0.11));
+            vCrown = vec4(p.rgb * clamp(lum * 1.35, 0.055, 0.17) / max(lum, 1e-3), p.a * smoothstep(0.03, 0.14, (p.g - max(p.r, p.b)) / max(lum, 1e-3)));
+            // Straight from above a tree is a round card, and the photograph has the crown itself.
+            vec3 off = cameraPosition - centre;
+            float d = length(off);
+            if (!sunView) vSeen = p.a * uClipLand * smoothstep(0.80, 0.96, off.y / d) * smoothstep(120.0, 300.0, d);
+          }
           if (!sunView && uNearAt.w > 0.0 && distance(iOffset.xz, uNearAt.xy) < uNearAt.w) wp = vec3(0.0, -9999.0, 0.0);
         }
         // #33: the wind, pivoting at the trunk: the crown's top leans a few tenths of a metre, by the tree's own phase,
@@ -227,11 +241,13 @@ export async function makeVeg({ THREE, renderer = null, base, scene, uniforms, o
       varying vec2 vUv;
       varying vec3 vColor, vN, vWorld;
       varying float vSunView;
-      varying vec4 vShot;
+      varying vec4 vShot, vCrown;
+      varying float vSeen;
       uniform sampler2D uShot;
       uniform float uGreen;
       ${SHADOWMAP_GLSL}
       ${REAL_GLSL}
+      ${LEAF_GLSL}
       void main() {
         vec3 c;
         float cover = 1.0;
@@ -248,12 +264,13 @@ export async function makeVeg({ THREE, renderer = null, base, scene, uniforms, o
           float far = smoothstep(120.0, 900.0, length(vWorld - cameraPosition));
           if (t.a < mix(0.10, 0.05, far)) discard;
           t.rgb /= t.a;
-          cover = min(1.0, t.a * mix(1.25, 2.6, far));
+          cover = min(1.0, t.a * mix(1.25, 2.6, far)) * (1.0 - vSeen);
+          if (cover < 0.02) discard;
           // Without samples to count (a shadow map, a sharp screen) a fixed grain decides pixel by pixel.
           if (vSunView > 0.5 || MSAA < 0.5) { if (cover < fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))))) discard; cover = 1.0; }
           vec3 n = normalize(vN);
           vec3 bark = mix(vec3(0.150, 0.125, 0.100), vec3(0.215, 0.195, 0.165), vShot.w) * (0.35 + 1.1 * t.r);
-          vec3 leaf = mix(mix(vec3(0.200, 0.110, 0.038), vec3(0.260, 0.165, 0.055), vShot.w), mix(vec3(0.068, 0.096, 0.034), vec3(0.108, 0.134, 0.054), vShot.w), uGreen) * (0.45 + 0.9 * t.r) * vColor;
+          vec3 leaf = mix(leafOf(vShot.w, uGreen), vCrown.rgb, vCrown.a * uGreen) * (0.45 + 0.9 * t.r) * vColor;
           vec3 wood = mix(bark, leaf, t.g);
           wood = mix(wood, vec3(0.80, 0.84, 0.90), uSnow * smoothstep(0.45, 0.75, t.r) * 0.75);
           vec3 lit = wood * (realLight(n, mapShadow(vWorld + uSun * 3.0, n).x, 0.45 + 0.55 * t.b) + uSunE * 0.10 * t.g);
