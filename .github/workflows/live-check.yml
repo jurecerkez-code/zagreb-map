@@ -1,0 +1,24 @@
+name: Live check
+
+# Live trams die softly: the map falls back to the timetable. This reads the snapshot the page reads and fails when it
+# is stale, empty or tram-less. It is not part of CI: the snapshot is written from `main` with ZET's data, so no change
+# in a pull request can break or mend it, and while ZET's server is down it would hold every one of them.
+on:
+  schedule:
+    - cron: '37 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - name: Live trams snapshot probe
+        run: node scripts/trams_probe.mjs

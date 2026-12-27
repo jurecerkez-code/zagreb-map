@@ -112,8 +112,3 @@ jobs:
             shots.json
             shots/*.png
             shots/load-8684.json
-
-      # Live trams die softly: the map falls back to the timetable and nothing says so. Read the published
-      # snapshot the page reads, and fail if it is stale, empty or tram-less.
-      - name: Live trams snapshot probe
-        run: node scripts/trams_probe.mjs
