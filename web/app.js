@@ -20,6 +20,7 @@ import { makeDust } from './dust.js';
 import { OPEN_GLSL } from './openings.js';
 import { makeCafes } from './cafe.js';
 import { makeDolac } from './dolac.js';
+import { makeFurniture, parseFurniture } from './furniture.js';
 import { makeTrg, onSquare, BAN, WELL, PIT_GLSL } from './trg.js';
 import { makeCathedral, CATHEDRAL } from './cathedral.js';
 import { makeMarko, MARKO } from './marko.js';
@@ -5302,11 +5303,26 @@ function stepLife(now) {
     // Who may drive where (pipeline/s23_traffic_rules.py). Without it the cars take every street both ways.
     const rules = STREETS ? fetchGz(`${STREETS}rules.bin.gz`).then(b => new Uint8Array(b)).catch(e => (optional('The traffic rules')(e), null)) : null;
     Promise.resolve(rules).then(rules => makeStreet({ THREE, renderer, scene, uniforms, surfaceAt, ways: roads.ways, pts: roads.points, rules, trams: () => trams,
-      before: tilesAsDepth, after: tilesAsDrawn, small: phone.matches,
+      before: tilesAsDepth, after: tilesAsDrawn, small: phone.matches, raised: (x, z) => furniture?.raised(x, z) ?? 0,
       hour: () => shownHour(sunMode, sunMode === 'live' ? sunState.when : new Date()) }))
       .then(async l => { await compiled(l.group); life = l; arrive(300); }).catch(optional('The life in the streets'));
   }
   life?.step(now, camera, ride ? camera.position : controls.target, { shown: want, riding: ride ? { trip: ride.trip, free: ride.free } : null });
+}
+// What stands in them (web/furniture.js): stops, benches, hedges and the rest, fetched when the real look first comes
+// near enough to the ground to see a bench.
+let furniture = null, furnitureAsked = false;
+function stepFurniture() {
+  if (!STREETS || uniforms.uReal.value < 1 || terrainState === 'loading') return;
+  if (!furnitureAsked && (ride || camera.position.distanceTo(controls.target) < 620)) {
+    furnitureAsked = true;
+    fetchGz(`${STREETS}furniture.bin.gz`).then(async b => {
+      const f = makeFurniture({ THREE, uniforms, data: parseFurniture(b), surfaceAt, small: phone.matches });
+      await Promise.all([compiled(f.group, 'both'), compiled(stageOf(f.alone), 'both')]);
+      scene.add(f.group); furniture = f; arrive(300);
+    }).catch(optional('What stands in the streets'));
+  }
+  if (furniture?.step(camera)) invalidate(200);
 }
 function castShadows() {
   const dist = ride ? 0 : camera.position.distanceTo(controls.target);
@@ -5584,7 +5600,7 @@ function drawScene() {
   sky.step(camera, uniforms.uNight.value > 0.5, renderer.toneMappingExposure);
   layCarpet();
   castShadows();
-  dolac?.step(camera); cafes?.step(camera);
+  dolac?.step(camera); cafes?.step(camera); stepFurniture();
   trg?.step(camera, boxOfBan());
   cathedral?.step(camera, boxOfChurch(), clockTime(), !quality.lite);
   marko?.step(camera, attrs ? MARKO.gid : -1, clockTime(), !quality.lite);
@@ -5784,7 +5800,7 @@ const scenePlayer = mountScenePlayer({ THREE, scene: storyGroup, faint: setFaint
 window.__dbg = { get settled() { return settled; }, valuesOf,
   filmAt(year) { playT0 = playTime(year); playStart = performance.now(); frameDue = -1; }, get veg() { return veg; }, get facts() { return facts; }, pinFact, setFacts, setSun,
   get sun() { return sunState; }, applySunMode, get sunMode() { return sunMode; },
-  get monuments() { return monuments; }, pinMonument, setMonuments, scenePlayer, renderer, setReal, sunShadows, skyMap, get life() { return life; }, stepLife, stats, goHome, viewAt, pick, uniforms, camera, controls, setLayer, layers, pinCard, showCard, building, get attrTally() { return attrTally; }, setHideEst, setPhotoOnly, setPlaques, get plaquesOn() { return plaquesOn; }, setMetro, get metroOn() { return metroOn; }, get storyLayers() { return [...storyLayers]; }, metroLayer,
+  get monuments() { return monuments; }, pinMonument, setMonuments, scenePlayer, renderer, setReal, sunShadows, skyMap, get life() { return life; }, stepLife, get furniture() { return furniture; }, stepFurniture, stats, goHome, viewAt, pick, uniforms, camera, controls, setLayer, layers, pinCard, showCard, building, get attrTally() { return attrTally; }, setHideEst, setPhotoOnly, setPlaques, get plaquesOn() { return plaquesOn; }, setMetro, get metroOn() { return metroOn; }, get storyLayers() { return [...storyLayers]; }, metroLayer,
   get ferries() { return ferries; }, setBoats, get boatTip() { return boatTip.shown; }, get boatsOn() { return boatsOn; }, pinStation, plaqueGroup, get photoGids() { return photoGids; }, meshes, labelGroup, get labels() { return labels; }, flyTo, faceNorth, startPlay, questClick, startQuest, get quests() { return quests; },
   get trams() { return trams; }, get roads() { return roads; }, get tramTip() { return tramTip.shown; }, tramOver,
   get riding() { return ride ? ride.trip : null; }, startRide, endRide, sitAt, get ride() { return ride; }, rideLook, stepRide, boarding, radio,

@@ -22,6 +22,8 @@ WANT = {
     "segment": ("transportation", ["id", "geometry", "subtype", "class", "subclass", "road_flags", "level_rules", "access_restrictions"]),
     "building": ("buildings", ["id", "geometry", "sources", "class"]),
     "land_use": ("base", ["id", "geometry", "class"]),
+    # what stands in the streets: tram platforms, shelters, benches, lamps, statues
+    "infrastructure": ("base", ["id", "geometry", "subtype", "class", "names", "surface", "height", "source_tags"]),
 }
 
 
@@ -87,9 +89,10 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--release", required=True)
     ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--only", nargs="*", choices=list(WANT), default=list(WANT))
     args = ap.parse_args(argv)
     args.out.mkdir(parents=True, exist_ok=True)
-    for kind, (theme, columns) in WANT.items():
+    for kind, (theme, columns) in ((k, WANT[k]) for k in args.only):
         prefix = f"release/{args.release}/theme={theme}/type={kind}/"
         listing = get(f"{HOST}?list-type=2&prefix={prefix}").decode()
         files = list(zip(re.findall("<Key>(.*?)</Key>", listing), map(int, re.findall("<Size>(.*?)</Size>", listing)), strict=True))

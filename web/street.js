@@ -81,7 +81,7 @@ export function atStrap({ s, x, y }, turn, grip, size = 1) {
 }
 export const SEAT_TOP = 0.86, FLOOR = 0.35;
 
-export async function makeStreet({ THREE, renderer, scene, uniforms, surfaceAt, ways, pts, rules = null, trams, before, after, small = false, models = 'models/', hour = () => 15 }) {
+export async function makeStreet({ THREE, renderer, scene, uniforms, surfaceAt, ways, pts, rules = null, trams, before, after, small = false, models = 'models/', hour = () => 15, raised = () => 0 }) {
   const [folk, garage] = await Promise.all([loadPeople(models), loadCars(models)]);
   const crowd = makeCrowd({ THREE, uniforms, data: folk, caps: small ? [10, 60, 260] : [20, 120, 520], cast: 130, layer: MOVER_LAYER });
   const fleet = makeFleet({ THREE, uniforms, data: garage, caps: small ? [7, 30, 240] : [12, 60, 440], cast: 170, layer: MOVER_LAYER });
@@ -145,7 +145,7 @@ export async function makeStreet({ THREE, renderer, scene, uniforms, surfaceAt, 
     const folkIn = [];
     for (const m of people) {
       if (m.x === undefined) continue;
-      m.y = surfaceAt(m.x, m.z);
+      m.y = surfaceAt(m.x, m.z) + raised(m.x, m.z);
       const d = Math.hypot(m.x - ex, m.y - ey, m.z - ez);
       if (d * zoom > 420 || !see(m, d < 40 ? 6 : 1.2)) continue;
       folkIn.push([d, m]);
