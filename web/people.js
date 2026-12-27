@@ -7,6 +7,7 @@
 //
 // All of them are one draw call a level: the vertex shader fetches its corner of the right body from a texture by
 // gl_VertexID (vertex pulling), so a street of three hundred different people costs what one costs.
+import { steady } from './net.js';
 import { SHADOWMAP_GLSL, REAL_GLSL } from './real.js';
 import { gunzip } from './gz.js';
 
@@ -305,8 +306,8 @@ const FRAG = /* glsl */`
 
 export async function loadPeople(base) {
   const [bin, image] = await Promise.all([
-    fetch(`${base}people.bin.gz`).then(r => { if (!r.ok) throw new Error(`people.bin.gz: ${r.status}`); return r.arrayBuffer(); }).then(gunzip),
-    fetch(`${base}people.webp`).then(r => { if (!r.ok) throw new Error(`people.webp: ${r.status}`); return r.blob(); }).then(b => createImageBitmap(b, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' })),
+    steady(`${base}people.bin.gz`).then(r => { if (!r.ok) throw new Error(`people.bin.gz: ${r.status}`); return r.arrayBuffer(); }).then(gunzip),
+    steady(`${base}people.webp`).then(r => { if (!r.ok) throw new Error(`people.webp: ${r.status}`); return r.blob(); }).then(b => createImageBitmap(b, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' })),
   ]);
   return { ...parsePeople(bin.buffer ? bin.buffer.slice(bin.byteOffset, bin.byteOffset + bin.byteLength) : bin), image };
 }

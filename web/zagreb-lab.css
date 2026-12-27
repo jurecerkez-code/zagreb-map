@@ -49,7 +49,7 @@
 }
 [data-ui="lab"] :focus-visible { outline-color: var(--accent); }
 [data-ui="lab"] a { color: var(--link); }
-[data-ui="lab"] .loading { background: var(--bg); color: var(--ink); }
+[data-ui="lab"] .loading { color: var(--ink); }
 
 /* A small printed title and an explicit, static registration/spec row. The
    numbers and colours are design tokens, never live measurements. */

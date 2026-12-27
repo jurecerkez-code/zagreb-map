@@ -9,6 +9,7 @@
 //   construction. Never geometry: a kilometre-wide triangle sinks under a slope and whole forests disappear.
 // - Cable car: the mapped `aerialway=cable_car` way, drawn as its line with the terrain heights, cabins moving along
 //   it at a speed derived from the mapped trip duration, and the two mapped stations.
+import { steady } from './net.js';
 import { chooseDataFile, decodeVeg2, VEG2_FORMAT } from './compact-data.js';
 import { gunzip } from './gz.js';
 export { gunzip } from './gz.js';
@@ -68,7 +69,7 @@ export async function loadVegetationData(base, config = null, ground = null) {
   const file = chooseDataFile(config, 'veg2', 'veg.json', 'veg2.json');
   let meta = packed;
   if (!meta) {
-    const response = await fetch(`${base}${file}`);
+    const response = await steady(`${base}${file}`);
     if (!response.ok) throw new Error(`vegetation ${response.status}`);
     meta = await response.json();
   }
@@ -76,11 +77,11 @@ export async function loadVegetationData(base, config = null, ground = null) {
   if (compact && !['veg0.bin', 'veg2.bin.gz'].includes(meta.file)) throw new Error('veg2: bad sibling file');
   const treeName = compact ? meta.file : 'veg_trees.bin';
   const [treeBuf, maskBuf] = await Promise.all([
-    fetch(`${base}${treeName}`).then(r => {
+    steady(`${base}${treeName}`).then(r => {
       if (!r.ok) throw new Error(`vegetation ${r.status}`);
       return r.arrayBuffer();
     }).then(buf => treeName.endsWith('.gz') ? gunzip(buf) : buf),
-    fetch(`${base}veg_mask.bin.gz`).then(r => {
+    steady(`${base}veg_mask.bin.gz`).then(r => {
       if (!r.ok) throw new Error(`vegetation mask ${r.status}`);
       return r.arrayBuffer();
     }).then(b => gunzip(b)),
@@ -275,12 +276,13 @@ export async function makeVeg({ THREE, renderer = null, base, scene, uniforms, o
           float far = smoothstep(120.0, 900.0, length(vWorld - cameraPosition));
           if (t.a < mix(0.10, 0.05, far)) discard;
           t.rgb /= t.a;
-          cover = min(1.0, t.a * mix(1.25, 2.6, far)) * (1.0 - vSeen);
+          cover = min(1.0, t.a * mix(1.25, mix(1.9, 2.6, t.g), far)) * (1.0 - vSeen);
           if (cover < 0.02) discard;
           // Without samples to count (a shadow map, a sharp screen) a fixed grain decides pixel by pixel.
           if (vSunView > 0.5 || MSAA < 0.5) { if (cover < fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))))) discard; cover = 1.0; }
           vec3 n = normalize(vN);
-          vec3 bark = mix(vec3(0.150, 0.125, 0.100), vec3(0.215, 0.195, 0.165), vShot.w) * (0.35 + 1.1 * t.r);
+          vec3 bark = mix(vec3(0.150, 0.125, 0.100), vec3(0.215, 0.195, 0.165), vShot.w) * (0.35 + 1.1 * t.r)
+            * mix(1.0, 0.45, far);      // a bare crown afar is as much its own twigs' shade as their sunlit bark: a dark haze, no pale star
           vec3 leaf = mix(leafOf(vShot.w, uGreen), vCrown.rgb, vCrown.a * uGreen) * (0.45 + 0.9 * t.r) * vColor;
           vec3 wood = mix(bark, leaf, t.g);
           wood = mix(wood, vec3(0.80, 0.84, 0.90), uSnow * smoothstep(0.45, 0.75, t.r) * 0.75);
@@ -363,7 +365,7 @@ export async function makeVeg({ THREE, renderer = null, base, scene, uniforms, o
   // ---- the cable car: its mapped line, cabins moving along it, the two mapped stations
   let cable = null;
   if (meta.cable && meta.cable.points > 1) {
-    const cb = new Float32Array(await (await fetch(`${base}cable.bin`)).arrayBuffer());
+    const cb = new Float32Array(await (await steady(`${base}cable.bin`)).arrayBuffer());
     const pts = [];
     for (let i = 0; i < cb.length; i += 3) pts.push(new THREE.Vector3(cb[i], cb[i + 1] + 0.6, cb[i + 2]));
     const lineGeo = new THREE.BufferGeometry().setFromPoints(pts);

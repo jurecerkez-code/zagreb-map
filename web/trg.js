@@ -2,6 +2,7 @@
 // the relief of the two houses behind him (No. 6's oriel and gable, No. 7's turrets), which the city's model leaves out;
 // all modelled in Blender (blender/trg.py) to the photographs on their cards. The real look only; the map by year
 // keeps its small figures (web/monuments.js).
+import { steady } from './net.js';
 import { SHADOWMAP_GLSL, REAL_GLSL, STILL_LAYER } from './real.js';
 import { gunzip } from './gz.js';
 
@@ -168,7 +169,7 @@ const FRAG = /* glsl */`
 `;
 
 export async function makeTrg({ THREE, uniforms, surfaceAt, base = 'models/' }) {
-  const res = await fetch(`${base}trg.bin.gz`);
+  const res = await steady(`${base}trg.bin.gz`);
   if (!res.ok) throw new Error(`trg.bin.gz: ${res.status}`);
   const { ban, well, houses } = parseTrg(await gunzip(await res.arrayBuffer()));
   const material = new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, uniforms, vertexShader: VERT, fragmentShader: FRAG, side: THREE.DoubleSide });

@@ -20,16 +20,17 @@ test('road vertices lie on the terrain at every relief, within 0.3 m', async ({ 
     const meshes = r.group.children.filter(c => c.isMesh && c.geometry.attributes.aT);
     const picks = [];
     for (const m of meshes) {
-      const a = m.geometry.attributes;
+      // The page lets go of its own copy (web/shed.js): these are the graphics chip's, what is really drawn.
+      const a = m.geometry.attributes, at = window.__dbg.valuesOf(a.position), aT = window.__dbg.valuesOf(a.aT), aCut = window.__dbg.valuesOf(a.aCut);
       // Vertices come in pairs across the ribbon (way point ± half-normal): the way point itself is their mean —
       // that's where the ground pair was sampled. Taking one lane's coordinate instead compares against a point
       // half a ribbon away, which is just noise on a slope.
       for (let i = 0; i + 1 < a.position.count && picks.length < sampleCount * 2; i += Math.max(2, 2 * Math.floor(a.position.count / 12))) {
         picks.push({
-          x: (a.position.array[i * 3] + a.position.array[(i + 1) * 3]) / 2,
-          z: (a.position.array[i * 3 + 2] + a.position.array[(i + 1) * 3 + 2]) / 2,
-          t: a.aT.array[i],
-          cut: a.aCut.array[i],
+          x: (at[i * 3] + at[(i + 1) * 3]) / 2,
+          z: (at[i * 3 + 2] + at[(i + 1) * 3 + 2]) / 2,
+          t: aT[i],
+          cut: aCut[i],
         });
       }
     }

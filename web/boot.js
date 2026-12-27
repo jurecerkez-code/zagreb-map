@@ -17,6 +17,21 @@ addEventListener('error', e => {
     ? 'Podaci o gradu nisu se mogli učitati. Ponovno učitajte stranicu.'
     : 'Could not load the city data. Reload the page to try again.';
 }, true);
+// The picture in front of the map while it is built (web/curtain.js takes it away): what the visitor is about to see, there
+// at once. Only where the map opens on its own first view; an address that asks for a place, a year or a card shows that.
+(() => {
+  if (location.hash || location.search.replace(/^\?(lang=\w+)?$/, '')) return;
+  try { if (localStorage.getItem('zagreb-real') === '0') return; } catch { /* no storage: the map opens as it is */ }
+  const box = document.createElement('div'), img = new Image();
+  box.id = 'curtain';
+  box.className = 'curtain';
+  box.setAttribute('aria-hidden', 'true');
+  img.alt = '';
+  img.fetchPriority = 'high';
+  img.src = innerHeight > innerWidth ? 'curtain/upright.webp' : 'curtain/wide.webp';
+  box.append(img);
+  document.querySelector('main').append(box);
+})();
 // Croatian before English, following the same query and saved choice as the app. Storage and browser language
 // lists are advisory: an explicit ?lang= wins, then the saved choice, then a compatible browser language.
 function croatian() {

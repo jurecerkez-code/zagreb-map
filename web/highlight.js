@@ -9,6 +9,8 @@
 // screen, a fixed number of pixels wide.
 
 // pulseWidth(k): the outline's width in CSS pixels at k (0..1) through the arrival: two swells, back to the base.
+import { valuesOf } from './shed.js';
+
 export const BASE_PX = 2, SWELL_PX = 4, PULSE_MS = 1600, PULSES = 2;
 export const pulseWidth = k => (k >= 1 || k <= 0 ? BASE_PX : BASE_PX + SWELL_PX * Math.sin(Math.PI * PULSES * k) ** 2);
 
@@ -96,7 +98,7 @@ export function makeHighlight(THREE, { uRelief, attrFloats, renderer, reduced })
       for (let row = 0; row < n; row++) {
         if (attr[row * attrFloats + 3] !== gid) continue;
         const g = tile.geometry;
-        const tri = trianglesOf(g.attributes.position.array, g.attributes.bld.array, g.index.array, row);
+        const tri = trianglesOf(valuesOf(g.attributes.position), valuesOf(g.attributes.bld), valuesOf(g.index), row);
         const shape = new THREE.BufferGeometry();
         shape.setAttribute('position', new THREE.BufferAttribute(tri, 3));
         const edges = new THREE.EdgesGeometry(shape, 25);

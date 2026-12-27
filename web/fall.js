@@ -1,10 +1,13 @@
 // How a building comes to its place: it falls out of the sky, lands hard and settles. In the growth film each one falls
-// in its year; at the film's end the buildings whose year nobody knows follow in one wave from the middle of the view;
-// and while the map loads, each piece of the city falls as it arrives. app.js's vertex shader and web/dust.js share it.
+// in its year. The buildings whose year nobody knows do not: they are three in four, and forty thousand of them in the air
+// at once were a cloud of rubble over the finished city. At the film's end they grow out of the ground, in one quiet wave
+// from the middle of the view; so does each piece of the city that arrives while the map loads. app.js's vertex shader and
+// web/dust.js share it.
 export const LANDS = 0.70;         // the share of its time a building is in the air; the rest it settles
 export const FALL_S = 1.15;        // one building, seconds
-export const WAVE_S = 4.6;         // the last wave, seconds, its dust included
-const SPEED = 900, LAST = 1.7, LOOSE = 0.45;   // the wave: metres a second, the furthest wait and how far one strays from it
+export const RISE_S = 1.5;         // one building growing out of the ground, seconds
+export const WAVE_S = 4.6;         // the last wave, seconds
+const SPEED = 900, LAST = 2.5, LOOSE = 0.5;   // the wave: metres a second, the furthest wait and how far one strays from it
 const g = n => n.toFixed(4);
 
 export const FALL_GLSL = /* glsl */`
@@ -17,9 +20,11 @@ export const FALL_GLSL = /* glsl */`
     float b = clamp((s - ${g(LANDS)}) / ${g(1 - LANDS)}, 0.0, 1.0);
     return vec2(0.0, 1.0 - 0.13 * sin(b * 9.4248) * (1.0 - b) * (1.0 - b));
   }
+  // Out of the ground, s: 0 to 1. Its height as a share of itself: quick at first, and to rest without a bounce.
+  float risen(float s) { float q = 1.0 - clamp(s, 0.0, 1.0); return 1.0 - q * q * q; }
   // How far a building at p is on its way in the last wave (shown: uShowUnknown, 0 to 1 while it runs).
   float waved(vec2 p, float seed, float shown) {
-    return (shown * ${g(WAVE_S)} - min(length(p - uLast.xy) / ${g(SPEED)}, ${g(LAST)}) - seed * ${g(LOOSE)}) / ${g(FALL_S)};
+    return (shown * ${g(WAVE_S)} - min(length(p - uLast.xy) / ${g(SPEED)}, ${g(LAST)}) - seed * ${g(LOOSE)}) / ${g(RISE_S)};
   }
 `;
 
@@ -30,7 +35,8 @@ export function falling(s, seed) {
   const b = Math.min(1, (s - LANDS) / (1 - LANDS));
   return [0, 1 - 0.13 * Math.sin(b * 9.4248) * (1 - b) ** 2];
 }
-export const waved = (away, seed, shown) => (shown * WAVE_S - Math.min(away / SPEED, LAST) - seed * LOOSE) / FALL_S;
+export const risen = s => 1 - (1 - Math.min(1, Math.max(0, s))) ** 3;
+export const waved = (away, seed, shown) => (shown * WAVE_S - Math.min(away / SPEED, LAST) - seed * LOOSE) / RISE_S;
 
 // The land the city had not reached yet: in the film the ground is meadow until the first dated building near it lands,
 // and today's streets across it are the dirt of a country road; the last wave paves the rest. A drawing, not a survey.
@@ -62,7 +68,7 @@ export const MEADOW_GLSL = /* glsl */`
     vec2 q = p + (vec2(meadowNoise(p / 26.0), meadowNoise(p.yx / 26.0 + 9.0)) - 0.5) * 46.0 + (vec2(meadowNoise(p / 7.0), meadowNoise(p.yx / 7.0 + 3.0)) - 0.5) * 9.0;
     float built = texture(uTownMap, q / ${g(TOWN.n * TOWN.cell)} + 0.5).r * 255.0;
     float open_ = smoothstep(0.0, 7.0, built - (uTown.w - uTown.y) / (uTown.z - uTown.y) * 250.0);
-    if (uLast.z > 0.5) open_ *= 1.0 - smoothstep(${g(LANDS)}, 1.3, waved(p, 0.5, uShowUnknown));
+    if (uLast.z > 0.5) open_ *= 1.0 - smoothstep(-0.2, 0.7, waved(p, 0.5, uShowUnknown));
     return open_;
   }
   // The ground of the town itself, before it was asphalt: trodden earth and river cobbles.

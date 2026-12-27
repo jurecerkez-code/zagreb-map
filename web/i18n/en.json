@@ -213,6 +213,7 @@
   "ui.film.again": "Play again",
   "ui.film.rest": "+ {n} buildings whose year we don’t know",
   "ui.failed": "Could not load the city data. Reload the page to try again.",
+  "ui.weakline": "The connection is weak. Still trying…",
   "ui.ready": "The map is ready.",
   "ui.contextlost": "The map stopped drawing (the graphics card was reset). Reload the page to draw it again.",
   "ui.nowebgl": "This map needs WebGL, which this browser has turned off or does not support.",

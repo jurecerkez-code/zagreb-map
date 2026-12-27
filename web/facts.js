@@ -69,7 +69,7 @@ export function makeFacts({ THREE, list, surfaceAt, camera, renderer, quiet = ()
     const calm = quiet();
     if (calm) light ??= drawn('#ffe9b0', 'rgba(16, 14, 24, .85)', 9, true);
     material.map = calm ? light : map;
-    material.size = (calm ? 17 : PX) * renderer.getPixelRatio();
+    material.size = calm ? 17 : PX;                       // points of the screen: three.js itself knows how many pixels each has
     seen.length = 0;
     let n = 0;
     for (const mark of marks) {

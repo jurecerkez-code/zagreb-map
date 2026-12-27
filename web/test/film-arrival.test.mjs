@@ -16,7 +16,7 @@ const unknownNowSource = source('function unknownNow()', 'uniforms.uShowUnknown.
 const stepUnknownSource = source('function stepUnknown(dt)', '// The switch changes in place');
 const flipUnknownSource = source('function flipUnknown()', '// ---------- Facing north');
 const invalidateSource = source('const invalidate = (ms = 0)', '// Something has come in from the network');
-const rateSource = source('  const fast = now < dirtyUntil', '  updateLods();');
+const rateSource = source('  const moving = cameraMoves(now)', '  updateLods();');
 
 // Drive the actual unknown and rate-decision functions through the production frame order. renderer.render is the
 // observational seam: reaching uShowUnknown = 1 in cheap steps after the last due frame does not satisfy these tests.
@@ -30,13 +30,13 @@ function unknownDrawLifecycle({ playing = true, pref = 'auto', shown = 0 } = {})
     store: {}, writePref() {}, syncUnknownSwitch() {}, drawHist() {},
     clearTimeout() {}, setTimeout() { return 1; },
     postcard: { on: false }, camera: {}, trams: null, ride: null,
-    quality: { frame() {} }, stepHoverTips() {},
+    quality: { frame() {} }, stepHoverTips() {}, cameraMoves: () => false,
     realWant: 0, life: null, mapRevealed: true, loaded: 1, frameMs: [16],
     draws: [],
   };
   const factory = new Function('env', `
     const { uniforms, config, maskTarget, calm, easeShown, prefAfterClick, unknownShown, UNKNOWN_IN_S, WAVE_S, controls, filmNote, T, store, writePref,
-      syncUnknownSwitch, drawHist, clearTimeout, setTimeout, postcard, camera, trams, ride, quality,
+      syncUnknownSwitch, drawHist, clearTimeout, setTimeout, postcard, camera, trams, ride, quality, cameraMoves,
       stepHoverTips, realWant, life, mapRevealed, loaded, frameMs, draws } = env;
     let playing = ${playing}, unknownPref = ${JSON.stringify(pref)}, unknownSolo = false, unknownWas = null;
     let arrivalTimer = null, dirtyUntil = 0, frameDue = -1, weatherMoved = false, lastDueAt = 0, due = 0;

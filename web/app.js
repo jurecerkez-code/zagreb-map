@@ -59,7 +59,12 @@ import { howto } from './howto.js';
 import { makeNorth } from './north.js';
 import { makeOpening, viewBetween, OPENING } from './opening.js';
 import { poolKerbs } from './pools.js';
-import { holdsPicture, makeQuality, STEPS, makeStopwatch } from './quality.js';
+import { shed, sizesOf, valuesOf } from './shed.js';
+import { sightToGround } from './sight.js';
+import { steady } from './net.js';
+import { curtain } from './curtain.js';
+import { comeBack, cameBackTo } from './comeback.js';
+import { holdsPicture, makeQuality, makeStopwatch, REST_MS } from './quality.js';
 import { funicularMesh } from './funicular.js';
 import { mountSearch } from './searchbox.js';
 import { makeHighlight } from './highlight.js';
@@ -103,8 +108,10 @@ THREE.ColorManagement.enabled = true;
 const looks = createLooks();
 // Noncritical city work waits for the reveal, with each idle job registered once.
 const afterReveal = makeStartupQueue({
-  // The trams come early: the first thing the page offers is a ride on one.
-  order: ['looksOfReal', 'restPacks', 'terrain', 'attributes', 'trams', 'roads', 'trees', 'foto', 'monuments', 'facts', 'funicular', 'tour'],
+  // Everything the first picture shows, at once: the picture of the city in front of it goes when they are all in.
+  first: ['looksOfReal', 'foto', 'terrain', 'attributes', 'roads', 'trees'],
+  // The trams come early: the first thing the page offers is a ride on one. Then the city's edge, which nobody sees yet.
+  order: ['trams', 'monuments', 'restPacks', 'facts', 'funicular', 'tour'],
   idle: () => new Promise(resolve => {
     if ('requestIdleCallback' in window) requestIdleCallback(resolve, { timeout: 1500 });
     else setTimeout(resolve, 0);
@@ -141,10 +148,12 @@ const MODE = { period: 0, floors: 1, layers: 3 }; // 2 was Energy, removed
 
 // Data lives in web/data/<version>/ (pipeline/s03_tiles.py); data/current.json names the version.
 const CITY = 'zagreb';   // pipeline/city.py SLUG (Zagreb port)
-const getJson = (url, init) => fetch(url, init).then(r => {
+const getJson = (url, init, how) => steady(url, init, how).then(r => {
   if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
   return r.json();
 });
+// What the map cannot open without is asked for until it is here (web/net.js); the loading line says when the line is weak.
+const needed = { tries: Infinity, missed: n => { if (n === 3) weakLine(true); } };
 // UI strings come from web/i18n by stable id through T (see Language below), which exists once the strings are in.
 // Until then the page speaks the language it is about to open in (web/i18n.js pickLang, the switch assumed on), from
 // the one built-in line a failed start needs (boot.js has the same pair).
@@ -160,6 +169,16 @@ const FAILED = { en: 'Could not load the city data. Reload the page to try again
   const early = pickLang({ param: QUERY.get('lang'), saved: savedLang(), languages: navigator.languages || [navigator.language] });
   const ld = document.getElementById('loading');
   if (early === 'hr' && ld.querySelector('#progress') && ld.firstChild) ld.firstChild.textContent = 'Gradim grad ';
+}
+// A weak line is no failure: the page says that it goes on trying, and takes it back with the first byte.
+const WEAK = { en: 'The connection is weak. Still trying…', hr: 'Veza je slaba. Pokušavam dalje…' };
+let weak = false;
+function weakLine(on) {
+  const line = document.getElementById('loading');
+  if (weak === on || failedId || line.hidden) return;
+  weak = on;
+  line.dataset.weak = on ? (T ? T('ui.weakline') : WEAK[LANG] || WEAK.en) : '';
+  document.getElementById('ready').textContent = line.dataset.weak;
 }
 let failedId = null;   // the message a failed start shows, redrawn by a language switch (applyStaticText)
 // t(text): the English text the pure modules hand over (count.js, unknown.js, howto.js, the switcher), by its id
@@ -210,7 +229,7 @@ const extraUi = { title: () => T('ui.explore.title'), items: () => !layerUi.read
 const switcher = mountSwitcher({ button: document.querySelector('.look-open'), panel: document.getElementById('look'), looks, t,
   relief: reliefUi, layers: layerUi, extras: extraUi });
 const pageLookOnly = looks.subscribe(applyPageLook);
-const current = await getJson('data/current.json', { cache: 'no-cache' }).catch(halt);
+const current = await getJson('data/current.json', { cache: 'no-cache' }, needed).catch(halt);
 const { version } = current;
 // The streets and the houses brought into agreement (pipeline/s21_streets.py): the streets' own lines and widths, and which
 // houses stand open, are cut through or are gone. A small version of its own; without it the city is drawn as surveyed.
@@ -235,8 +254,8 @@ function startMapUpdates() { mapUpdates.start().catch(e => console.warn('Map upd
 // first frame with buildings. The hot attributes come last, once the map stands: nothing on the first screen reads them.
 // The strings (web/i18n): both languages, a few KB, so the language switches without a reload.
 // What's new (web/news.json, About's second tab) is optional: without it the tab is empty, the map starts as before.
-const [config, I18N_EN, I18N_HR, NEWS] = await Promise.all([getJson(`${DATA}${CITY}.json`),
-  getJson('i18n/en.json'), getJson('i18n/hr.json'),
+const [config, I18N_EN, I18N_HR, NEWS] = await Promise.all([getJson(`${DATA}${CITY}.json`, undefined, needed),
+  getJson('i18n/en.json', undefined, needed), getJson('i18n/hr.json', undefined, needed),
   getJson('news.json').catch(() => [])]).catch(halt);
 streetsIn.then(doc => { if (doc?.credit) config.attribution = [...config.attribution || [], doc.credit]; });   // the streets' own source, in About's list
 // Two languages, the city's and the world's: Croatian and English. Swedish, the language of the engine this map was
@@ -341,8 +360,10 @@ let waterAt = () => 0;
 const canvas = document.getElementById('scene');
 let renderer;
 // No WebGL: say so in the page's language, not that the data failed.
-// #23: start at min(dpr, 1.5) with MSAA stepping in below it (antialias only pays where the ratio is low).
-try { renderer = new THREE.WebGLRenderer({ canvas, antialias: devicePixelRatio < 1.5 }); } catch (e) { await halt(e, 'ui.nowebgl'); }
+// Smooth edges: on plain screens, and on every phone and tablet, whose chips draw in small tiles and smooth those almost
+// for free. Without it a roof's edge on a phone is a staircase at any sharpness the phone can draw.
+const handheld = matchMedia('(hover: none) and (pointer: coarse)').matches;
+try { renderer = new THREE.WebGLRenderer({ canvas, antialias: devicePixelRatio < 1.5 || handheld }); } catch (e) { await halt(e, 'ui.nowebgl'); }
 // #24: filmic output. The renderer owns the display transform: the neutral curve (Khronos PBR Neutral) at unit
 // exposure. The light model already lands a lit surface on its own albedo, so exposure only has to place the
 // highlight roll-off; the curve leaves the midtones and the shade alone instead of lifting them. The pick pass
@@ -360,32 +381,28 @@ try {
 } catch (_) { /* a redacted name is fine — the ladder starts at full and adapts on evidence */ }
 const gpuLow = /Intel|AMD Radeon\(TM\) Graphics|Mali|Adreno|PowerVR|Apple GPU/i.test(gpuName);
 if (gpuLow) console.info(`[quality] integrated GPU (${gpuName.slice(0, 48)}) — ladder starts one notch down`);
-// The fill-heavy window on an integrated GPU: web/quality.js drops the internal render scale a notch when the
-// median frame overshoots the budget, and brings it back when the ground is clear. Nothing touchy: the stack below
-// still renders 1:1 for posters, postcards and the pick pass whenever it matters. Full dpr (the `boost`) is earned,
-// not default: four seconds of median frames under 8 ms at the top step.
-// ?quality=<step> pins the ladder at that step (0 = full scale) for captures and posters, where a screenshot must
-// not depend on how fast the runner happened to draw the first frame. Without it the ladder adapts as before.
-const QUALITY_PIN = PARAMS.has('quality') ? Math.max(0, Math.min(STEPS.length - 1, Number.parseInt(PARAMS.get('quality'), 10) || 0)) : null;
-const quality = makeQuality({ renderer, startStep: QUALITY_PIN ?? (gpuLow ? 1 : 0), locked: QUALITY_PIN !== null, onLite: () => goLite() });
+// How sharp the picture is (web/quality.js): what stands still as sharp as the screen shows it, what moves as sharp as the
+// machine can. It opens where such a machine usually ends up: phones and tablets of Apple's one step under the finest,
+// other handhelds and the fine screens of computers two, a plain screen on an integrated chip one.
+// ?quality=<step> pins it there (0 = the finest) for captures and posters, where a screenshot must not depend on how fast
+// the runner happened to draw the first frame. Without it the picture adapts as before.
+const QUALITY_PIN = PARAMS.has('quality') ? Math.max(0, Number.parseInt(PARAMS.get('quality'), 10) || 0) : null;
+const quality = makeQuality({ renderer, locked: QUALITY_PIN !== null, onLite: () => goLite(),
+  start: QUALITY_PIN ?? (devicePixelRatio >= 1.5 && !(handheld && /Apple/i.test(gpuName)) ? 2 : gpuLow ? 1 : 0) });
 const stopwatch = makeStopwatch(renderer.getContext());
 // A device that crawls even at the smallest picture: smaller shadow maps, none for what moves, flat roofs a kilometre away
 // instead of three (quality.lite, where each is decided). What has been drawn stays until it is drawn again.
-function goLite() { document.documentElement.dataset.lite = ''; invalidate(); }
-// A lost context (a GPU reset, a phone short of memory) leaves a blank map: say so, and that a reload draws it again.
-canvas.addEventListener('webglcontextlost', e => loadFailed(e, 'ui.contextlost'));
-// ... and when the browser gives it back (three.js asks it to), the map draws again and the message goes.
-canvas.addEventListener('webglcontextrestored', () => {
-  if (failedId !== 'ui.contextlost') return;
-  failedId = null;
-  const el = document.getElementById('loading');
-  el.setAttribute('role', 'status');
-  el.setAttribute('aria-live', 'polite');
-  el.hidden = true;
-});
-// dpr 1.5 at the top ladder step (0.85 of it on an integrated chip): the boost to full dpr is quality.js's to grant.
-const pxStart = Math.min(devicePixelRatio || 1, 1.5) * STEPS[QUALITY_PIN ?? (gpuLow ? 1 : 0)];
-renderer.setPixelRatio(pxStart);
+function goLite() { document.documentElement.toggleAttribute('data-lite', quality.lite); invalidate(); }
+// A lost context (a GPU reset, a phone short of memory) leaves a blank map. The walls and streets were only on the chip
+// (web/shed.js), so the page opens itself again over the same place (web/comeback.js); where it just did, it says so.
+function viewNow() {
+  const seen = ride ? ride.from : { pos: camera.position, target: controls.target };
+  return { at: seen.pos.toArray(), to: seen.target.toArray() };
+}
+canvas.addEventListener('webglcontextlost', e => { if (!comeBack(viewNow())) loadFailed(e, 'ui.contextlost'); });
+// The chip is back, and empty.
+canvas.addEventListener('webglcontextrestored', () => { if (failedId === 'ui.contextlost') comeBack(viewNow(), { again: true }); });
+renderer.setPixelRatio(quality.steps[quality.step]);
 // Nearest first. three.js sorts by material before distance, and every tile has a material of its own, so the city was
 // drawn in the order it arrived and a street's far side was shaded before the houses that hide it.
 renderer.setOpaqueSort((a, b) => a.groupOrder - b.groupOrder || a.renderOrder - b.renderOrder || a.z - b.z || a.id - b.id);
@@ -397,6 +414,14 @@ const camera = new THREE.PerspectiveCamera(35, 1, 5, 60000);
 camera.layers.set(0); camera.layers.enable(1);
 const controls = new MapControls(camera, canvas);
 controls.enableDamping = true;
+// Whether the camera moves: by more than half a point of the screen since the last beat, or a moment ago.
+const cameraWas = { at: new THREE.Vector3(), turn: new THREE.Quaternion() };
+let movedAt = -1e9, sentMoving = false, crawled = 0;
+function cameraMoves(now) {
+  if (camera.position.distanceTo(cameraWas.at) > 4e-4 * camera.position.distanceTo(controls.target) || 1 - Math.abs(camera.quaternion.dot(cameraWas.turn)) > 2e-8) movedAt = now;
+  cameraWas.at.copy(camera.position); cameraWas.turn.copy(camera.quaternion);
+  return now - movedAt < REST_MS;
+}
 // The invalidation clock (#23): what changes what is drawn asks for frames through __dbg.invalidate; the loop's
 // restart note is in doWhatLetsItIdle below. A controls change (a drag, a key) also clears the pick's rest cache,
 // since a moved camera answers a different building for the same resting pointer.
@@ -1024,15 +1049,16 @@ const VERT = /* glsl */`
       if (g <= 0.003 || vis <= 0.003) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
     #endif
 
-    // Entrances, only while the film plays and while tiles load: a building falls into its place (web/fall.js), leaning a
-    // little, always to the same side (seeded by its id). Filters and scrubbing change the dated city at once.
+    // Entrances (web/fall.js). In the film a dated building falls into its place, leaning a little, always to the same side
+    // (seeded by its id). One without a year, at the film's end, and any that comes while tiles load grows out of the ground. Filters and scrubbing change the dated city at once.
     vec3 p = position;
     if (yflag == 7 && vis < 1.0) { float q = vis - 1.0; p.y *= 1.0 + 2.70158 * q * q * q + 1.70158 * q * q; }
-    float down = min(1.0, (uNow - uBorn) / 0.9 - seed * 0.35);
-    if ((uPlaying > 0.5 && yflag != 7) || last) down = min(down, turn);
+    float down = uPlaying > 0.5 && yflag != 7 ? min(1.0, turn) : 1.0, up = min(1.0, (uNow - uBorn) / 0.9 - seed * 0.35);
+    if (last) up = min(up, turn);
     #ifdef FAINT
-      down = 1.0;
+      down = 1.0; up = 1.0;
     #endif
+    p.y *= risen(up);
     float above = 0.0;       // metres still to fall
     if (down < 1.0) {
       vec2 f = falling(max(down, 0.0), fract(seed * 3.71));
@@ -1532,7 +1558,7 @@ function applySunMode(mode = sunMode) {
   try { applySky(); applyNightSky(night); syncDaylight(); } catch { /* defined further down: the first look switch settles it */ }
   if (sunButton) {
     sunButton.classList.toggle('night', night);
-    sunButton.firstChild.textContent = night ? '☾' : '☀';
+    sunButton.firstChild.textContent = night ? '☾\uFE0E' : '☀\uFE0E';   // the plain sign, not the phone's emoji
   }
   if (sunButton) sunButton.setAttribute('aria-pressed', String(mode !== 'live'));
   if (sunButton) sunButton.title = sunLabel(mode);
@@ -1561,7 +1587,7 @@ const sunButton = (() => {
   const b = document.createElement('button');
   b.type = 'button';
   b.className = 'sun-mode';
-  b.innerHTML = '<span aria-hidden="true">☀</span><span class="lab-control-label" data-i18n="ui.lab.sun">Sun</span>';
+  b.innerHTML = '<span aria-hidden="true">☀&#xFE0E;</span><span class="lab-control-label" data-i18n="ui.lab.sun">Sun</span>';
   b.addEventListener('click', () => {
     applySunMode(sunMode === 'live' ? 'day' : sunMode === 'day' ? 'night' : 'live');
   });
@@ -1692,9 +1718,10 @@ function setMonuments(v) {
 
 // ---------- Tiles ----------
 const meshes = [];
+const FILM_REACH = 3200;                        // metres round the square where a landing raises dust
 let seenLooks = null;  // what is known of single buildings' looks (web/walls.js), once the real look has asked for it
 const cafeTables = [];   // the tables under the awnings (web/openings.js), as the tiles bring them
-const tileMsgs = [];   // the tiles' messages, for the roof years: built when the attributes land, they need them all
+const tileMsgs = [];   // what stays of every tile (web/shed.js sizesOf), for the roof years: built when the attributes land, they need them all
 let loaded = 0;
 const progressEl = document.getElementById('progress');
 const pool = Array.from({ length: WORKERS }, () => new Worker(new URL('worker.js', import.meta.url), { type: 'module' }));
@@ -1711,6 +1738,9 @@ function addTile(m) {
   g.setAttribute('bld', new THREE.BufferAttribute(m.bld, 1));
   g.setAttribute('wall', new THREE.BufferAttribute(m.wall, 1));
   g.setIndex(new THREE.BufferAttribute(m.idx, 1));
+  const gl = renderer.getContext(), size = sizesOf(m, Math.hypot(Math.max(m.origin[0], -m.origin[0] - config.tileSize, 0), Math.max(m.origin[1], -m.origin[1] - config.tileSize, 0)) <= FILM_REACH);
+  for (const a of Object.values(g.attributes)) shed(a, gl);
+  shed(g.index, gl, true);
   const rows = Math.ceil(m.nB / ATTR_W);
   const data = new Float32Array(ATTR_W * ATTR_FLOATS * rows);
   data.set(m.attr);
@@ -1723,7 +1753,7 @@ function addTile(m) {
   liftBounds(g, m, config.terrain);
   const born = { value: performance.now() / 1000 };
   const mesh = new THREE.Mesh(g, makeMaterial(tex, false, born));
-  mesh.userData = { draw: mesh.material, pick: makeMaterial(tex, true, born), depth: makeDepthMaterial(tex, born), attr: m.attr, nB: m.nB };   // attr, nB: the pick's outline
+  mesh.userData = { draw: mesh.material, pick: makeMaterial(tex, true, born), depth: makeDepthMaterial(tex, born), attr: data, nB: m.nB };   // attr, nB: the pick's outline
   mesh.layers.set(1);   // the pick pass renders layer 1 only (#23); the story's faints stay on 0 with everyone else
   mesh.layers.enable(STILL_LAYER); mesh.layers.enable(HOUSE_LAYER); mesh.layers.enable(SOLID_LAYER);   // it casts a shadow (web/real.js), and nobody walks through it (web/street.js)
   arrive(1300);     // the tile's drop-in weighs in at about a second: frames until the dust settles (#23)
@@ -1736,7 +1766,7 @@ function addTile(m) {
     fg.setAttribute('position', g.attributes.position);
     fg.setAttribute('bld', g.attributes.bld);
     fg.setAttribute('wall', g.attributes.wall);
-    fg.setIndex(new THREE.BufferAttribute(m.flatIdx, 1));
+    fg.setIndex(shed(new THREE.BufferAttribute(m.flatIdx, 1), gl, true));
     liftBounds(fg, m, config.terrain);
     const flat = new THREE.Mesh(fg, mesh.material);
     flat.userData = { draw: mesh.material, pick: mesh.userData.pick, depth: mesh.userData.depth, flat: true };
@@ -1758,9 +1788,10 @@ function addTile(m) {
   }
   scene.add(mesh);
   meshes.push(mesh);
-  roofYears?.addTile(m);
   if (m.tables) cafeTables.push(m.tables);
-  tileMsgs.push(m);
+  const known = { origin: m.origin, nB: m.nB, attr: data, floats: ATTR_FLOATS, ...size };
+  roofYears?.addTile(known);
+  tileMsgs.push(known);
 }
 
 // Tiles come in gzip packs (see pipeline/s03_tiles.py); offsets refer to the unpacked pack. pack0 is requested
@@ -1769,46 +1800,34 @@ function addTile(m) {
 const packs = {};
 const packName = p => (typeof p === 'string' ? p : p.file);
 const packOf = t => packName(typeof t.pack === 'number' ? config.packs[t.pack] : t.pack);
-// The loader's bar counts the bytes on the wire, not the tiles parsed: a pack is over a megabyte and on a slow line
-// the first tile is a minute away, a minute of 0%. Only the packs the map waits for count, and the bar never goes
-// back: a pack whose length turns up late makes the share smaller, not the bar.
+// The loader's bar counts what the visitor waits for: the bytes on the wire (a pack is over a megabyte and on a slow line
+// the first tile is a minute away, a minute of 0%), then the houses built of them. It never goes back: a pack whose length
+// turns up late makes the share smaller, not the bar. And it never says 100 over a page that still waits.
 const revealNames = new Set(config.packs.slice(0, config.revealPacks > 0 && config.revealPacks < config.packs.length
   ? config.revealPacks : config.packs.length).map(packName));
-const net = { got: 0, all: 0, pct: 0, seen: new Set() };
+const net = { files: new Map(), pct: 0 };
 function showProgress() {
-  net.pct = Math.max(net.pct, Math.min(100, Math.round(100 * net.got / Math.max(1, net.all))));
+  let got = 0, all = 0;
+  for (const [n, size] of net.files.values()) { got += n; all += Math.max(n, size); }
+  net.pct = Math.max(net.pct, Math.min(99, Math.floor(70 * got / Math.max(1, all) + 30 * loaded / revealAt)));
   progressEl.textContent = net.pct;
+  document.documentElement.style.setProperty('--came', net.pct / 100);
 }
-async function fetchPacked(name, tries = 2) {
-  let r;
-  try {
-    r = await fetch(DATA + name);
-  } catch (e) {
-    if (tries <= 1) throw e;
-    await new Promise(done => setTimeout(done, 400));
-    return fetchPacked(name, tries - 1);
-  }
-  if (!r.ok) throw new Error(`${name}: HTTP ${r.status}`);
+async function fetchPacked(name) {
   const waited = !mapRevealed && revealNames.has(name);
-  if (waited && !net.seen.has(name)) { net.seen.add(name); net.all += Number(r.headers.get('content-length')) || 0; }
-  if (!r.body?.getReader) {
-    const buf = await r.arrayBuffer();
-    if (waited) { net.got += buf.byteLength; showProgress(); }
-    return inflate(buf);
-  }
-  const reader = r.body.getReader(), parts = [];
-  let n = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    parts.push(value);
-    n += value.byteLength;
-    if (waited) { net.got += value.byteLength; showProgress(); }
-  }
-  const all = new Uint8Array(n);
-  let o = 0;
-  for (const p of parts) { all.set(p, o); o += p.byteLength; }
-  return inflate(all.buffer);
+  const r = await steady(DATA + name, undefined, { ...needed, got: waited ? (n, size) => { net.files.set(name, [n, size]); if (n) weakLine(false); showProgress(); } : null });
+  if (!r.ok) throw new Error(`${name}: HTTP ${r.status}`);
+  return inflate(await r.arrayBuffer());
+}
+// A pack is let go of with its last tile: unpacked they are tens of megabytes.
+const packTiles = {};
+for (const t of config.tiles) packTiles[packOf(t)] = (packTiles[packOf(t)] ?? 0) + 1;
+async function takeTile(t) {
+  const name = packOf(t), all = await fetchPack(name);
+  if (--packTiles[name] === 0) delete packs[name];
+  const on = restOpen && restQueue.length && packOf(restQueue[0]);
+  if (on && on !== name) fetchPack(on).catch(() => {});
+  return all.slice(t.offset, t.offset + t.length);
 }
 const fetchPack = name => (packs[name] ??= fetchPacked(name));
 // Zagreb port: the whole city is ~300k buildings in 400+ tiles. The map opens once the centre's tiles (the first
@@ -1820,43 +1839,51 @@ const revealAt = (() => {
   return config.tiles.filter(t => first.has(packOf(t))).length;
 })();
 let mapRevealed = false, openedAt = 0;
+// The picture in front of the opening map goes once the map behind it is whole: its layers in, and a few frames of it drawn.
+function liftCurtain(whole) {
+  whole.then(async () => {
+    await compiled.idle?.();
+    for (let n = 0; n < 3; n++) { invalidate(400); await new Promise(requestAnimationFrame); }
+    curtain.lift();
+  });
+}
+canvas.addEventListener('pointerdown', () => curtain.lift());
+canvas.addEventListener('wheel', () => curtain.lift(), { passive: true });
+addEventListener('keydown', () => curtain.lift());
 // What the wait costs, and what it does not: until the map opens, a lane takes only the reveal packs' tiles, so the
 // periphery's packs are not on the wire before the first frame. The rest of the city starts at the reveal (below).
 const queue = config.tiles.filter(t => revealNames.has(packOf(t)));
 const restQueue = config.tiles.filter(t => !revealNames.has(packOf(t)));
 const pumpers = [];
-let restRequested = false;
+// A tile the map cannot have. Before the map opens there is no city without it, and the page says so; afterwards one square
+// at the edge stays empty, and nobody is told that the city, which stands in front of them, could not be loaded.
+const tileLost = e => { if (mapRevealed) console.warn('A part of the city did not load.', e); else loadFailed(e); };
+let restOpen = false;
+// The rest of the city, centre-out: every lane takes a tile at a time, and the next pack is on its way while one is built.
 function fetchRestPacks() {
-  if (restRequested) return;
-  restRequested = true;
-  // Two at a time, centre-out: the line stays busy without a burst of parallel requests.
-  const names = config.packs.map(packName);
-  for (let lane = 0; lane < 2; lane++) {
-    (async () => {
-      // A lane that dies on a fetch would freeze the stream with no signal: name the pack that stopped it.
-      let current = '?';
-      try { while (names.length) { current = names.shift(); await fetchPack(current); } }
-      catch (e) { console.warn(`[stream] pack lane ${lane} died on ${current}`, e); }
-    })();
-  }
+  if (restOpen) return;
+  restOpen = true;
+  for (const pump of pumpers) pump();     // the lanes stopped at the reveal's edge
 }
 fetchPack(packName(config.packs[0]));
 const streetsTold = streetsIn.then(doc => { if (doc) for (const w of pool) w.postMessage({ streets: { open: doc.open, gone: doc.gone, arches: doc.arches } }); });
 for (const w of pool) {
   const next = async () => {
     await streetsTold;
-    const t = queue.shift() ?? (mapRevealed ? restQueue.shift() : undefined);
+    const t = queue.shift() ?? (restOpen ? restQueue.shift() : undefined);
     if (!t) return;
     try {
-      const buf = (await fetchPack(packOf(t))).slice(t.offset, t.offset + t.length);
+      const buf = await takeTile(t);
       w.postMessage({ buf, id: t.file }, [buf]);
-    } catch (e) { loadFailed(e); }
+    } catch (e) { tileLost(e); next(); }
   };
-  // A tile that fails to parse throws inside the worker; without this its lane would stop at a percentage.
-  w.onerror = e => loadFailed(e);
+  // A tile that fails to parse throws inside the worker; without this its lane would stop.
+  w.onerror = e => { tileLost(e); next(); };
   w.onmessage = ({ data }) => {
     addTile(data);
     loaded++;
+    if (!mapRevealed) showProgress();
+    if (loaded === config.tiles.length) for (const done of pool) done.terminate();   // each kept its last tile's megabytes
     if (!mapRevealed && loaded >= revealAt && !failedId) {   // a failure stays
       mapRevealed = true;
       openedAt = frame;
@@ -1865,9 +1892,9 @@ for (const w of pool) {
       const rest = afterReveal.release();
       rest.then(() => { settled = true; });
       startMapUpdates();
-      for (const pump of pumpers) pump();   // the lanes stopped at the reveal's edge: the rest of the city starts now
       document.getElementById('ready').textContent = T('ui.ready');   // the live region's "done" (finding 7)
       foldCreditSoon();
+      liftCurtain(afterReveal.firstIn);
     }
     next();
   };
@@ -2169,7 +2196,7 @@ async function loadPhotoColours() {
   if (photoTried) return;
   photoTried = true;
   try {
-    const photos = await loadOrthoData(DATA, config);
+    const photos = await loadOrthoData(DATA, config, steady);
     const mk = ({ rgba, w, h }) => {
       const t = new THREE.DataTexture(rgba, w, h, THREE.RGBAFormat, THREE.UnsignedByteType);
       t.colorSpace = THREE.SRGBColorSpace;
@@ -2445,34 +2472,43 @@ function updateLods() {
     flat.visible = far;
   }
 }
-// After the controls each frame: the target rides on the ground (MapControls pans on a level plane through it), the
-// camera keeps clear of the ground under it and around it (a ring of max(30 m, 5% of the distance): beside a cliff
-// at 2.5x the ground rises within metres, and the ground's back faces are not drawn), and the near and far planes
-// follow the distance, which keeps depth precise enough for wall bottoms, quays and water from 60 m to 30 km (a fixed
-// near of 5 m flickered at 20 km).
-// The ride moves target and camera together and keeps its azimuth; a press of the north button takes the camera back
-// (faceNorth ends the ride first). On hills the floor may lift the camera, but a press lands exactly north.
-// The ride closes the gap with a time constant of RIDE_S whatever the frame rate (dt, seconds since the last frame),
-// all of it at once for a viewer who asks for less motion, and stops within 1 mm. A camera the floor lifts is aimed at
-// the target again before the frame is drawn. The far plane stays at 60 km until the terrain is in: the flat land and
-// water have no fog, so a nearer far plane would cut them off in plain view.
-const RIDE_S = 0.1;
+// After the controls each frame. A hand that moves the map moves it level: the camera does not climb and fall with every
+// rise under the finger, which shook the whole picture. Only the target looks for the ground, along the line of sight, so
+// nothing on the screen moves by it; a zoom and a turn then have the ground in the middle of the screen as their centre.
+// The camera itself rises only where the ground comes near it (a ring of max(30 m, 5% of the distance) round it: beside a
+// cliff at 2.5x the ground rises within metres, and the ground's back faces are not drawn), softly, and at once where it
+// would touch. When the Hills slider lifts the land, target and camera ride up together.
+// The near and far planes follow the distance, which keeps depth precise enough for wall bottoms, quays and water from
+// 60 m to 30 km (a fixed near of 5 m flickered at 20 km). On hills the floor may lift the camera, but a press of the north
+// button lands exactly north (faceNorth ends the ride first). dt: seconds since the last frame, so that the pace is the
+// same at any frame rate; a viewer who asks for less motion gets all of it at once. The far plane stays at 60 km until the
+// terrain is in: the flat land and water have no fog, so a nearer far plane would cut them off in plain view.
+const RIDE_S = 0.1, SIGHT_S = 0.25;
+let landWas = NaN;                                               // how high the hills were drawn a frame ago
 function followGround(dist, dt) {
+  const t = controls.target, eased = s => (calm.matches ? 1 : 1 - Math.exp(-dt / s));
   // A ride (stepRide, below) sets the target and the camera itself, in a seat of the tram: the target's gap and the
   // floor would move both. Its near plane is a hand's breadth from the eye, for the rail and the pane beside it.
   if (!flight && !ride) {
-    const gap = surfaceAt(controls.target.x, controls.target.z) - controls.target.y;
-    if (Math.abs(gap) > 1e-3) {
-      const dy = gap * (calm.matches ? 1 : 1 - Math.exp(-dt / RIDE_S));
-      controls.target.y += dy; camera.position.y += dy;
+    const gap = surfaceAt(t.x, t.z) - t.y, lifted = uniforms.uRelief.value !== landWas;
+    if (lifted && Math.abs(gap) > 1e-3) {
+      const dy = gap * eased(RIDE_S);
+      t.y += dy; camera.position.y += dy;
+    } else if (Math.abs(gap) > 0.01) {
+      const to = sightToGround({ gap, rise: (camera.position.y - t.y) / dist, dist, share: eased(SIGHT_S) }) / dist;
+      t.set(t.x + (camera.position.x - t.x) * to, t.y + (camera.position.y - t.y) * to, t.z + (camera.position.z - t.z) * to);
     }
   }
+  if (Math.abs(surfaceAt(t.x, t.z) - t.y) < 0.02) landWas = uniforms.uRelief.value;
   const { x, z } = camera.position, r = Math.max(30, 0.05 * dist);
   let under = surfaceAt(x, z);
   for (let k = 0; k < 8; k++) under = Math.max(under, surfaceAt(x + r * Math.cos(k * Math.PI / 4), z + r * Math.sin(k * Math.PI / 4)));
   // A ride has no floor but the tram's: it sits under the one a map view keeps off the ground.
-  const floor = ride ? -Infinity : under + Math.max(20, 0.05 * dist);
-  if (camera.position.y < floor) { camera.position.y = floor; camera.lookAt(controls.target); }
+  const clear = Math.max(20, 0.05 * dist), floor = ride ? -Infinity : under + clear;
+  if (camera.position.y < floor) {
+    camera.position.y = Math.max(under + clear * 0.6, camera.position.y + (floor - camera.position.y) * eased(RIDE_S * 2));
+    camera.lookAt(t);
+  }
   const near = ride ? (ride.inside && !PLACES[ride.place]?.out ? 0.09 : 0.6) : THREE.MathUtils.clamp(dist * 0.02, 2, 400);
   const far = ride ? 6500 : terrainState === 'ready' ? Math.max(4000, dist * 4.5) : 60000;
   if (Math.abs(near - camera.near) > 0.1 * camera.near || Math.abs(far - camera.far) > 0.1 * camera.far) {
@@ -2573,7 +2609,8 @@ function shardCache(dir, pick) {
     // a failed shard is asked again only when a card is opened anew (of.retry), never by the redraw its failure asks for
     if (cache[n] === undefined && !failedAt.has(n)) {
       cache[n] = null;
-      getJson(`${DATA}${dir}/${n}.json`).then(d => { cache[n] = d; failedAt.delete(n); refreshCard(); })
+      // Somebody is looking at the card: once more at once, and then it says that it could not (web/net.js would try on for 15 s).
+      getJson(`${DATA}${dir}/${n}.json`, undefined, { tries: 2 }).then(d => { cache[n] = d; failedAt.delete(n); refreshCard(); })
         .catch(() => { delete cache[n]; failedAt.add(n); refreshCard(); });
     }
     return pick(cache[n], gid) || {};
@@ -3180,6 +3217,7 @@ function placeSearch() {
 function stepOpening(now) {
   if (opening.state === 'over' || !mapRevealed) return;
   if (flight || ride || playing || postcard.on || realWant < 0.5) { opening.stop(); return; }
+  if (curtain.up) return;                            // the glide starts from the very view of the picture that goes
   const k = opening.step(now, { cost: drawnMs, ready: uniforms.uFotoGround.value > 0.5 && terrainState === 'ready' && document.visibilityState === 'visible' });
   if (k === null) return;
   goHome(viewBetween({ ...HOME, y: surfaceAt(HOME.x, HOME.z) }, { ...OPENING, y: surfaceAt(OPENING.x, OPENING.z) }, k));
@@ -4296,7 +4334,6 @@ for (const name of ['pointercancel', 'pointerleave']) playBtn.addEventListener(n
 // ---------- The film in the real look ----------
 // "Watch the city grow": the same film with the city as it is (web/film.js), its own camera and its own controls.
 let film = null, filmDone = false, filmPath = null, filmDust = null;
-const FILM_REACH = 3200;                        // metres round the square where a landing raises dust
 const onScreen = new THREE.Vector3();
 function openFilm() {
   film ??= makeFilm({ T, lang: () => LANG, building, from: T0, to: config.yearMax, number: fmt,
@@ -4346,44 +4383,42 @@ function stepFilmPath(t, now) {
   for (const q of ['x', 'z', 'az', 'el']) p[q] = f[q] + (p[q] - f[q]) * e;
   p.dist = Math.exp(Math.log(f.dist) + (Math.log(p.dist) - Math.log(f.dist)) * e);
   const az = THREE.MathUtils.degToRad(p.az), up = THREE.MathUtils.degToRad(p.el);
-  controls.target.set(p.x, surfaceAt(p.x, p.z), p.z);
+  // Over hill and valley the camera glides: the ground under its target is felt through half a second or so.
+  const land = surfaceAt(p.x, p.z);
+  filmPath.y = filmPath.y === undefined ? controls.target.y : filmPath.y + (land - filmPath.y) * (1 - Math.exp(-Math.max(0, now - filmPath.was) / 700));
+  filmPath.was = now;
+  controls.target.set(p.x, filmPath.y, p.z);
   camera.position.set(p.x + p.dist * Math.cos(up) * Math.sin(az), controls.target.y + p.dist * Math.sin(up), p.z + p.dist * Math.cos(up) * Math.cos(az));
   controls.update();
 }
 canvas.addEventListener('pointerdown', () => { filmPath = null; });
 canvas.addEventListener('wheel', () => { filmPath = null; }, { passive: true });
-// Half the width and half the depth of every building of the tiles that come within `reach` of the square, by its id.
-function footprints(reach) {
+// Half the width and half the depth of every building of the tiles that come within FILM_REACH of the square, by its id.
+function footprints() {
   const out = new Map();
   for (const m of tileMsgs) {
-    if (Math.hypot(Math.max(m.origin[0], -m.origin[0] - config.tileSize, 0), Math.max(m.origin[1], -m.origin[1] - config.tileSize, 0)) > reach) continue;
-    const box = new Float32Array(4 * m.nB).fill(Infinity);        // least x and z, and the least of both turned round
-    for (let v = 0; v < m.bld.length; v++) {
-      const b = 4 * m.bld[v], x = m.pos[3 * v], z = m.pos[3 * v + 2];
-      if (x < box[b]) box[b] = x; if (z < box[b + 1]) box[b + 1] = z; if (-x < box[b + 2]) box[b + 2] = -x; if (-z < box[b + 3]) box[b + 3] = -z;
-    }
+    const { box } = m;
+    if (!box) continue;
     for (let i = 0; i < m.nB; i++) out.set(m.attr[ATTR_FLOATS * i + 3], [-(box[4 * i] + box[4 * i + 2]) / 20, -(box[4 * i + 1] + box[4 * i + 3]) / 20]);
   }
   return out;
 }
-// Where dust can rise: every dated building of the centre, and as many of the undated near the middle as one sees fall.
+// Where dust can rise: every dated building of the centre.
 function raiseDust() {
   if (filmDust || !attrs) return;
   film.know();
-  const rows = [], rest = [], built = [], many = phone.matches ? 500 : 1400, half = TOWN.n * TOWN.cell / 2, sides = footprints(FILM_REACH);
+  const rows = [], built = [], half = TOWN.n * TOWN.cell / 2, sides = footprints();
   for (let g = 0; g < config.stats.buildings; g++) {
-    const b = readAttrs(attrs, g, config.attrStride), unknown = b.yflag === YFLAG.UNKNOWN;
-    if (!unknown && Math.max(Math.abs(b.x), Math.abs(b.z)) < half) built.push([b.x, b.z, b.year]);
-    if (Math.hypot(b.x, b.z) > (unknown ? 620 : FILM_REACH)) continue;
-    (unknown ? rest : rows).push([b.x, surfaceAt(b.x, b.z), b.z, unknown ? 0 : b.year, g, ...(sides.get(g) ?? [6, 6])]);
+    const b = readAttrs(attrs, g, config.attrStride);
+    if (b.yflag === YFLAG.UNKNOWN) continue;
+    if (Math.max(Math.abs(b.x), Math.abs(b.z)) < half) built.push([b.x, b.z, b.year]);
+    if (Math.hypot(b.x, b.z) <= FILM_REACH) rows.push([b.x, surfaceAt(b.x, b.z), b.z, b.year, g, ...(sides.get(g) ?? [6, 6])]);
   }
   if (!uniforms.uTownMap.value) {
     const t = uniforms.uTownMap.value = new THREE.DataTexture(townMap(built, T0, config.yearMax), TOWN.n, TOWN.n, THREE.RedFormat, THREE.UnsignedByteType);
     t.minFilter = t.magFilter = THREE.LinearFilter; t.unpackAlignment = 1; t.needsUpdate = true;
   }
   if (calm.matches) { filmDust = { step() {}, dispose() {} }; return; }
-  const every = Math.max(1, Math.ceil(rest.length / many));
-  rows.push(...rest.filter((r, i) => i % every === 0));
   filmDust = makeDust({ THREE, uniforms, rows });
   scene.add(filmDust.mesh);
 }
@@ -4391,7 +4426,7 @@ function stepFilm(now) {
   if (!film?.open) return;
   raiseDust();
   uniforms.uTown.value.set(uniforms.uTownMap.value && realOn() && (!filmDone || uniforms.uLast.value.z > 0.5) ? 1 : 0, T0, config.yearMax, uniforms.uYear.value);
-  filmDust?.step(uniforms.uReal.value > 0.5 && (playing || uniforms.uLast.value.z > 0.5));
+  filmDust?.step(uniforms.uReal.value > 0.5 && playing);
   film.step({ now, y: uniforms.uYear.value, rise: uniforms.uRise.value, mode: playing ? 'play' : filmDone ? 'end' : 'pause', known: datedFilmCount(), unknown: unknownFilmCount() });
 }
 
@@ -5374,7 +5409,7 @@ async function startRoads(baseGrid) {
   roadsStarted = true;
   try {
     const doc = await streetsIn;
-    roads = await makeRoads({ THREE, compiled, base: doc ? STREETS : DATA, baseGrid, scene, surfaceAt, uniforms, config: doc ? { ...config, roads2: doc.roads2 } : config });
+    roads = await makeRoads({ THREE, compiled, gl: renderer.getContext(), base: doc ? STREETS : DATA, baseGrid, scene, surfaceAt, uniforms, config: doc ? { ...config, roads2: doc.roads2 } : config });
     Object.assign(roads, withRails(roads, trams?.newRails ?? []));
     window.__roads = () => roads;
     roads.setNight(!!uniforms.uNight.value);
@@ -5389,7 +5424,7 @@ const FLAT_GRID = { tex: new Float32Array(2), x0: 0, z0: 0, cell: 1, nx: 1, nz: 
 function scheduleDeferredLayers() {
   // The periphery's packs, once the eye has the centre: the two lanes would otherwise race the reveal for the line.
   afterReveal.add('restPacks', fetchRestPacks);
-  afterReveal.add('terrain', async () => {
+  const terrainIn = afterReveal.add('terrain', async () => {
     const base = loadBase();
     base.catch(optional('The water (or the flat land)'));
     loadLabels().catch(optional('The street names'));
@@ -5406,9 +5441,10 @@ function scheduleDeferredLayers() {
   });
   // Attributes follow terrain; they must not wait for the visual layers below.
   afterReveal.add('attributes', () => askAttrs().catch(optional('The attributes')));
-  afterReveal.add('roads', () => startRoads(terrainRoadGrid));
-  afterReveal.add('trees', loadTrees);
-  if (looks.current === 'foto') afterReveal.add('foto', loadPhotoColours);
+  afterReveal.add('roads', () => terrainIn.catch(() => {}).then(() => startRoads(terrainRoadGrid)));
+  // The woods take their colour from the photograph, and without it they are a bright green nobody should see for a second.
+  const photoIn = looks.current === 'foto' ? afterReveal.add('foto', loadPhotoColours) : null;
+  afterReveal.add('trees', () => Promise.resolve(photoIn).catch(() => {}).then(loadTrees));
   if (looks.current === 'foto') afterReveal.add('ortho', loadClipmap);
   afterReveal.add('monuments', () => loadMonuments().catch(optional('The monuments')));
   afterReveal.add('facts', () => loadFacts().catch(optional('The history facts')));
@@ -5423,6 +5459,16 @@ function scheduleDeferredLayers() {
   if (at.length === 2 && at.every(Number.isFinite)) {
     const d = Number(q.get('dist')) || 800;
     flyTo(at[0], at[1], null, d);
+  }
+}
+{
+  const back = cameBackTo();
+  if (back) {
+    opening.stop();
+    curtain.lift();
+    controls.target.fromArray(back.to);
+    camera.position.fromArray(back.at);
+    controls.update();
   }
 }
 resize();
@@ -5531,15 +5577,18 @@ renderer.setAnimationLoop(now => {
   frame++;
   const dt = lastFrameAt ? (now - lastFrameAt) / 1000 : 0;
   if (lastFrameAt) { frameMs.push(now - lastFrameAt); if (frameMs.length > 60) frameMs.shift(); }
+  quality.beat(now - lastFrameAt, drew);
   if (drew) {   // what a drawn frame costs this device
     drawnMs += (now - lastFrameAt - drawnMs) * 0.5; drew = false;
   }
   const took = stopwatch.back(now);
   if (took !== null) {
     if (took > drawnMs && took > 140) drawnMs = took;     // the next frame's start says little where the GPU is a frame behind
-    // While the city still arrives a good machine stumbles too: only frames of half a second count then.
+    // While the city still arrives a good machine stumbles too, over every shader it meets for the first time: then only a
+    // long run of frames of half a second each counts.
     const calmNow = settled && loaded === config.tiles.length;
-    if (mapRevealed && (calmNow || took > 440) && took < 12000 && document.visibilityState === 'visible') quality.cost(took, now);
+    crawled = took > 440 ? crawled + 1 : 0;
+    if (mapRevealed && (calmNow || crawled > 8) && took < 12000 && document.visibilityState === 'visible') quality.cost(took, now, sentMoving);
   }
   lastFrameAt = now;
 
@@ -5550,6 +5599,9 @@ renderer.setAnimationLoop(now => {
   uniforms.uNow.value = now / 1000;
   uniforms.uMask.value = maskTarget;
   stepUnknown(dt);
+  // The glide after a drag lasts as long on any screen: the controls count beats, and there are half as many on a phone that
+  // saves its battery and one or two a second on the slowest machine.
+  controls.dampingFactor = 1 - 0.95 ** Math.min(30, Math.max(0.25, dt * 60));
   if (!ride) controls.update();   // a ride (stepRide) sets the camera itself; the controls would pull it back
   north.draw(controls.getAzimuthalAngle());
   const dist = camera.position.distanceTo(controls.target);
@@ -5585,7 +5637,8 @@ renderer.setAnimationLoop(now => {
   if (holdsPicture({ opened: mapRevealed ? frame - openedAt : -1, houses: meshes.length, ready: housesReady, cost: drawnMs })) return;
 
   // The rate decision (#23): how often what is drawn actually changes.
-  const fast = now < dirtyUntil || playing || (typeof flight !== 'undefined' && !!flight) ||
+  const moving = cameraMoves(now) || playing || !!ride;
+  const fast = moving || now < dirtyUntil || (typeof flight !== 'undefined' && !!flight) ||
     (typeof reliefTween !== 'undefined' && !!reliefTween) || !!ride || postcard.on || uniforms.uReal.value !== realWant;
   // While the city loads, a slow device draws a quarter of the time and loads for the rest; a fast one never notices.
   const loading = !settled || loaded < config.tiles.length;
@@ -5601,7 +5654,7 @@ renderer.setAnimationLoop(now => {
   else if (life?.busy && !calm.matches) tier = ambient(33);   // people walk past: 30 fps
   else if (trams && tramsShown() && trams.inView(camera)) tier = ambient(50);   // a tram in frame keeps 20 fps
   else tier = Infinity;                          // a still map changes nothing: 0 fps, the GPU idles
-  if (now < frameDue) {   // a rest: nothing drawn changes until the next due frame, unless a tram has come into the view
+  if (now < frameDue - 4) {   // a rest (a beat of the screen comes a millisecond early or late): nothing drawn changes until the next due frame, unless a tram has come into the view
     stepHoverTips();
     if (frameDue === Infinity && frame % 60 === 0 && trams && tramsShown()) { trams.step(true); if (trams.inView(camera)) frameDue = -1; }
     return;
@@ -5610,7 +5663,7 @@ renderer.setAnimationLoop(now => {
   drew = true;
   due++;
   const last = tier === Infinity;   // the map comes to rest with this frame: what is stepped only now and then is stepped now
-  if (!quality.locked) quality.frame(now);   // drawn frames only: the ladder judges real cadence, not an idling vsync
+  quality.frame(now, { moving, free: moving && tier === 0 && !loading, still: last });
   const dueDt = lastDueAt ? (now - lastDueAt) / 1000 : dt;   // the dt a due-frame step actually spans
   lastDueAt = now;
 
@@ -5659,7 +5712,7 @@ renderer.setAnimationLoop(now => {
   }
   stepFilm(now);
   if (postcard.on) { sky.step(camera, uniforms.uNight.value > 0.5, renderer.toneMappingExposure); layCarpet(); drawShot(); } else drawScene();
-  stopwatch.sent(now);
+  if (stopwatch.sent(now)) sentMoving = moving;
   // The poster's copy of the frame is as large as the screen's buffer: let go once the Poster is not on screen.
   if (!postcard.on || postcard.filter !== 'poster') posterPass.release();
   // Deferred loading is scheduled once, behind the reveal, by scheduleDeferredLayers.
@@ -5705,7 +5758,7 @@ const scenePlayer = mountScenePlayer({ THREE, scene: storyGroup, faint: setFaint
     set: y => { stopPlay(); setHandle('uYearFrom', FROM_REST); setHandle('uYear', y); },
     restore: ([from, to]) => { stopPlay(); uniforms.uYearFrom.value = from; uniforms.uYear.value = to; drawHist(); if (storyReal) setReal(true, { remember: false }); } } });
 
-window.__dbg = { get settled() { return settled; },
+window.__dbg = { get settled() { return settled; }, valuesOf,
   filmAt(year) { playT0 = playTime(year); playStart = performance.now(); frameDue = -1; }, get veg() { return veg; }, get facts() { return facts; }, pinFact, setFacts, setSun,
   get sun() { return sunState; }, applySunMode, get sunMode() { return sunMode; },
   get monuments() { return monuments; }, pinMonument, setMonuments, scenePlayer, renderer, setReal, sunShadows, skyMap, get life() { return life; }, stepLife, stats, goHome, viewAt, pick, uniforms, camera, controls, setLayer, layers, pinCard, showCard, building, get attrTally() { return attrTally; }, setHideEst, setPhotoOnly, setPlaques, get plaquesOn() { return plaquesOn; }, setMetro, get metroOn() { return metroOn; }, get storyLayers() { return [...storyLayers]; }, metroLayer,
@@ -5716,7 +5769,7 @@ window.__dbg = { get settled() { return settled; },
   get timelineLabels() { return placedLabels; }, get pinned() { return pinnedGid; }, districtOf,
   get forced() { return forcedGid; }, force, scene, highlight: () => highlight.state(),
   get weather() { return weather.state(); }, pauseEffects: on => weather.pause(on), skyNow, postcard,
-  quality: () => ({ step: quality.step, boosted: quality.boosted, pixelRatio: renderer.getPixelRatio(), pinned: QUALITY_PIN }),
+  quality: () => ({ step: quality.step, rest: quality.rest, steps: quality.steps, lite: quality.lite, pixelRatio: renderer.getPixelRatio(), pinned: QUALITY_PIN }),
   posterPass: () => posterPass.state(), placeNow, roofYears, setRoofYears,
   invalidate,   // #23: scripts (perf, shots, the sleeper) draw a frame or more on drawless idle
   drawScene,    // the loop's own draw, for a capture: the sky dome step and the render cannot be split

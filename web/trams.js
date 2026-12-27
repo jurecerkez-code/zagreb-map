@@ -469,6 +469,56 @@ export function spaceOut(list, place, state, dt) {
   return list;
 }
 
+// ---------- Forty tons ----------
+// The timetable, ZET's fixes and the tram ahead say where a tram should be; it gets there as forty tons of tram do. It
+// pulls away at 1.1 m/s² and brakes at 1.3, harder only for what stands in its way, and never rolls back. w: { d, v, due },
+// changed in place; due: metres along its track where it should be now; room: metres it may not pass (the tram ahead).
+export const HEAVY = { acc: 1.1, dec: 1.3, hard: 2.8, top: 16.7, jump: 90 };
+export function glide(w, due, dt, room = Infinity) {
+  if (!(dt > 0)) return w;
+  const pace = Math.max(0, Math.min(HEAVY.top, (due - w.due) / dt)), leap = Math.abs(due - w.d) > HEAVY.jump || dt > 1.5;
+  w.due = due;
+  if (leap) { w.d = Math.min(due, room); w.v = w.want = Math.min(pace, HEAVY.top); return w; }
+  w.want = (w.want ?? w.v) + (pace - (w.want ?? w.v)) * Math.min(1, dt * 4);          // the pace of its time, a frame's jitter out of it
+  const gap = due - w.d;
+  if (w.v < 0.05 && room < Infinity && gap < 4) { w.v = w.a = 0; return w; }          // in a queue nobody creeps up metre by metre
+  let v = gap > 0 ? Math.min(HEAVY.top, Math.min(w.want, pace + 0.3 * w.want) + Math.min(5, Math.sqrt(1.5 * gap))) : Math.max(0, w.want + gap * 0.8);
+  const left = Math.max(0, room - w.d);
+  v = Math.min(v, Math.sqrt(2 * HEAVY.dec * left));
+  const must = w.v * w.v / (2 * Math.max(0.05, left)) > HEAVY.dec ? HEAVY.hard : HEAVY.dec;
+  const was = w.v;
+  w.v = Math.max(0, Math.max(w.v - must * dt, Math.min(w.v + HEAVY.acc * dt, v)));
+  if (w.want < 0.05 && gap > 0) w.v = Math.min(w.v, Math.max(gap / dt, 0));               // and stops where it should, not past it
+  w.a = (w.v - was) / dt;
+  w.d = Math.min(w.d + (was + w.v) / 2 * dt, Math.max(w.d, room));
+  if (gap > 0 && w.want < 0.05 && w.d > due) w.d = due;
+  return w;
+}
+
+// All of them, once spaceOut has said where each should be: moved in place, with the tram's own `speed` and `notch` (how it
+// pulls or brakes, -1 to 1). Who waits behind another keeps clear of where that one really is.
+export function glideAll(list, place, state, moving, dt) {
+  const of = new Map(list.map(e => [e.trip, e])), due = new Map(list.map(e => [e.trip, e.d]));
+  for (const e of list) {
+    const w = moving.get(e.trip) ?? moving.set(e.trip, { d: e.d, v: 0, due: e.d }).get(e.trip), o = of.get(state.behind.get(e.trip)), l = o && moving.get(o.trip);
+    let room = e.held > 0.05 ? e.d + 0.5 : Infinity;
+    if (l) { const p = place(o.trip, due.get(o.trip)); room = e.d + Math.max(0, Math.hypot(p.x - e.x, p.z - e.z) - GAP) + 0.5 - Math.max(0, l.due - l.d); }
+    else if (state.yields.has(e.trip) && e.held > 0.05) room = Math.max(w.d, e.d);
+    glide(w, e.d, dt, room);
+    const p = place(e.trip, w.d);
+    e.d = w.d; e.x = p.x; e.z = p.z; e.heading = p.heading; e.speed = w.v; e.notch = Math.max(-1, Math.min(1, (w.a ?? 0) / HEAVY.acc));
+  }
+  for (const t of moving.keys()) if (!of.has(t)) moving.delete(t);
+  return list;
+}
+
+// How late a live tram runs, from one answer of the feed to the next: a fix is a few seconds rough, so a small difference
+// is none, and a real one is made up gently. now, target: seconds; → the new `now`.
+export const easeLate = (now, target, dt) => {
+  const off = target - now, far = Math.abs(off);
+  return far < 9 ? now : now + Math.sign(off) * Math.min(far - 8, dt * (far > 90 ? 0.5 : 0.22));
+};
+
 export const LIVE = { offTrack: 45, staleS: 600, moved: 35, maxShiftS: 5400, namedS: 2700 };
 
 // vehicles: the feed's trams ({ id, trip, route, x, z, ts }); fixSec(v): the second of the day of its fix; was: the last

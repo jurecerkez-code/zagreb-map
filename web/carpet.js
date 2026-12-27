@@ -10,6 +10,7 @@
 //
 // Everything in it is mapped (OpenStreetMap): the widths by class, the rails, and a zebra where a footway crosses a
 // carriageway. The dashes are the one convention: a centre line on the roads wide enough to have one.
+import { steady } from './net.js';
 
 const CARS = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'residential', 'unclassified', 'living_street']);
 const LINED = new Set(['trunk', 'primary', 'secondary', 'tertiary']);
@@ -348,7 +349,7 @@ export const STREET_GLSL = /* glsl */`
 export async function loadStreet(THREE, base, uniforms, { size = 512, anisotropy = 8 } = {}) {
   const side = size * 2;
   const pixels = async name => {
-    const res = await fetch(`${base}${name}`);
+    const res = await steady(`${base}${name}`);
     if (!res.ok) throw new Error(`${name}: ${res.status}`);
     const bmp = await createImageBitmap(await res.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
     const c = typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(side, side) : Object.assign(document.createElement('canvas'), { width: side, height: side });

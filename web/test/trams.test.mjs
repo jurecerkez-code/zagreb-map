@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { parseTrams, makeNet, matchLive, tramClock, tramNow, kindOfDay, dayBefore, tramInfo, tramHtml, ZONE, RIDE_PROFILE, runProfile, dwellFor } from '../trams.js';
+import { parseTrams, makeNet, matchLive, tramClock, tramNow, kindOfDay, dayBefore, tramInfo, tramHtml, ZONE, RIDE_PROFILE, runProfile, dwellFor, glide, HEAVY, easeLate } from '../trams.js';
 import { makeT } from '../i18n.js';
 
 const I18N = Object.fromEntries(['en', 'hr'].map(l => [l, JSON.parse(readFileSync(new URL(`../i18n/${l}.json`, import.meta.url), 'utf8'))]));
@@ -218,4 +218,39 @@ test('the feed\'s name of a trip is taken only for the day\'s own trip, on its l
   assert.equal(matchLive(n, [v('0_5_1501_15_1')], () => 250).get('v').trip, 0);
   assert.equal(matchLive(n, [v('0_5_1501_15_2')], () => 250).get('v').trip, 0, 'trip 1 is a Sunday\'s: the tram finds the Monday\'s own');
   assert.equal(matchLive(n, [v('0_5_1501_15_3')], () => 250).get('v').trip, 0, 'a tram of the late evening does not run at 0:04');
+});
+
+test('a tram moves as forty tons do: no leap in its speed, never back, and to rest at its stop', () => {
+  const run = runProfile(60, 420), w = { d: 0, v: 0, due: 0 }, dt = 1 / 30;
+  let was = 0;
+  for (let t = 0; t < 90; t += dt) {
+    const d0 = w.d;
+    glide(w, t < 60 ? run.at(t) : 420, dt);
+    assert.ok(w.d >= d0 && Math.abs(w.v - was) / dt <= HEAVY.hard + 0.6, `${t}: ${was} -> ${w.v}`);
+    was = w.v;
+  }
+  assert.ok(Math.abs(w.d - 420) < 0.6 && w.v < 0.02, `${w.d} ${w.v}`);
+  // Its time jumps on by twenty metres (a new fix): it catches up, it does not leap.
+  for (let t = 0; t < 1; t += dt) { const d0 = w.d; glide(w, 440, dt); assert.ok(w.d - d0 < 0.1); }
+  for (let t = 0; t < 30; t += dt) glide(w, 440, dt);
+  assert.ok(Math.abs(w.d - 440) < 0.05);
+  // What is out of all proportion (the page slept) is set right at once.
+  glide(w, 4000, dt); assert.equal(w.d, 4000);
+});
+
+test('a tram behind another stops short of it, and does not creep after it metre by metre', () => {
+  const w = { d: 0, v: 12, due: 0 }, dt = 1 / 30;
+  for (let t = 0; t < 20; t += dt) glide(w, Math.min(60, 12 * t), dt, 60.5);
+  assert.ok(w.d <= 60.5 && w.v < 0.05, `${w.d} ${w.v}`);
+  const at = w.d;
+  glide(w, at + 2, dt, at + 2.5); assert.equal(w.d, at);
+  for (let t = 0; t < 8; t += dt) glide(w, at + 12, dt, at + 12.5);
+  assert.ok(w.d > at + 8);
+});
+
+test('a rough fix does not hurry a tram; a real delay is made up gently', () => {
+  assert.equal(easeLate(30, 37, 1), 30);
+  assert.ok(Math.abs(easeLate(30, 60, 1) - 30.22) < 1e-9 && Math.abs(easeLate(60, 30, 1) - 59.78) < 1e-9);
+  let l = 0; for (let i = 0; i < 600; i++) l = easeLate(l, 60, 1);
+  assert.ok(l > 50 && l <= 60);
 });

@@ -80,3 +80,15 @@ test('HDR18 and UTF16 check coordinates, bounds and exact input lengths', () => 
   assert.ok(legacyError([0.99, -0.99], [10, -10]) < 0.1);
   assert.ok(legacyError([1, -1], [12, -12]) >= 0.1);
 });
+
+test('the published streets keep their own widths: one narrowed lane does not narrow its class', async () => {
+  const { readFileSync } = await import('node:fs'), { gunzipSync } = await import('node:zlib');
+  const at = new URL(`../data/${JSON.parse(readFileSync(new URL('../data/current.json', import.meta.url))).streets_version}/`, import.meta.url);
+  const raw = gunzipSync(readFileSync(new URL('roads2.bin.gz', at))), doc = JSON.parse(readFileSync(new URL('streets.json', at))).roads2;
+  const { ways } = decodeRoads2(doc, raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength)), wide = {};
+  for (const w of ways) (wide[w.cls] ??= []).push(w.w);
+  const middle = cls => wide[cls].sort((a, b) => a - b)[wide[cls].length >> 1];
+  assert.ok(middle('residential') > 6 && middle('tertiary') > 7 && middle('secondary') > 8, `${middle('residential')} ${middle('tertiary')} ${middle('secondary')}`);
+  assert.ok(wide.residential[0] < 3, 'and the narrow ones are narrow');
+  assert.equal(middle('footway'), 1.8);
+});
