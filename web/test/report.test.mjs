@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { kindsFor, buildingRef, refRows, formHtml, payload, fitSize, errorText } from '../report.js';
+import { kindsFor, buildingRef, refRows, formHtml, noticeHtml, payload, fitSize, errorText } from '../report.js';
+import { reportDialog } from '../report-form.js';
 import { makeT } from '../i18n.js';
 
 const load = name => JSON.parse(readFileSync(new URL(name === 'sv' ? './fixtures/sv.json' : `../i18n/${name}.json`, import.meta.url), 'utf8'));
@@ -87,4 +88,56 @@ test("the Worker's answers read as sentences", () => {
   assert.match(errorText(EN, 0), /could not be sent/);
   assert.equal(EN('report.thanks', { ref: 'HFH-123' }), 'Thanks: reference HFH-123. We may write to you at this address.');
   assert.ok(refRows(null, EN).length === 0);
+});
+
+// No server takes reports on GitHub Pages: the dialog collects nothing and sends nothing.
+const TABLES_HR = { en: TABLES.en, hr: load('hr') }, HR = makeT(TABLES_HR, 'hr');
+const REPO = 'https://github.com/jurecerkez-code/zagreb-map';
+const FIELDS = /<(form|input|textarea|select)\b|type="submit"/;
+
+test('without a server the dialog names the building and the contact, and has no field, in both languages', () => {
+  for (const [T, title, wrong, open] of [[EN, 'Something wrong?', 'If something here is wrong, write to', 'is public'],
+    [HR, 'Nešto nije točno?', 'Ako ovdje nešto nije točno, pišite na', 'javno je']]) {
+    const html = noticeHtml(BORS, T, REPO), t = text(html);
+    assert.doesNotMatch(html, FIELDS);
+    for (const s of [title, wrong, open, 'Börshuset', 'v20261017']) assert.ok(t.includes(s), `${T.lang}: ${s}`);
+    assert.ok(html.includes(`<a href="${REPO}"`));
+    const general = noticeHtml(null, T, REPO);
+    assert.doesNotMatch(general, FIELDS);
+    assert.ok(general.includes(`<a href="${REPO}"`) && !general.includes('report-ref'));
+  }
+});
+
+test('the notice calls only a GitHub contact public, and names no address the build does not have', () => {
+  const mail = noticeHtml(HOUSE, EN, 'info@example.com');
+  assert.ok(mail.includes('mailto:info@example.com') && !text(mail).includes('is public'));
+  for (const contact of ['', undefined, 'javascript:alert(1)']) {
+    const none = noticeHtml(HOUSE, EN, contact);
+    assert.ok(!none.includes('<a ') && !none.includes('{contact}'), String(contact));
+    assert.ok(text(none).includes('will be named in About, under Contact'));
+  }
+});
+
+// The dialog's own wiring, on a stand-in <dialog>: what opens, and whether a report could leave the page.
+function openWith(...service) {
+  const parts = {}, part = c => (parts[c] ??= { focus() { parts.focused = c; } });
+  const dialog = { innerHTML: '', shown: 0, closed: 0, addEventListener() {}, querySelector: part,
+    showModal() { this.shown++; }, close() { this.closed++; } };
+  const before = { document: globalThis.document, fetch: globalThis.fetch };
+  let sent = 0;
+  globalThis.document = { activeElement: null };
+  globalThis.fetch = async () => { sent++; return { ok: false, status: 405, json: async () => ({}) }; };
+  try { reportDialog(dialog, () => EN, ...service)(BORS); parts['.report-done'].onclick(); }
+  finally { Object.assign(globalThis, before); }
+  return { dialog, parts, sent };
+}
+
+test('the dialog opens the notice unless the build says a server takes reports', () => {
+  for (const service of [[], [() => ({ contact: REPO })], [() => ({ on: undefined, contact: REPO })], [() => ({ on: 'yes', contact: REPO })]]) {
+    const { dialog, parts, sent } = openWith(...service);
+    assert.doesNotMatch(dialog.innerHTML, FIELDS);
+    assert.deepEqual([dialog.shown, dialog.closed, sent, parts.focused], [1, 1, 0, '.report-done']);
+  }
+  const app = readFileSync(new URL('../app.js', import.meta.url), 'utf8');
+  assert.match(app, /on: FEATURES\.reports === true, contact: config\.about\?\.contact/);
 });

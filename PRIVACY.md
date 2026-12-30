@@ -33,9 +33,7 @@ Links to other sites, such as GitHub, Wikipedia, Wikidata, Wikimedia Commons, Op
 
 ## The report form
 
-A card's "Something wrong?" and About's "Suggest something" open a form that is not connected to a server yet. A report does not reach us, and we store nothing from it.
-
-Please do not use the form for now. When you press "Send", your browser still sends what you entered (your message, your email address and any photo) to the site's address on GitHub Pages, which cannot take reports, and the page then says that the report could not be sent.
+The map cannot take reports yet, because the site has no server to receive them. A card's "Something wrong?" and About's "Suggest something" only show where to write instead. They ask for nothing, and nothing is stored or sent.
 
 ## Corrections and takedowns
 
