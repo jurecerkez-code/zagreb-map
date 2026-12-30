@@ -10,8 +10,8 @@
   "png": "near.png"
  },
  "far": {
-  "mean": 90.02,
-  "stddev": 60.87,
+  "mean": 80.63,
+  "stddev": 56.86,
   "png": "far.png"
  },
  "real": {

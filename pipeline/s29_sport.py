@@ -17,6 +17,7 @@ import pyarrow.parquet as pq
 import pyproj
 import shapely
 from PIL import Image
+from shapely import affinity
 
 from . import city, true_ortho as true
 from .s18_zagreb_ortho_tiles import RAW
@@ -69,6 +70,15 @@ def rect(shape):
     return (*q[:4].mean(0), float(np.arctan2(long[1], long[0])) % np.pi, max(la, lb), min(la, lb))
 
 
+def bare(rows: list) -> list:
+    """Without the grounds of no game that a game's ground lies on, a stadium's oval: round the pitch the photograph is truer."""
+    shapes = [affinity.translate(affinity.rotate(shapely.box(-le / 2, -w / 2, le / 2, w / 2), a / 1000, origin=(0, 0), use_radians=True), x, z)
+              for _, x, z, a, le, w, *_ in rows]
+    tree = shapely.STRtree(shapes)
+    return [r for r, s in zip(rows, shapes, strict=True) if r[0] or not any(
+        rows[k][0] and shapes[k].area < s.area and shapes[k].intersection(s).area > 0.5 * shapes[k].area for k in tree.query(s))]
+
+
 def main() -> None:
     out, left = [], Counter()
     for r in pq.read_table("data/raw/overture/land_use.parquet").to_pylist():
@@ -107,6 +117,7 @@ def main() -> None:
             left["no photograph"] += 1
             continue
         out.append([kind, round(x * 10), round(z * 10), round(a * 1000), round(long * 10), round(wide * 10), *c, lanes])
+    out = bare(out)
     out.sort(key=lambda r: (r[1] // 20000, r[2] // 20000, r[0]))
     body = json.dumps({"kinds": KINDS, "rows": out}, separators=(",", ":")).encode()
     p = Path("web/models/sport.json.gz")

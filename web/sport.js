@@ -55,10 +55,24 @@ export function groundsAt(rows, grow = 2) {
   });
 }
 
+// How many larger grounds each one lies on: a basketball court marked out on a handball ground is drawn over it.
+export function layersOf(rows) {
+  const near = [...rows.keys()].sort((a, b) => rows[a].x - rows[b].x), out = new Uint8Array(rows.length), area = p => p.l * p.w;
+  near.forEach((a, i) => {
+    for (let j = i + 1; j < near.length && rows[near[j]].x - rows[a].x < 130; j++) {
+      const p = rows[a], q = rows[near[j]], [low, high, up] = area(p) >= area(q) ? [p, q, near[j]] : [q, p, a];
+      const dx = high.x - low.x, dz = high.z - low.z;
+      if (Math.abs(dx * low.c + dz * low.s) < low.l / 2 && Math.abs(dz * low.c - dx * low.s) < low.w / 2) out[up]++;
+    }
+  });
+  return out;
+}
+
 // One mesh of them all: a net of points over each, close enough to follow the ground (heights come in lay()).
 export function gridOf(rows, step = 14) {
   const pos = [], uv = [], size = [], tint = [], idx = [];
-  for (const p of rows) {
+  const layer = layersOf(rows);
+  for (const [n, p] of rows.entries()) {
     const courts = p.kind === TENNIS ? courtsOn(p.l, p.w) : null, extra = courts ? Math.min(7, courts.n) + (courts.turned ? 8 : 0) : p.lanes;
     const nu = Math.max(1, Math.ceil(p.l / step)), nv = Math.max(1, Math.ceil(p.w / step)), o = pos.length / 3;
     for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) {
@@ -66,7 +80,7 @@ export function gridOf(rows, step = 14) {
       pos.push(p.x + p.c * u - p.s * v, 0, p.z + p.s * u + p.c * v);
       uv.push(u, v);
       size.push(p.l, p.w, p.kind + extra / 16);   // extra: a track's lanes, or how the tennis courts lie
-      tint.push(...p.rgb, 255);
+      tint.push(...p.rgb, Math.min(5, layer[n]) * 51);
     }
     for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) { const a = o + j * (nu + 1) + i; idx.push(a, a + nu + 1, a + 1, a + 1, a + nu + 1, a + nu + 2); }
   }
@@ -84,7 +98,7 @@ const VERT = /* glsl */`
   void main() {
     vUv = aUv; vSize = aSize; vTint = pow(aTint.rgb, vec3(2.2));
     vec4 w = modelMatrix * vec4(position, 1.0);
-    w.y += 0.05 + 0.0006 * distance(w.xyz, cameraPosition);        // over the ground's own triangles, the more the farther
+    w.y += (0.05 + 0.0006 * distance(w.xyz, cameraPosition)) * (1.0 + 5.0 * aTint.a);        // over the ground's own triangles, the more the farther, and over the ground it is marked out on
     vW = w.xyz;
     gl_Position = projectionMatrix * viewMatrix * w;
   }

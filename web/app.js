@@ -26,7 +26,8 @@ import { makeParks, boxesUnder, FOUNTAINS } from './parks.js';
 import { makeLandmarks, boxesFor } from './landmarks.js';
 import { makeStadium, boxesOf as boxesOfStadium, inside, BOWL } from './stadium.js';
 import { makeSport } from './sport.js';
-import { makeVenues } from './venues.js';
+import { makeVenues, AIRFIELD, RING } from './venues.js';
+import { makeAround } from './around.js';
 import { makeCathedral, CATHEDRAL } from './cathedral.js';
 import { makeMarko, MARKO } from './marko.js';
 import { makeColumn, COLUMN } from './maria.js';
@@ -59,7 +60,7 @@ import { initialCollapsed, LEGEND_KEY, photoOnlyFrom, photoOnlyHref, markPhotos,
 import { cityCount, layerCount, tallyTitle, tallyFromAttrs, periodCounts, boundCounts } from './count.js';
 import { placeLabels, labelAt, stepYear, filmYear, filmTimeAtYear, filmOrbit, filmOrbitProgress, countDatedAt } from './timeline.js';
 import { unknownShown, readPref, writePref, prefAfterClick, unknownHint, easeShown, UNKNOWN_IN_S } from './unknown.js';
-import { makeGround, cutFactor, levelAt, LOD_TOL, chunkVertices, fineIndices, fineOf, parsePolygons, fadeWidth, fadeAtGrid, askWorker, withTimeout,
+import { makeGround, cutFactor, levelAt, wetOf, LOD_TOL, chunkVertices, fineIndices, fineOf, parsePolygons, fadeWidth, fadeAtGrid, askWorker, withTimeout,
   FETCH_TIMEOUT_MS } from './terrain.js';
 import { RELIEF_KEY, RELIEF_MAX, RELIEF_STEP, initialRelief, reliefNote, reliefValue, ease } from './relief.js';
 import { howto } from './howto.js';
@@ -369,6 +370,7 @@ const LABELS_ON_TOP = PARAMS.get('labels') === 'top';
 reliefUi.available = !!TERRAIN;
 // The level of the water under a point (true metres; 0 until the terrain is in): where a water name lies.
 let waterAt = () => 0;
+let isWet = () => false;
 
 // ---------- Scene ----------
 const canvas = document.getElementById('scene');
@@ -867,7 +869,7 @@ const uniforms = {
   uFotoGround: { value: 0 },      // Foto's ground too, or the look's land (?fotoground=0)
   uRoof: { value: null },
   uGround: { value: null },
-  // The orthophoto clipmap (web/ortho-clipmap.js, issue #36): four levels of real tiles in one texture's layers, sampled
+  // The orthophoto clipmap (web/ortho-clipmap.js, issue #36): five levels of real tiles in one texture's layers, sampled
   // by plan position in FRAG (roofs) and TERRAIN_FRAG (ground). uClipOn stays 0 until the tiles are there and the look
   // is Foto, so every other look and every city without tiles draws exactly what it did before (the sampled means).
   uClip: { value: null }, uClipAt: { value: CLIP_LEVELS.map(() => new THREE.Vector3()) }, uClipTrue: { value: new THREE.Vector4() },
@@ -2315,7 +2317,7 @@ async function loadPhotoColours() {
 
 // ---------- The orthophoto clipmap (issue #36) ----------
 // The City's orthophoto, made true and cut into tiles by pipeline/s18_zagreb_ortho_tiles.py: fetched and decoded in
-// web/ortho-worker.js, kept round the view in four layers of one texture array by web/ortho-clipmap.js, and laid on
+// web/ortho-worker.js, kept round the view in five layers of one texture array by web/ortho-clipmap.js, and laid on
 // roofs (FRAG), the ground (TERRAIN_FRAG) and the streets (roads-layer.js) in place of the mean colours above. data/current.json
 // names their folder (`ortho: {base}`, scripts/ortho_on.py). A site without them asks for nothing and keeps the mean colours.
 let clipmap = null, clipTried = false, clipAt = 0;
@@ -2528,6 +2530,7 @@ async function loadTerrain(base) {
   const waterPolys = parsePolygons(waterBuf);
   waterAt = (x, z) => levelAt(waterPolys, m.levels, x, z);
   for (const l of labels) if (l.mesh && l.L.water) l.mesh.material.userData.level.value = waterAt(l.x, l.z);
+  isWet = wetOf(waterPolys);
   rimPools(waterPolys, m, geometryOf);
   terrainState = 'ready';
   performance.measure('terrain', 'terrain-start');
@@ -5318,7 +5321,7 @@ function loadLandmarks() {
   alsoFirst.push(landmarks.load().catch(optional('The station and the hotel')));
 }
 // The stadium Maksimir (web/stadium.js) and every pitch, court and track of the city (web/sport.js).
-let stadium = null, stadiumBoxes = null, sport = null, venues = null;
+let stadium = null, stadiumBoxes = null, sport = null, venues = null, around = null;
 function loadStadium() {
   stadium = makeStadium({ THREE, uniforms, surfaceAt, invalidate: () => arrive(300),
     ready: async g => { g.traverse(m => m.layers.enable(SOLID_LAYER)); await compiled(g, 'both'); } });
@@ -5328,12 +5331,22 @@ function loadStadium() {
     ready: async g => { g.traverse(m => m.layers.enable(SOLID_LAYER)); await compiled(g, 'both'); } });
   scene.add(venues.group);
 }
-const bareOf = () => (x, z) => sport.on(x, z) || inside(BOWL, x, z);
+// Where no tree stands, whatever the picture's green says.
+const bareOf = () => (x, z) => sport.on(x, z) || isWet(x, z) || inside(BOWL, x, z) || inside(AIRFIELD, x, z) || Math.hypot(x - RING.x, z - RING.z) < RING.out + 2;
 async function loadSport() {
   sport = await makeSport({ THREE, uniforms, surfaceAt });
   await compiled(sport.group, 'both');
   scene.add(sport.group);
   veg?.bare(bareOf());
+  arrive(300);
+}
+// The houses past the border (web/around.js).
+async function loadAround() {
+  const a = await makeAround({ THREE, uniforms, surfaceAt });
+  a.mesh.layers.enable(SOLID_LAYER);
+  await compiled(a.mesh, 'both');
+  around = a;
+  scene.add(a.mesh);
   arrive(300);
 }
 let landmarkBoxes = null;
@@ -5643,6 +5656,7 @@ function scheduleDeferredLayers() {
   afterReveal.add('funicular', () => loadFunicular().catch(optional('The funicular')));
   afterReveal.add('tour', () => loadTour().catch(optional('The sightseeing walk')));
   afterReveal.add('trams', loadTrams);
+  if (opensReal()) afterReveal.add('around', () => loadAround().catch(optional('The houses past the border')));
 }
 // ?at=x,z (engine local metres, +x east, -z north) and &dist=meters: open the map over a chosen place, e.g. a park.
 {
@@ -5761,6 +5775,7 @@ function drawScene() {
   stadium?.step(camera, stadiumBoxes ??= attrs ? boxesOfStadium(attrs, config.stats.buildings, config.attrStride) : null, !quality.lite);
   sport?.step(camera);
   venues?.step(camera);
+  around?.step(camera);
   cathedral?.step(camera, boxOfChurch(), clockTime(), !quality.lite);
   marko?.step(camera, attrs ? MARKO.gid : -1, clockTime(), !quality.lite);
   column?.step(camera, renderer.domElement.clientHeight / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))), !quality.lite);

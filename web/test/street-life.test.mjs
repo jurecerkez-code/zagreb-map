@@ -82,6 +82,7 @@ test('a wall takes the type of its year; an undated one that of its place', () =
 test('what a photograph or a floor count says of a building lands on that building alone', () => {
   const attr = new Float32Array(4 * 12);
   [70, 71, 72, 73].forEach((g, b) => { attr[b * 12 + 3] = g; });
+  assert.deepEqual([...readLooks({ church: [70], hall: [60, 10, 5] })].map(([g, l]) => [g, l.kind]), [[60, 7], [70, 2], [75, 7]], 'halls are listed by their distance from the one before; a church stays one');
   const looks = readLooks({ church: [70], seen: [[71, 'ff8000', 0, 3, 6.5], [73, '', -1, 1, 0]] });
   assert.equal(markLooks(attr, 4, looks), 3);
   assert.deepEqual([0, 1, 2, 3].map(b => attr[b * 12 + KIND_FLOAT]), [2, 3 + 10 + 1300, 0, 1]);
@@ -97,7 +98,7 @@ test('the list of known walls names real buildings, each once', () => {
   const k = JSON.parse(readFileSync(model('wall-kinds.json'), 'utf8')), ids = k.seen.map(s => s[0]);
   assert.equal(new Set(ids).size, ids.length);
   for (const [gid, hex, style, kind, storey] of k.seen) {
-    assert.ok(Number.isInteger(gid) && gid >= 0 && gid < 298675 && /^([0-9a-f]{6})?$/.test(hex) && style >= -1 && style < STYLES.length && [0, 1, 2, 3].includes(kind), JSON.stringify([gid, hex, style, kind]));
+    assert.ok(Number.isInteger(gid) && gid >= 0 && gid < 298675 && /^([0-9a-f]{6})?$/.test(hex) && style >= -1 && style < STYLES.length && [0, 1, 2, 3, 7].includes(kind), JSON.stringify([gid, hex, style, kind]));
     assert.ok(storey === 0 || (storey >= 2.4 && storey <= 7.5));
   }
 });

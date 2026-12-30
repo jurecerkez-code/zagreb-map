@@ -8,7 +8,7 @@ import { DataUtils, ShapeUtils, Vector2 } from '../vendor/three.core.js';
 import {
   CLS, FADE_MAX_M, FETCH_TIMEOUT_MS, LOD_TOL, WORKER_TIMEOUT_MS, askWorker, chunkIndices, chunkVertices, cutFactor, fineIndices, fineOf,
   edgeMesh, fadeAtGrid, fadeField, fadeWidth, heightTexture, levelAt, makeGround, parsePolygons, parseTerrain, waterMesh, wallMesh,
-  withTimeout,
+  wetOf, withTimeout,
 } from '../terrain.js';
 
 const file = name => {
@@ -542,4 +542,11 @@ test('close by, the ground is the surface things stand on: bent cells are cut fi
   const v = chunkVertices({ nx: n + 1, nz: n + 1, cell }, n, F);
   assert.equal(v.length, W * W * 3);
   assert.deepEqual([...v.slice(3, 6)], [100, 0, 0]);
+});
+
+test('a place in the water is told from one on the shore or on an island, on either side of a band', () => {
+  const lake = [[[0, 0], [300, 10], [280, 200], [5, 190]], [[100, 60], [150, 60], [150, 130], [100, 130]]], pond = [[[400, 0], [440, 0], [440, 40], [400, 40]]];
+  const wet = wetOf([lake, pond]);
+  assert.ok(wet(50, 100) && wet(200, 64) && wet(420, 20) && wet(420, 33));
+  assert.ok(!wet(120, 100) && !wet(-5, 50) && !wet(350, 20) && !wet(420, 60) && !wet(50, 5000));
 });

@@ -26,6 +26,7 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image
+from scipy import ndimage
 
 from . import city, true_ortho as true
 
@@ -37,10 +38,10 @@ PAUSE = 0.4                                # seconds between two requests: it is
 TILE = 512
 CENTRE, TRAMS, CITY = (-2, -2, 3, 2), (-9, -6, 10, 7), (-4, -5, 5, 6)      # blocks x0, z0, x1, z1: of 1024, 1024 and 4096 m
 # Single blocks that people come close to beyond the centre, as sharp as it but as the camera took them: Maksimir with its stadium
-# and zoo, the campus and the driving ground at Borongaj, the Arena, Mladost on the Sava. And the airport's, half as sharp.
+# and zoo, the campus and the driving ground at Borongaj, the Arena, Mladost on the Sava. And, half as sharp, the airport with the driving ground beside it.
 PLACES = [(3, -1), (3, -2), (5, 0), (-3, 4), (-4, 3)]
-AIRPORT, ROUND = (5, 7, 8, 10), (3, 7, 10, 12)                              # its blocks, and the country round it at 1 m
-LEVELS = {"q": (0.25, 50), "h": (0.5, 46), "1": (1, 38), "4": (4, 40)}     # name: metres a pixel, AVIF quality
+AIRPORT, ROUND = (5, 6, 8, 10), (3, 7, 10, 12)                              # its blocks, and the country round it at 1 m
+LEVELS = {"q": (0.25, 50), "h": (0.5, 46), "1": (1, 38), "4": (4, 40), "s": (16, 44)}     # name: metres a pixel, AVIF quality
 
 
 def blocks(area):
@@ -145,6 +146,26 @@ def whole(job) -> list[tuple]:
     return cut(a, "4", bx, bz, out)
 
 
+def far(job) -> list[tuple]:
+    """A tile of the whole country round, 8 km wide, from the 4 m tiles. Where they end the nearest colour goes on."""
+    tx, tz, _, out = job
+    n = TILE // 4
+    a, have = np.zeros((TILE, TILE, 3), np.float32), np.zeros((TILE, TILE), bool)
+    for z in range(4):
+        for x in range(4):
+            p = out / "4" / f"{tx * 4 + x}_{tz * 4 + z}.avif"
+            if p.exists():
+                at = np.s_[z * n:(z + 1) * n, x * n:(x + 1) * n]
+                a[at], have[at] = shrunk(true.linear(np.asarray(Image.open(p).convert("RGB"))), 4), True
+    if not have.any():
+        return []
+    a = a[tuple(ndimage.distance_transform_edt(~have, return_distances=False, return_indices=True))]
+    (out / "s").mkdir(parents=True, exist_ok=True)
+    p = out / "s" / f"{tx}_{tz}.avif"
+    Image.fromarray(true.srgb(a)).save(p, quality=LEVELS["s"][1], speed=6)
+    return [("s", tx, tz, p.stat().st_size)]
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="s18_zagreb_ortho_tiles")
     ap.add_argument("--out", type=Path, default=WEB / "ortho")
@@ -172,6 +193,9 @@ def main(argv=None) -> int:
             for tiles in ex.map(work, [(*b, version, args.out) for b in squares]):
                 done += tiles
         print(f"{work.__name__}: {len(squares)} blocks, {sum(t[3] for t in done) / 1e6:.1f} MB so far", flush=True)
+    if not args.only:
+        x0, z0, x1, z1 = (v // 2 for v in CITY)
+        done += [t for z in range(z0, z1 + 1) for x in range(x0, x1 + 1) for t in far((x, z, version, args.out))]
     done = list({t[:3]: t for t in done}.values())
     x0, z0, x1, z1 = (v * 1024 for v in CENTRE)
     index = {"format": "zagreb-ortho-tiles", "tilePx": TILE, "ext": "avif", "true": [x0, z0, x1, z1],

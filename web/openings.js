@@ -228,7 +228,7 @@ export const OPEN_GLSL = /* glsl */`
     float c = paint - 1.0;
     return paint > 0.5 ? pow(vec3(floor(c / 65536.0), mod(floor(c / 256.0), 256.0), mod(c, 256.0)) / 255.0, vec3(2.2)) : none;
   }
-  bool openKind(vec2 at, float look) { return at.x > 3040.0 || mod(mod(look, 100.0), 10.0) > 4.5; }
+  bool openKind(vec2 at, float look) { return at.x > 3040.0 || abs(mod(mod(look, 100.0), 10.0) - 5.5) < 1.0; }
   vec3 realOpen(vec2 at, vec2 look, vec3 p, float rel, vec3 n, float gid, float vis, float d) {
     float grain = wNoise(p.xz * 1.7 + p.y * 1.3), light = max(uNight, 0.0);
     if (at.x > 3090.0) {

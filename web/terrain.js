@@ -523,6 +523,27 @@ export function wallMesh(polys, levels, shore, T = null, groupCells = Infinity) 
   out.groups = groupRanges(T, order.map(s => keys[s]), ends, out.xz, out.idx, out.level);
   return out;
 }
+// Whether a place lies in water, for many places: the shores' edges lie in bands from west to east, and a line drawn west
+// from a place in the water crosses an odd number of them.
+export function wetOf(polys, band = 32) {
+  const bands = new Map();
+  for (const poly of polys) for (const ring of poly) for (let q = 0, r = ring.length - 1; q < ring.length; r = q++) {
+    const [ax, az] = ring[q], [bx, bz] = ring[r];
+    if (az === bz) continue;
+    for (let b = Math.floor(Math.min(az, bz) / band); b <= Math.floor(Math.max(az, bz) / band); b++) {
+      if (!bands.has(b)) bands.set(b, []);
+      bands.get(b).push(ax, az, bx, bz);
+    }
+  }
+  return (x, z) => {
+    const e = bands.get(Math.floor(z / band));
+    let wet = false;
+    if (e) for (let i = 0; i < e.length; i += 4) {
+      if ((e[i + 1] > z) !== (e[i + 3] > z) && x < ((e[i + 2] - e[i]) * (z - e[i + 1])) / (e[i + 3] - e[i + 1]) + e[i]) wet = !wet;
+    }
+    return wet;
+  };
+}
 
 // The level (true metres) of the water at (x, z): the polygon that holds the point (even-odd over its rings), else
 // the nearest polygon's (a name on a stream narrower than the water polygons). For the water's names (app.js).
