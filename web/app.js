@@ -101,7 +101,7 @@ import { STYLE_GLSL, WALLS_GLSL, wallUniforms, loadFacades, loadShops, markLooks
 import { makeStartupQueue, buildInfoAllowed } from './startup-load.js';
 import { makeMapUpdateMonitor, makeMapUpdateChip } from './cache-update.js';
 import { loadOrthoData } from './ortho-img.js';
-import { Clipmap, CLIPMAP_GLSL, FAR_GROUND_GLSL, LEVELS as CLIP_LEVELS, SIDE as CLIP_SIDE, TILE_PX, fadeLand, parseIndex, wholeCity } from './ortho-clipmap.js';
+import { Clipmap, CLIPMAP_GLSL, FAR_GROUND_GLSL, LEVELS as CLIP_LEVELS, SIDE as CLIP_SIDE, PER_FRAME, TILE_PX, fadeLand, parseIndex, wholeCity } from './ortho-clipmap.js';
 import { turnedAbout } from './names.js';
 
 // #24: authored sRGB becomes the renderer's working space. Every texture the city photographs (the roof and ground
@@ -118,7 +118,7 @@ const looks = createLooks();
 // Noncritical city work waits for the reveal, with each idle job registered once.
 const afterReveal = makeStartupQueue({
   // Everything the first picture shows, at once: the picture of the city in front of it goes when they are all in.
-  first: ['looksOfReal', 'foto', 'terrain', 'attributes', 'roads', 'trees'],
+  first: ['looksOfReal', 'foto', 'ortho', 'terrain', 'attributes', 'roads', 'trees'],
   // The trams come early: the first thing the page offers is a ride on one. Then the city's edge, which nobody sees yet.
   order: ['trams', 'monuments', 'restPacks', 'facts', 'funicular', 'tour'],
   // Neither the line nor the processor has anything else to do until the map is open.
@@ -1929,14 +1929,18 @@ function liftCurtain(whole) {
     await compiled.idle?.();
     if (!curtain.up) return;
     // The first pictures ask for the last of it (the squares' paving), and what they asked for comes in before anyone looks.
-    const drawn = async n => { for (const from = due; due < from + n;) { invalidate(400); await new Promise(requestAnimationFrame); } };
+    const drawn = async n => { peeking = true; for (const from = due; due < from + n;) { invalidate(400); await new Promise(requestAnimationFrame); } peeking = false; };
     await drawn(2);
     await Promise.all(alsoFirst);
+    // And the photograph of the ground it stands on, or it would sharpen square by square under the visitor's eyes.
+    for (const from = performance.now(); clipmap?.busy && performance.now() - from < TILES_WAIT_MS;) { stepClipmap(); await new Promise(requestAnimationFrame); }
     await compiled.idle?.();
     await drawn(2);
     curtain.lift();
   });
 }
+const TILES_WAIT_MS = 10000;
+let peeking = false;    // a frame is wanted although the loading picture covers it
 const alsoFirst = [];   // what the first view needs besides the layers of the queue
 // What the wait costs, and what it does not: until the map opens, a lane takes only the reveal packs' tiles, so the
 // periphery's packs are not on the wire before the first frame. The rest of the city starts at the reveal (below).
@@ -2369,7 +2373,8 @@ function stepClipmap() {
   // The finest texel the view can tell: a pixel's width where the camera is nearest the ground it looks at. From a tram
   // the photograph begins only past the drawn street, and lies nearly flat: a metre will do.
   clipmap.update(at.x, at.z, ride ? 1.5 : away * 2 * Math.tan(camera.fov * Math.PI / 360) / Math.max(1, renderer.domElement.height));
-  if (clipmap.step()) {
+  // Where a frame is slow it is the city in it that costs, not the tiles: a few more in each, and fewer frames.
+  if (clipmap.step(curtain.up ? 16 : drawnMs > 60 ? 8 : PER_FRAME)) {
     const gl = renderer.getContext();
     renderer.state.bindTexture(gl.TEXTURE_2D_ARRAY, renderer.properties.get(clipmap.tex).__webglTexture);
     gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
@@ -5822,7 +5827,7 @@ renderer.setAnimationLoop(now => {
     }
   }
 
-  if (holdsPicture({ opened: mapRevealed ? frame - openedAt : -1, houses: meshes.length, ready: housesReady, cost: drawnMs })) return;
+  if (holdsPicture({ opened: mapRevealed ? frame - openedAt : -1, houses: meshes.length, ready: housesReady, cost: drawnMs, covered: curtain.up && !peeking })) return;
 
   // The rate decision (#23): how often what is drawn actually changes.
   const moving = cameraMoves(now) || playing || !!ride;
