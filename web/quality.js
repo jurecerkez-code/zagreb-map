@@ -46,11 +46,14 @@ export function verdict(gaps, refresh) {
 // the slower, the further down at once. When the coarsest step still crawls, `lite` asks the page for its cheaper drawing
 // (app.js goLite), and that stays for the visit.
 export const CRAWL_MS = 140, CRAWL_RUN = 3;
+// Where even that takes half a second a frame, the processor draws what a graphics chip should. There a map that answers
+// is worth more than a fine one: two thirds of the coarsest step, until the machine is quick again.
+export const HOPELESS_MS = 440, BARE = 2 / 3;
 export function crawlStep(i, costs, last = STEPS.length - 1) {
   const run = costs.slice(-CRAWL_RUN);
   if (run.length < CRAWL_RUN || Math.min(...run) < CRAWL_MS) return { step: i, lite: false };
   const cost = median(run);
-  return { step: Math.min(last, i + (cost > 440 ? last : cost > 220 ? 2 : 1)), lite: i === last || cost > 440 };
+  return { step: Math.min(last, i + (cost > HOPELESS_MS ? last : cost > 220 ? 2 : 1)), lite: i === last || cost > HOPELESS_MS };
 }
 
 // Whether the picture waits while the page opens. Behind the loading screen a slow machine's time goes to the city, not to
@@ -91,11 +94,12 @@ export function makeQuality({ renderer, dpr = globalThis.devicePixelRatio || 1, 
   let ceiling = 0, tryAt = 0, wait = RETRY_MS, climbedAt = -1e9;         // the finest step that held, and when to try beyond it
   let stuckUntil = 0, stuckFor = RETRY_MS;                               // steps down brought nothing: leave the pixels alone
   let fell = -1, fellAt = 0, fellFor = 1500;                             // the step it crawled down from, when, and how long at least
-  let lite = '', lastAt = 0, wasFree = false;
+  let lite = '', bare = false, lastAt = 0, wasFree = false;
 
-  function set(r, why) {
+  function set(why) {
+    const r = Math.round(steps[step] * (bare ? BARE : 1) * 1000) / 1000;
     if (r !== ratio) renderer.setPixelRatio(ratio = r);
-    if (why) say(`quality: ${steps[step].toFixed(2)} pixels a point, ${why}`);
+    if (why) say(`quality: ${r.toFixed(2)} pixels a point, ${why}`);
   }
   function plain(cause) {
     if (lite) return;
@@ -108,6 +112,7 @@ export function makeQuality({ renderer, dpr = globalThis.devicePixelRatio || 1, 
   function recover() {
     const to = fell;
     fell = -1;
+    bare = false;
     if (lite === 'crawl') { lite = ''; onLite(false); }
     move(to);
   }
@@ -153,7 +158,7 @@ export function makeQuality({ renderer, dpr = globalThis.devicePixelRatio || 1, 
     frame(now, { moving = true, free = moving } = {}) {
       const gap = now - lastAt, counts = wasFree && free && moving && gap < 1000;
       lastAt = now; wasFree = free && moving;
-      if (locked) { set(steps[step]); return; }
+      if (locked) { set(); return; }
       let why = '';
       if (counts) {
         movedFor += gap;
@@ -161,7 +166,7 @@ export function makeQuality({ renderer, dpr = globalThis.devicePixelRatio || 1, 
         while (gaps.length > 12 && gaps.reduce((a, b) => a + b, 0) > WINDOW_MS) gaps.shift();
         if (movedFor >= WINDOW_MS) why = judge(now, refreshOf(idle));
       }
-      set(steps[step], why);
+      set(why);
     },
     // What a drawn frame took (ms), from its start to the GPU's word that it is done.
     cost(ms, now) {
@@ -169,6 +174,7 @@ export function makeQuality({ renderer, dpr = globalThis.devicePixelRatio || 1, 
       costs.push(ms);
       if (costs.length > CRAWL_RUN) costs.shift();
       const v = crawlStep(step, costs, last);
+      if (lite && step === last && costs.length === CRAWL_RUN && Math.min(...costs) > HOPELESS_MS) bare = true;
       if (v.lite) plain('crawl');
       if (v.lite || v.step !== step) {
         if (fell < 0) { fell = step; fellFor = now - fellAt < 20000 ? fellFor * 2 : 1500; }      // soon again: it came back too early
@@ -177,6 +183,7 @@ export function makeQuality({ renderer, dpr = globalThis.devicePixelRatio || 1, 
       } else if (fell >= 0 && costs.length === CRAWL_RUN && Math.max(...costs) < SLOW_MS && now - fellAt > fellFor) recover();
     },
     get lite() { return !!lite; },
+    get bare() { return bare; },
     get step() { return step; },
     get steps() { return steps; },
     get ratio() { return ratio; },

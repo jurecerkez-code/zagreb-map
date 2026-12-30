@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { holdsPicture, ladder, median, refreshOf, verdict, makeQuality, crawlStep, makeStopwatch, CRAWL_MS, REST_MS, RETRY_MS, STEPS } from '../quality.js';
+import { HOPELESS_MS, BARE, holdsPicture, ladder, median, refreshOf, verdict, makeQuality, crawlStep, makeStopwatch, CRAWL_MS, REST_MS, RETRY_MS, STEPS } from '../quality.js';
 
 // A device and the page's loop over it (web/app.js), without the page: the screen beats every `hz`; a frame takes `base` ms
 // plus `perMpx` for every million pixels, and is on screen at the first beat after that. `scene(t)` says what the visitor
@@ -172,4 +172,18 @@ test('while the page opens, the picture waits where it would cost the visitor ti
   assert.equal(at({ opened: 3, cost: 200, ready: false }), false, 'then the city, whatever it costs');
   assert.equal(at({ opened: 9, cost: 900, covered: true }), true, 'but not behind the loading picture, unless a frame is asked for');
   assert.equal(at({ opened: 9, cost: 16, covered: true }), true, 'nor on a quick machine: nobody sees it');
+});
+
+test('where the processor draws, the coarsest plain picture gives a third more, and gets it back with the speed', () => {
+  const set = [], q = makeQuality({ renderer: { setPixelRatio: r => set.push(r) }, dpr: 1, say() {} });
+  const run = (ms, n, from) => { for (let i = 0; i < n; i++) { q.cost(ms, from + i * ms); q.frame(from + i * ms, { moving: true }); } };
+  run(HOPELESS_MS + 100, 3, 0);
+  assert.equal(q.ratio, 0.75); assert.ok(q.lite, 'first the coarsest step, drawn the plain way');
+  run(HOPELESS_MS + 100, 3, 10000);
+  assert.ok(Math.abs(q.ratio - 0.75 * BARE) < 0.002, 'still half a second a frame');
+  run(16, 200, 60000);
+  assert.ok(q.ratio >= 0.75 && !q.lite, `${q.ratio}`);
+  const fine = makeQuality({ renderer: { setPixelRatio() {} }, dpr: 1, say() {} });
+  for (let i = 0; i < 40; i++) { fine.cost(HOPELESS_MS - 100, i * 340); fine.frame(i * 340, { moving: true }); }
+  assert.equal(fine.ratio, 0.75, 'a slow graphics chip keeps its three quarters');
 });

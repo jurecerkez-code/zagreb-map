@@ -2588,11 +2588,13 @@ function updateLods() {
     const lod = d > LOD_FAR * (u.lod === 1 ? 0.9 : 1.1) ? 1 : lodNear(u, mesh.geometry) ? 2 : 0;
     if (lod !== u.lod) { u.lod = lod; mesh.geometry = u.geos[lod]; }
   }
-  // Issue #32: past 3 km a pitched roof is below a pixel; the flat v1 roof is the cheaper index list.
+  // Issue #32: past 3 km a pitched roof is below a pixel; the flat v1 roof is the cheaper index list. Where the processor
+  // draws, it is taken from 1.1 km on.
+  const pitched = quality.bare ? 1100 : 3000;
   for (const mesh of meshes) {
     const flat = mesh.userData.flat;
     if (!flat) continue;
-    const far = camera.position.distanceTo(mesh.userData.centre) > 3000;
+    const far = camera.position.distanceTo(mesh.userData.centre) > pitched;
     if (mesh.visible === far) houseMoved(mesh.position);
     mesh.visible = !far;
     flat.visible = far;
