@@ -45,6 +45,14 @@ The tiles made for publishing are a modified copy (`pipeline/true_ortho.py`). Ov
 
 The city's 3D model ends at the administrative border. The houses round it, and those it leaves out inside (`web/models/around.bin.gz`, made by `pipeline/s31_around_houses.py`) come from Overture Maps' buildings (ODbL): OpenStreetMap's footprints, © OpenStreetMap contributors, and past the border, where nobody has drawn a house yet, some 7,900 that Microsoft's ML Building Footprints read off aerial pictures. Each is kept as the rectangles that fit it. 36,254 of them stand past the border, on the land the City's photograph covers, and 1,799 inside it where the model has nothing. 328 have a height or a number of storeys in the source, the others a typical height for their size. The same footprints say which of the city's own buildings are halls (`hall` in `web/models/wall-kinds.json`).
 
+## The names over the shops
+
+Which business stands where (`signs.json.gz` in the streets' version, made by `pipeline/s35_signs.py`) comes from Overture Maps' places of 16 December 2026: 5,078 signs with 4,186 names. The places come from Meta, Microsoft and AllThePlaces under CDLA-Permissive 2.0 and CC0; what comes from Foursquare alone is left out, and so are offices and businesses that carry a person's full name. A place's point is an address, seldom a door, so the wall a name hangs on is worked out from the map's own houses and streets, and may be a door or two off. The lettering is plain. Only some chains have their two best-known colours, and none has its logo.
+
+## Who came when, in the film
+
+The records date 3,891 buildings well enough to say when each came, and the cadastre says of 3,824 others only "before 1968" or "1968 to 2007". The film of the city's growth lets the rest come with their neighbours (`growth.bin.gz`, `pipeline/s36_growth.py`). That order is a guess, made for the film alone. The film says so while it plays, and the guess is in no card, no count and no filter. That the estates over the Sava were begun in 1957, with Savski Gaj and Zapruđe first, is from [a paper on their planning](https://hrcak.srce.hr/file/327988); that most of the others came from 1968 on is from [the City's own study](https://www.zagreb.hr/UserDocsImages/gu%20za%20strategijsko%20planiranje/07%20Novi%20Zagreb%20zapad.pdf); both were read only as a search engine quotes them. The land before the houses (`fields.avif`, `pipeline/s37_fields.py`) is laid from pieces of the City's orthophoto where fields, orchards and woods still lie today: a drawing, not a survey.
+
 ## Coordinate systems
 
 The City's data uses SWEREF 99 18 00 (EPSG:3011), which the pipeline works in. Lantmäteriet and RAÄ publish in SWEREF 99 TM (EPSG:3006); the pipeline reprojects them.

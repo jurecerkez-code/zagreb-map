@@ -23,7 +23,7 @@ const rateSource = source('  const moving = cameraMoves(now)', '  updateLods();'
 // observational seam: reaching uShowUnknown = 1 in cheap steps after the last due frame does not satisfy these tests.
 function unknownDrawLifecycle({ playing = true, pref = 'auto', shown = 0, settled = true, cost = 16 } = {}) {
   const env = {
-    uniforms: { uYearFrom: { value: 1199 }, uYear: { value: 2026 }, uShowUnknown: { value: shown }, uReal: { value: 0 },
+    uniforms: { uYearFrom: { value: 1199 }, uYear: { value: 2026 }, uShowUnknown: { value: shown }, uReal: { value: 0 }, uFilm: { value: { x: 0 } },
       uLast: { value: { x: 0, z: 0, set(x, y, z) { this.x = x; this.y = y; this.z = z; } } } },
     config: { yearMin: 1200, yearMax: 2026, tiles: [0] }, maskTarget: [true],
     calm: { matches: false }, easeShown, prefAfterClick, unknownShown, UNKNOWN_IN_S, WAVE_S, controls: { target: { x: 5, z: -7 } },

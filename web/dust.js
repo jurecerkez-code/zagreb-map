@@ -1,21 +1,21 @@
 // The dust a building throws up as it lands (web/fall.js): a ring of soft puffs that runs out from its walls, rises and
-// thins. Nothing here keeps time of its own: every puff reads its age off the year on the film's clock, so a paused film holds its dust and a rewound one takes it back. The real look only, only while the film runs.
+// thins. Nothing here keeps time of its own: every puff reads its age off the film's clock, so a paused film holds its dust
+// and a rewound one takes it back. The real look only, only while the film runs.
 import { REAL_GLSL, SHADOWMAP_GLSL } from './real.js';
-import { FALL_GLSL, FALL_S, LANDS } from './fall.js';
+import { FALL_GLSL, FALL_S } from './fall.js';
 
 export const PUFFS = 11, LIVES = 1.9;            // puffs a building, and the seconds one lasts
 const VERT = /* glsl */`
-  uniform float uYear, uRise, uPlaying;
+  uniform vec4 uFilm;                           // web/app.js: on, the film's share, how many falls it is long
   ${FALL_GLSL}
   in vec3 aAt;                                  // x, ground, z
-  in vec4 aWho;                                 // its year, its id, half its width and half its depth
+  in vec4 aWho;                                 // the film's share at which it lands, its id, half its width and half its depth
   out vec2 vP;
   out vec3 vW, vMid;
   out float vAge, vSeed;
   void main() {
     float seed = seedOf(aWho.y);
-    float s = uPlaying > 0.5 ? (uYear - aWho.x + 1.0) / uRise : -1.0;
-    float t = (s - ${LANDS.toFixed(3)}) * ${(FALL_S / LIVES).toFixed(4)};
+    float t = uFilm.x > 0.5 ? (uFilm.y - aWho.x) * uFilm.z * ${(FALL_S / LIVES).toFixed(4)} : -1.0;
     if (t <= 0.0 || t >= 1.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
     float k = position.z, one = fract(seed * 17.0 + k * 0.618), a = (k + seed + 0.35 * one) * ${(2 * Math.PI / PUFFS).toFixed(5)};
     float run = 1.0 - pow(1.0 - t, 3.0), big = min(30.0, 0.5 * (aWho.z + aWho.w));
@@ -54,7 +54,7 @@ const FRAG = /* glsl */`
   }
 `;
 
-// rows: [x, ground, z, year, gid, half its width, half its depth] …
+// rows: [x, ground, z, the share at which it lands, gid, half its width, half its depth] …
 export function makeDust({ THREE, uniforms, rows }) {
   const at = new Float32Array(rows.length * 3), who = new Float32Array(rows.length * 4);
   rows.forEach((r, i) => { at.set(r.slice(0, 3), 3 * i); who.set(r.slice(3), 4 * i); });

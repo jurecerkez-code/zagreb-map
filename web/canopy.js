@@ -97,6 +97,8 @@ export function makeCanopy({ THREE, mask, m, classes, mapped, material, surfaceA
   const taken = new Set();
   for (let i = 0; i < mapped.length; i += 3) taken.add(cellOf(mapped[i], mapped[i + 2]));
   const tall = classes.map(c => TALL[c] ?? 1);
+  // Under a closed roof of leaves the picture shows no single crown: there the cells' own order would show, so they are strewn.
+  const dense = classes.map(c => c === 'forest' || c === 'wood');
   // The tree in the middle of four that the picture shows, with a crown a little less wide than theirs.
   const bush = (cell, k) => ({ x: m.x0 + (cell % m.w + hash(cell, 7 + k) - 0.5) * m.cell, z: m.z0 + (Math.floor(cell / m.w) + hash(cell, 9 + k) - 0.5) * m.cell, r: 0, s: 0.17 + 0.12 * hash(cell, 11 + k) });
   const between = cell => {
@@ -120,7 +122,7 @@ export function makeCanopy({ THREE, mask, m, classes, mapped, material, surfaceA
       const cells = woodCells({ mask, m, classes, x, z, reach, cap, taken: c => taken.has(c), garden, lane, crown, share: Math.max(1e-3, Math.min(2, cap / (0.55 * Math.PI * (reach / m.cell) ** 2))) });
       let n = 0;
       for (let i = 0; i < cells.length; i += 2) {
-        const cell = cells[i], v = cells[i + 1], layer = Math.floor(cell / (m.w * m.h)), own = cell % (m.w * m.h), seen = !layer ? crown(cell) : layer < 2 ? between(own) : bush(own, layer), px = seen ? seen.x : m.x0 + (cell % m.w + 0.8 * (hash(cell, 2) - 0.5)) * m.cell, pz = seen ? seen.z : m.z0 + (Math.floor(cell / m.w) + 0.8 * (hash(cell, 3) - 0.5)) * m.cell;
+        const cell = cells[i], v = cells[i + 1], layer = Math.floor(cell / (m.w * m.h)), own = cell % (m.w * m.h), seen = !layer ? crown(cell) : layer < 2 ? between(own) : bush(own, layer), wood = seen && !layer && dense[v] ? 0.55 * m.cell : 0, px = seen ? seen.x + wood * (hash(cell, 2) - 0.5) : m.x0 + (cell % m.w + 0.8 * (hash(cell, 2) - 0.5)) * m.cell, pz = seen ? seen.z + wood * (hash(cell, 3) - 0.5) : m.z0 + (Math.floor(cell / m.w) + 0.8 * (hash(cell, 3) - 0.5)) * m.cell;
         if (bare?.(px, pz)) continue;
         const k = n++, s = seen?.s ?? (seen && scaleOf ? scaleOf(cell, seen.r * 10) : (v === GARDEN ? 0.62 : tall[v]) * (0.8 + 0.4 * hash(cell, 4))), h = 0.86 + 0.2 * hash(cell, 5);
         off.array[3 * k] = px; off.array[3 * k + 1] = surfaceAt(px, pz); off.array[3 * k + 2] = pz;

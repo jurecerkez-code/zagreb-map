@@ -14,8 +14,10 @@ import { latLonToLocal, localToLatLon } from './sweref.js';
 import { makeT, legacy, pickLang } from './i18n.js';
 import { plaquesByGid, plaqueSection } from './plaque.js';
 import { makeFacts } from './facts.js';
-import { FALL_GLSL, MEADOW_GLSL, FALL_S, WAVE_S, TOWN, townMap } from './fall.js';
-import { makeFilm, paceYear, paceTime, pathAt } from './film.js';
+import { FALL_GLSL, MEADOW_GLSL, LANDS, FALL_S, RISE_S, WAVE_S, LAND, paceYear, paceTime } from './fall.js';
+import { parseGrowth, comes, standsBy, landTexture, comesAt, CLOCK, COMES_W, GROWS } from './growth.js';
+import { makeFilm, pathAt, stillAt } from './film.js';
+import { makeReel, LENGTH_S } from './reel.js';
 import { makeDust } from './dust.js';
 import { OPEN_GLSL } from './openings.js';
 import { makeCafes } from './cafe.js';
@@ -838,7 +840,10 @@ const uniforms = {
   uSelected: { value: -1 },
   uForce: { value: -1 },                           // the building picked from search: drawn whatever hides it
   uLast: { value: new THREE.Vector3() },           // the film's last wave: where it starts, and 1 while it runs (web/fall.js)
-  uTown: { value: new THREE.Vector4() }, uTownMap: { value: null },   // the film's meadows, where no building stands yet (web/fall.js)
+  // The film in the real look: 1 while it is on, its share, how many falls it is long, how high they start (web/fall.js
+  // falling is 1); the share at which each house comes (web/growth.js); the open land and when it ends (web/fall.js).
+  uFilm: { value: new THREE.Vector4(0, 1, 1, 1) }, uComes: { value: null },
+  uTown: { value: new THREE.Vector4() }, uTownMap: { value: null }, uFields: { value: null },
   // the boxes and the ground that the modelled square and churches replace (web/trg.js, web/cathedral.js, web/marko.js)
   uGone: { value: new THREE.Vector3(-1, -1, -1) }, uGoneToo: { value: new THREE.Vector3(-1, -1, -1) }, uGoneMore: { value: [0, 1, 2, 3, 4, 5, 6, 7].map(() => new THREE.Vector4(-1, -1, -1, -1)) }, uPit: { value: new THREE.Vector3() },
   uBlind: { value: 0 },
@@ -1004,6 +1009,8 @@ const VERT = /* glsl */`
   uniform vec3 uMaquette, uUnknown, uEstimateTo, uHoverTo, uHatchInk;
   uniform vec3 uFloors[4];
   uniform float uShowUnknown, uHatch, uHideEst, uPhotoOnly;
+  uniform highp sampler2D uComes;
+  uniform vec4 uFilm;
   ${GRID_GLSL}
   ${TERRAIN_GLSL}
   ${ERA_GLSL}
@@ -1022,7 +1029,7 @@ const VERT = /* glsl */`
   out float vWallS, vFoot;   // vFoot: where the street meets the wall here, metres from the building's own ground
   flat out vec4 vWall;
   flat out float vPaint;   // the colour a photograph shows (web/walls.js PAINT)
-  flat out float vFresh;   // 1 just landed in the film, 0 a moment later: it lands in its period's colour, then is itself
+  flat out float vFresh;   // 1 just landed in the film, 0 a moment later: it lands in its period's colour, then is itself; under 0 it only catches the light
   out vec3 vEye;           // from the eye: small numbers near it, so the wall's own direction reads clean
   ${STYLE_GLSL}
 
@@ -1068,6 +1075,15 @@ const VERT = /* glsl */`
     float turn = (uYear - year + 1.0) / uRise, g = clamp(turn, 0.0, 1.0);
     bool last = yflag == 7 && uLast.z > 0.5;
     if (last) { turn = waved((modelMatrix * vec4(position, 1.0)).xz, seed, uShowUnknown); vis = turn > 0.0 ? 1.0 : 0.0; }
+    // The film in the real look has a moment for every house, whether anyone knows its year or not.
+    bool reel = uFilm.x > 0.5, grows = false;
+    if (reel) {
+      int gid = int(a.w + 0.5);
+      float at = texelFetch(uComes, ivec2(gid % ${COMES_W}, gid / ${COMES_W}), 0).r;
+      grows = at >= ${glf(GROWS)};
+      turn = grows ? (uFilm.y - at + ${glf(GROWS)}) * uFilm.z * ${glf(FALL_S / RISE_S)} : ${glf(LANDS)} + (uFilm.y - at) * uFilm.z;
+      vis = 1.0; g = turn > 0.0 ? 1.0 : 0.0; last = false;
+    }
     // The building picked from search stands whatever the timeline, a period shown alone or a switch says.
     if (abs(a.w - uForce) < 0.5) { vis = 1.0; g = 1.0; }
     bool gone = abs(a.w - uGone.x) < 0.5;
@@ -1091,8 +1107,8 @@ const VERT = /* glsl */`
     // (seeded by its id). One without a year, at the film's end, and any that comes while tiles load grows out of the ground. Filters and scrubbing change the dated city at once.
     vec3 p = position;
     if (yflag == 7 && vis < 1.0) { float q = vis - 1.0; p.y *= 1.0 + 2.70158 * q * q * q + 1.70158 * q * q; }
-    float down = uPlaying > 0.5 && yflag != 7 ? min(1.0, turn) : 1.0, up = min(1.0, (uNow - uBorn) / 0.9 - seed * 0.35);
-    if (last) up = min(up, turn);
+    float down = reel ? (grows ? 1.0 : min(1.0, turn)) : uPlaying > 0.5 && yflag != 7 ? min(1.0, turn) : 1.0, up = min(1.0, (uNow - uBorn) / 0.9 - seed * 0.35);
+    if (last || grows) up = min(up, turn);
     #ifdef FAINT
       down = 1.0; up = 1.0;
     #endif
@@ -1100,11 +1116,11 @@ const VERT = /* glsl */`
     float above = 0.0;       // metres still to fall
     if (down < 1.0) {
       vec2 f = falling(max(down, 0.0), fract(seed * 3.71));
-      above = f.x;
-      p.y *= f.y;
+      above = f.x * uFilm.w;
+      p.y *= f.y * smoothstep(0.0, 0.14, down);      // it takes its shape up there, and is not there at a stroke
       p.xz += vec2(cos(seed * 6.2831853), sin(seed * 6.2831853)) * p.y * min(0.10, above * 0.0011);
     }
-    vFresh = uPlaying > 0.5 && yflag != 7 ? 1.0 - smoothstep(1.1, 3.4, turn) : 0.0;
+    vFresh = reel ? (smoothstep(0.9, 2.6, turn) - 1.0) * (grows ? 0.30 : 0.55) : uPlaying > 0.5 && yflag != 7 ? 1.0 - smoothstep(1.1, 3.4, turn) : 0.0;
     vec3 c;
     if (uMode < 0.5) {
       c = uPalette[period];
@@ -1393,7 +1409,7 @@ const FRAG = /* glsl */`
           r = realWall(wallAt, vWall.x, vRel, vFoot, vWall.y, vGid, vWall.z, vec2(vWall.w, vPaint), n, eye, sunlit, wallPx);
         }
         if (vLit > 0.5) r = mix(r, uHoverTo * 0.8 + 0.12, 0.35);
-        r = mix(r, c * 1.15, 0.7 * vFresh);
+        r = vFresh < 0.0 ? r * (1.0 - vFresh) : mix(r, c * 1.15, 0.7 * vFresh);
         r = mix(skyLin(normalize(vec3(eye.x, 0.0, eye.z))), aerial(r, eye), mix(1.0, fadeAt(vWorld.xz), uEdgeBuildings));
         c = mix(c, r, uReal);
       }
@@ -1686,12 +1702,14 @@ async function loadFacts() {
 // ---------- The funicular ----------
 // The city model has no railway, so the shortest public funicular in the world was invisible on a map that names it.
 // web/funicular.js draws it, tracks and cars in one mesh.
+const FUNICULAR_FROM = 1890;             // 8 October 1890 (data/facts.json uspinjaca-1890)
 async function loadFunicular() {
   const { position, color } = funicularMesh(await getJson('data/funicular.json')), geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(position, 3));
   geo.setAttribute('color', new THREE.BufferAttribute(color, 3));
   const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }));
   mesh.name = 'funicular';
+  mesh.onBeforeRender = () => { geo.setDrawRange(0, uniforms.uYear.value < FUNICULAR_FROM ? 0 : Infinity); };
   scene.add(mesh);
 }
 
@@ -1822,7 +1840,7 @@ function tileView(r, cam) {
   if (known?.pass === pass) return known;
   const e = cam.projectionMatrix.elements, target = r.getRenderTarget(), flat = e[11] === 0, [x, y, z] = cam.matrixWorld.elements.slice(12);
   const view = viewFrom(viewM.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse).elements, [x, y, z], e[5], target ? target.height : r.getDrawingBufferSize(viewSize).y, flat);
-  view.pass = pass; view.relief = uniforms.uRelief.value; view.lift = uniforms.uPlaying.value > 0.5 ? 440 : 0;
+  view.pass = pass; view.relief = uniforms.uRelief.value; view.lift = uniforms.uFilm.value.x > 0.5 ? 440 * uniforms.uFilm.value.w : uniforms.uPlaying.value > 0.5 ? 440 : 0;
   view.limit = flat ? FEWEST / 8 : FEWEST; view.horizon = cam === camera ? horizonHere(x, y, z) : null;
   tileViews.set(cam, view);
   return view;
@@ -2231,6 +2249,15 @@ const TERRAIN_FRAG = /* glsl */`
         // unless the Foto look is being judged with the look's own land (?fotoground=0).
         vec4 photoGround = vec4(0.0);
         vec4 clip = vec4(0.0);
+        // The film: open land where the town has not come yet. The woods of today were woods then.
+        vec3 then_ = thenAt(vWorld.xz);
+        float open_ = then_.x * uReal, paved = mix(1.0, then_.y, uReal), stood = 0.0;
+        if (uTown.x > 0.5 && uVegOn > 0.5) {
+          vec4 vg = texture(uVegTex, ((vWorld.xz - uVegOrigin) / uVegCell + 0.5) / uVegN);
+          stood = vg.a * (1.0 - smoothstep(0.13, 0.22, dot(vg.rgb, vec3(0.2126, 0.7152, 0.0722))));
+        }
+        vec3 land = vec3(0.0);
+        if (paved < 1.0) { land = landAt(vWorld.xz, vWorld.y, planX, planY); if (open_ < 1.0) land = mix(yardAt(vWorld.xz, land, then_.z), land, open_); }
         if (uFoto > 0.5 && uFotoGround > 0.5) {
           photoGround = texture(uGround, ((vWorld.xz - uGridO) / uCell + 0.5) / uGridN);
           // The orthophoto clipmap (issue #36): the real photograph where the tiles reach, over the node's mean colour.
@@ -2238,6 +2265,8 @@ const TERRAIN_FRAG = /* glsl */`
           if (uClipOn > 0.5) {
             clip = orthoAt(vWorld.xz, planX, planY);
             clip.a *= uClipLand;
+            // of the woods what the picture shows green: the roofs and yards at their edges are of today
+            clip = mix(vec4(land, 1.0), clip, max(paved, stood * smoothstep(0.0, 0.07, (clip.g - max(clip.r, clip.b)) / max(dot(clip.rgb, vec3(0.299, 0.587, 0.114)), 1e-3))));
             photoGround = mix(photoGround, vec4(clip.rgb, 1.0), clip.a);
           }
           c = mix(c, photoGround.rgb, photoGround.a);
@@ -2268,8 +2297,7 @@ const TERRAIN_FRAG = /* glsl */`
           c = mix(c, turf, garden);
           turfHere = max(turfHere, garden);
           c = mix(trodden(c), c, turfHere);
-          float open_ = meadowAt(vWorld.xz) * (1.0 - vg.a) * uReal;
-          if (open_ > 0.0) { c = mix(c, fieldAt(vWorld.xz, turf), open_); turfHere = max(turfHere, open_); }
+          if (paved < 1.0) { c = mix(land, c, max(paved, stood)); turfHere = mix(max(open_, 1.0 - then_.z), turfHere, max(paved, stood)); }
           woodsHere = vg.a * (1.0 - smoothstep(0.13, 0.22, dot(vg.rgb, vec3(0.2126, 0.7152, 0.0722)))) * uReal;
         }
         if (woodsHere > 0.01) c = crowns(c, vWorld, length(eye));
@@ -2435,7 +2463,7 @@ function stepClipmap() {
   }
   uniforms.uClipAt.value.forEach((v, i) => v.set(...clipmap.place(i)));
   const u = uniforms, now = performance.now(), whole = wholeCity({ from: u.uYearFrom.value, to: u.uYear.value, first: FROM_REST, last: config.yearMax,
-    unknown: u.uShowUnknown.value, playing: playing || u.uLast.value.z > 0.5 });
+    unknown: u.uShowUnknown.value, playing: playing || u.uLast.value.z > 0.5 }) || u.uTown.value.x > 0.5;   // the film's ground knows its years itself
   u.uClipLand.value = calm.matches ? +whole : fadeLand(u.uClipLand.value, whole, (now - clipAt) / 1000);
   clipAt = now;
   if (u.uClipLand.value !== +whole) invalidate();
@@ -4411,7 +4439,8 @@ for (const [which, el] of Object.entries(grips)) {
 let playing = false, playT0 = 0, playStart = 0, pausedFilm = null, filmOrbitFrame = null;
 const playBtn = document.getElementById('play');
 const playIcon = document.getElementById('play-icon');
-const DURATION = (+new URLSearchParams(location.search).get('film') || 30) * 1000; // ?film=6 for a short film
+const FILM_ASKED = +new URLSearchParams(location.search).get('film') || 0;      // ?film=6 for a short film, seconds
+const DURATION = (FILM_ASKED || 30) * 1000;
 const filmNote = document.createElement('small');
 filmNote.id = 'film-unknown-note';
 filmNote.hidden = true;
@@ -4420,9 +4449,9 @@ filmNote.setAttribute('aria-live', 'off');
 document.getElementById('count').after(filmNote);
 let longPressTimer = null, longPressArmed = false, arrivalTimer = null;
 playBtn.title = T('ui.film.playHint');
-// Two clocks: the colour look's follows the bars of its timeline, the real look's film keeps its own (web/film.js).
-const playYear = t => film?.open ? paceYear(t, config.yearMax) : filmYear(t, config.histogram, T0, config.yearMax);
-const playTime = y => film?.open ? paceTime(y) : filmTimeAtYear(y, config.histogram, T0, config.yearMax);
+// The colour look's clock follows the bars of its timeline; the film in the real look has one of its own (web/reel.js).
+const playYear = t => filmYear(t, config.histogram, T0, config.yearMax);
+const playTime = y => filmTimeAtYear(y, config.histogram, T0, config.yearMax);
 const unknownFilmCount = () => config.unknown ?? config.stats?.unknown ?? 0;
 function datedFilmCount() {
   return countDatedAt(uniforms.uYear.value, config.histogram, config.histogramEst);
@@ -4471,6 +4500,7 @@ function startPlay(fromHandles = false) {
   playStart = performance.now();
 }
 function stopPlay(exactYear = false) {
+  if (reel) { if (reel.runs) reel.toggle(); return; }
   pausedFilm = exactYear && playing && uniforms.uYear.value < config.yearMax
     ? { year: uniforms.uYear.value, orbitT: filmOrbitFrame?.orbitT ?? playT0 } : null;
   playing = false;
@@ -4514,41 +4544,70 @@ for (const name of ['pointercancel', 'pointerleave']) playBtn.addEventListener(n
 });
 
 // ---------- The film in the real look ----------
-// "Watch the city grow": the same film with the city as it is (web/film.js), its own camera and its own controls.
-let film = null, filmDone = false, filmPath = null, filmDust = null;
+// "Watch the city grow": the city as it is, from today back to the two hills and then year by year (web/film.js), on a
+// clock (web/reel.js), with a camera, a light and controls of its own. Every house has its moment in it (web/growth.js).
+let film = null, reel = null, filmPath = null, filmDust = null, growth = null, growthAsked = null, beforeFilm = null;
 const onScreen = new THREE.Vector3();
+const askGrowth = () => (growthAsked ??= (async () => {
+  if (!STREETS) throw new Error('no streets');
+  const [bin, , land] = await Promise.all([fetchGz(`${STREETS}growth.bin.gz`), askAttrs(),
+    steady(`${STREETS}fields.avif`).then(r => (r.ok ? r.blob() : Promise.reject(new Error(`fields.avif: ${r.status}`))))]);
+  const { n, houses, land: town } = parseGrowth(new Uint8Array(bin)), all = comes(houses, g => readAttrs(attrs, g, config.attrStride).year);
+  const texture = (data, w, h, format, type, filter) => {
+    const t = new THREE.DataTexture(data, w, h, format, type, THREE.UVMapping, THREE.ClampToEdgeWrapping, THREE.ClampToEdgeWrapping, filter, filter);
+    t.unpackAlignment = 1; t.needsUpdate = true;
+    return t;
+  };
+  const fields = await landTexture(THREE, land, { small: phone.matches, anisotropy: Math.min(8, renderer.capabilities.getMaxAnisotropy()) });
+  renderer.initTexture(fields);
+  uniforms.uFields.value = fields;
+  uniforms.uComes.value = texture(all, COMES_W, all.length / COMES_W, THREE.RedFormat, THREE.FloatType, THREE.NearestFilter);
+  uniforms.uTownMap.value = texture(town, LAND.side, LAND.side, THREE.RGBAFormat, THREE.UnsignedByteType, THREE.LinearFilter);
+  growth = { all, stands: standsBy(all, n), known: standsBy(all.subarray(0, n).filter(v => v < GROWS)) };
+})().catch(optional('The land before the town')));
+for (const e of ['pointerenter', 'focus']) document.querySelector('.grow-open').addEventListener(e, askGrowth, { once: true });
 function openFilm() {
   film ??= makeFilm({ T, lang: () => LANG, building, from: T0, to: config.yearMax, number: fmt,
-    era: y => { const p = periods.find(p => y >= p.from && y <= p.to) ?? periods.at(-1); return { name: `${tr(p, 'label').replace(/^\d+\s*[–-]\s*\d+:\s*/, '')}`, color: p.color }; },
+    era: y => { const p = periods.find(p => y >= p.from && y <= p.to) ?? periods.at(-1); const name = tr(p, 'label').replace(/^\d+\.?\s*[–-]\s*[^\s:]+:?\s*/, ''); return { name: name.charAt(0).toUpperCase() + name.slice(1), color: p.color }; },
+    events: () => facts?.list ?? [],
     whenLine: b => b.yearFrom && b.yearTo && b.yearTo > b.yearFrom && b.yflag !== YFLAG.EXACT ? `${b.yearFrom}–${b.yearTo}` : yearLine(b, '', T),
+    lands: (gid, b) => (growth ? comesAt(growth.all[gid]) : paceTime(b.year)),
     at(gid, b) {
       onScreen.set(b.x, surfaceAt(b.x, b.z) + b.height, b.z).project(camera);
       return onScreen.z < 1 ? [(onScreen.x + 1) / 2 * innerWidth, (1 - onScreen.y) / 2 * innerHeight] : null;
     },
-    toggle() { if (playing) stopPlay(true); else { if (filmDone) { filmDone = false; pausedFilm = null; filmPath = { from: null }; } startPlay(); } },
-    seek(year) {
-      filmDone = false; uniforms.uLast.value.z = 0;
-      if (playing) { playT0 = playTime(year); playStart = performance.now(); }
-      else { uniforms.uYear.value = year; pausedFilm = { year, orbitT: 0 }; }
-      frameDue = -1;
-    },
+    toggle() { const over = reel.mode === 'end'; reel.toggle(); if (over) filmPath = {}; frameDue = -1; },
+    seek(year) { reel.seek(year); if (filmPath) filmPath = {}; frameDue = -1; },
     close: closeFilm });
   if (ride) endRide();
+  stopPlay();
   pinCard(-1); flight = null;
   setReal(true);
+  // The film is an afternoon with a clear sky; the light and the weather it found come back with the map.
+  beforeFilm = { sun: sunMode, weather: weather.kind, target: controls.target.clone(), eye: camera.position.clone() };
+  applySunMode('golden'); weather.set('none');
+  setHandle('uYearFrom', FROM_REST); setHandle('uYear', config.yearMax);
   film.show(true);
-  filmDone = false; filmPath = { from: null }; pausedFilm = null;
-  startPlay();
+  reel = makeReel({ seconds: FILM_ASKED || LENGTH_S, calm: calm.matches, end: config.yearMax });
+  filmPath = {};
+  uniforms.uLast.value.z = 0;
+  askGrowth().then(() => { reel?.begin(); frameDue = -1; });
+  playing = true; frameDue = -1;
 }
 function closeFilm() {
   if (!film?.open) return;
-  stopPlay();
+  const { sun, weather: kind, target, eye } = beforeFilm, led = !!filmPath;
+  reel = null; playing = false; filmPath = null;
   film.show(false);
-  filmDone = false; filmPath = null;
   filmDust?.dispose(); filmDust = null;
-  uniforms.uTown.value.x = 0;
+  uniforms.uPlaying.value = 0; uniforms.uRise.value = 0.01;
+  uniforms.uFilm.value.x = 0; uniforms.uTown.value.x = 0;
   setHandle('uYearFrom', FROM_REST); setHandle('uYear', config.yearMax);
-  invalidate(1200);
+  applySunMode(sun); weather.set(kind);
+  // Nobody took the camera: it goes back to where the film found it.
+  if (led && !calm.matches) flight = { t0: performance.now(), dur: 1400, fromT: controls.target.clone(), toT: target, fromP: camera.position.clone(), toP: eye };
+  else if (led) { controls.target.copy(target); camera.position.copy(eye); controls.update(); }
+  invalidate(1600);
   document.querySelector('.grow-open').focus({ preventScroll: true });
 }
 // The camera eases from where it is onto the film's path; a hand on the map takes it back for good.
@@ -4559,15 +4618,14 @@ function stepFilmPath(t, now) {
     filmPath.from = { x: controls.target.x, z: controls.target.z, dist: s.radius, az: THREE.MathUtils.radToDeg(s.theta), el: 90 - THREE.MathUtils.radToDeg(s.phi) };
     filmPath.at = now;
   }
-  const p = pathAt(t), k = Math.min(1, (now - filmPath.at) / 2600), e = k * k * (3 - 2 * k), f = filmPath.from;
-  p.dist *= Math.min(2.2, Math.max(1, 0.95 * innerHeight / innerWidth));    // a tall screen steps back, as goHome does
+  const p = pathAt(calm.matches ? stillAt(t) : t, innerWidth / innerHeight), k = calm.matches ? 1 : Math.min(1, (now - filmPath.at) / 3200), e = k * k * (3 - 2 * k), f = filmPath.from;
   p.az += 360 * Math.round((f.az - p.az) / 360);
   for (const q of ['x', 'z', 'az', 'el']) p[q] = f[q] + (p[q] - f[q]) * e;
   p.dist = Math.exp(Math.log(f.dist) + (Math.log(p.dist) - Math.log(f.dist)) * e);
   const az = THREE.MathUtils.degToRad(p.az), up = THREE.MathUtils.degToRad(p.el);
   // Over hill and valley the camera glides: the ground under its target is felt through half a second or so.
   const land = surfaceAt(p.x, p.z);
-  filmPath.y = filmPath.y === undefined ? controls.target.y : filmPath.y + (land - filmPath.y) * (1 - Math.exp(-Math.max(0, now - filmPath.was) / 700));
+  filmPath.y = calm.matches ? land : filmPath.y === undefined ? controls.target.y : filmPath.y + (land - filmPath.y) * (1 - Math.exp(-Math.max(0, now - filmPath.was) / 700));
   filmPath.was = now;
   controls.target.set(p.x, filmPath.y, p.z);
   camera.position.set(p.x + p.dist * Math.cos(up) * Math.sin(az), controls.target.y + p.dist * Math.sin(up), p.z + p.dist * Math.cos(up) * Math.cos(az));
@@ -4575,7 +4633,7 @@ function stepFilmPath(t, now) {
 }
 canvas.addEventListener('pointerdown', () => { filmPath = null; });
 canvas.addEventListener('wheel', () => { filmPath = null; }, { passive: true });
-// Half the width and half the depth of every building of the tiles that come within FILM_REACH of the square, by its id.
+// Half the width and half the depth of every building of the tiles that are in, by its id.
 function footprints() {
   const out = new Map();
   for (const m of tileMsgs) {
@@ -4585,31 +4643,39 @@ function footprints() {
   }
   return out;
 }
-// Where dust can rise: every dated building of the centre.
+// Where dust can rise: every building that falls.
 function raiseDust() {
   if (filmDust || !attrs) return;
   film.know();
-  const rows = [], built = [], half = TOWN.n * TOWN.cell / 2, sides = footprints();
+  if (!growth || calm.matches) return;
+  const rows = [], sides = footprints();
   for (let g = 0; g < config.stats.buildings; g++) {
+    if (growth.all[g] >= GROWS) continue;
     const b = readAttrs(attrs, g, config.attrStride);
-    if (b.yflag === YFLAG.UNKNOWN) continue;
-    if (Math.max(Math.abs(b.x), Math.abs(b.z)) < half) built.push([b.x, b.z, b.year]);
-    if (Math.hypot(b.x, b.z) <= FILM_REACH) rows.push([b.x, surfaceAt(b.x, b.z), b.z, b.year, g, ...(sides.get(g) ?? [6, 6])]);
+    if (Math.hypot(b.x, b.z) <= FILM_REACH) rows.push([b.x, surfaceAt(b.x, b.z), b.z, growth.all[g], g, ...(sides.get(g) ?? [6, 6])]);
   }
-  if (!uniforms.uTownMap.value) {
-    const t = uniforms.uTownMap.value = new THREE.DataTexture(townMap(built, T0, config.yearMax), TOWN.n, TOWN.n, THREE.RedFormat, THREE.UnsignedByteType);
-    t.minFilter = t.magFilter = THREE.LinearFilter; t.unpackAlignment = 1; t.needsUpdate = true;
-  }
-  if (calm.matches) { filmDust = { step() {}, dispose() {} }; return; }
   filmDust = makeDust({ THREE, uniforms, rows });
   scene.add(filmDust.mesh);
 }
-function stepFilm(now) {
-  if (!film?.open) return;
+// Once a frame while the film is open: its clock, what the shaders and the camera take from it, and its screen.
+function stepReel(now, dt) {
+  const u = uniforms, over = reel.step(Math.min(dt, 0.25)), { t, fall, falls, mode } = reel;
+  playing = reel.runs;
+  u.uPlaying.value = +playing;
+  u.uYear.value = reel.year;
+  // Without its data the film is the plain one: the dated houses alone, by their years, and the others in one wave at the end.
+  u.uRise.value = calm.matches ? 0.01 : Math.max(2, paceYear(t + 1 / falls, config.yearMax) - paceYear(t, config.yearMax));
+  const on = growth && mode !== 'end' ? 1 : 0;
+  if (mode !== 'wait' || !on) stepFilmPath(mode === 'back' || mode === 'wait' ? 0 : t, now);
+  u.uFilm.value.set(on, fall, falls, THREE.MathUtils.clamp(camera.position.distanceTo(controls.target) / 2600, 0.4, 1.8));
+  // The town's clock is its map's; over the last share of the film today's own land comes back.
+  u.uTown.value.set(on, t * CLOCK, reel.year, THREE.MathUtils.smoothstep(t, 0.86, 0.985));
   raiseDust();
-  uniforms.uTown.value.set(uniforms.uTownMap.value && realOn() && (!filmDone || uniforms.uLast.value.z > 0.5) ? 1 : 0, T0, config.yearMax, uniforms.uYear.value);
-  filmDust?.step(uniforms.uReal.value > 0.5 && playing);
-  film.step({ now, y: uniforms.uYear.value, rise: uniforms.uRise.value, mode: playing ? 'play' : filmDone ? 'end' : 'pause', known: datedFilmCount(), unknown: unknownFilmCount() });
+  filmDust?.step(u.uReal.value > 0.5 && !!on);
+  film.step({ now, t, y: reel.year, mode, known: growth ? growth.known(t) : datedFilmCount(), stands: growth?.stands(t) });
+  if (!over) return;
+  drawHist();
+  if (!growth) showFilmArrival();
 }
 
 // ---------- Buildings without a year ----------
@@ -4645,7 +4711,8 @@ function stepUnknown(dt) {
     invalidate(calm.matches || solo !== unknownSolo ? 0 : 1000);
     frameDue = -1;
   }
-  if (solo !== unknownSolo || calm.matches) u.value = shown ? 1 : 0;
+  if (uniforms.uFilm.value.x > 0.5) u.value = 1;      // every house has its moment in the film: none sinks before it, none rises after
+  else if (solo !== unknownSolo || calm.matches) u.value = shown ? 1 : 0;
   else u.value = easeShown(u.value, shown, uniforms.uLast.value.z > 0.5 ? dt * UNKNOWN_IN_S / WAVE_S : dt);
   if (u.value >= 1 || !shown) uniforms.uLast.value.z = 0;
   if (shown !== unknownWas || solo !== unknownSolo) syncUnknownSwitch();
@@ -5556,7 +5623,7 @@ function stepFurniture() {
 function castShadows() {
   const dist = ride ? 0 : camera.position.distanceTo(controls.target);
   // The shadows come with the first picture anyone sees.
-  if (!SHADOWS || dist > 9000 || !meshes.length || !mapRevealed) { sunShadows.off(); skyMap.off(); return; }
+  if (!SHADOWS || dist > (reel ? 16000 : 9000) || !meshes.length || !mapRevealed) { sunShadows.off(); skyMap.off(); return; }
   if (ride) shadowAt.copy(camera.position); else shadowAt.copy(controls.target);
   // While the film plays or tiles drop in, the city changes with every frame: once in a while is enough.
   // Buildings that fall bring their shadows along where the machine can afford it (the sky's map follows more slowly).
@@ -5864,7 +5931,7 @@ function drawScene() {
   column?.step(camera, renderer.domElement.clientHeight / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))), !quality.lite);
   // From a seat the city wears no pins: the marks, names and years of the map step aside for the draw alone.
   // The film in the real look keeps the names of its own, and the statues wait for its end.
-  const marks = ride || film?.open ? [labelGroup, plaqueGroup, facts?.group, metroLayer?.group, roofYears?.group, film?.open && !filmDone && monuments?.group].filter(g => g?.visible) : [];
+  const marks = ride || film?.open ? [labelGroup, plaqueGroup, facts?.group, metroLayer?.group, roofYears?.group, reel && reel.mode !== 'end' && monuments?.group].filter(g => g?.visible) : [];
   for (const g of marks) g.visible = false;
   renderer.render(scene, camera);
   for (const g of marks) g.visible = true;
@@ -5985,17 +6052,14 @@ renderer.setAnimationLoop(now => {
   if (!ride) stepEye(dueDt, now, dist);
   stepLife(now);               // people and cars, on the pavements and streets round the eye
   facts?.setYear(uniforms.uYear.value);   // an event appears once the timeline reaches its year
-  if (playing) {
-    // A frame that took long (the first ones do, while the machine learns the shaders) stops the film's clock, not the show.
-    const late = film?.open ? Math.min(dueDt * 1000, now - playStart) - 400 : 0;
-    if (late > 0) playStart += late;
+  if (reel) stepReel(now, dueDt);
+  else if (playing) {
     // A click can land inside a frame whose rAF timestamp predates playStart. Never let that frame rewind the film.
     const t = Math.min(1, Math.max(playT0, playT0 + (now - playStart) / DURATION));
     uniforms.uYear.value = playYear(t);
     // A fall lasts as long on screen whatever the film's pace: as many years as the film covers in that time.
     uniforms.uRise.value = calm.matches ? 0.01 : Math.max(2, playYear(Math.min(1, t + FALL_S * 1000 / DURATION)) - playYear(t));
-    if (film?.open) { if (!calm.matches) stepFilmPath(t, now); }
-    else if (!calm.matches) {
+    if (!calm.matches) {
       filmOrbitFrame.orbitT = filmOrbitProgress(t, playT0, filmOrbitFrame.orbitT0);
       const azimuth = filmOrbitFrame.azimuth + filmOrbit(filmOrbitFrame.orbitT, false);
       camera.position.x = controls.target.x + filmOrbitFrame.horizontal * Math.sin(azimuth);
@@ -6005,11 +6069,9 @@ renderer.setAnimationLoop(now => {
     if (t >= 1) {
       stopPlay();
       showFilmArrival();
-      filmDone = true;
     }
     drawHist();
   }
-  stepFilm(now);
   if (postcard.on) { sky.step(camera, uniforms.uNight.value > 0.5, renderer.toneMappingExposure); layCarpet(); drawShot(); } else drawScene();
   stopwatch.sent(now);
   // The poster's copy of the frame is as large as the screen's buffer: let go once the Poster is not on screen.
@@ -6058,7 +6120,7 @@ const scenePlayer = mountScenePlayer({ THREE, scene: storyGroup, faint: setFaint
     restore: ([from, to]) => { stopPlay(); uniforms.uYearFrom.value = from; uniforms.uYear.value = to; drawHist(); if (storyReal) setReal(true, { remember: false }); } } });
 
 window.__dbg = { get settled() { return settled; }, valuesOf,
-  filmAt(year) { playT0 = playTime(year); playStart = performance.now(); frameDue = -1; }, get veg() { return veg; }, get facts() { return facts; }, pinFact, setFacts, setSun,
+  filmAt(year) { if (reel) reel.seek(year); else { playT0 = playTime(year); playStart = performance.now(); } frameDue = -1; }, get reel() { return reel; }, askGrowth, get veg() { return veg; }, get facts() { return facts; }, pinFact, setFacts, setSun,
   get sun() { return sunState; }, applySunMode, get sunMode() { return sunMode; },
   get monuments() { return monuments; }, pinMonument, setMonuments, scenePlayer, renderer, setReal, sunShadows, skyMap, get life() { return life; }, stepLife, get furniture() { return furniture; }, get posts() { return posts; }, get shopSigns() { return shopSigns; }, stepFurniture, stats, goHome, viewAt, pick, uniforms, camera, controls, setLayer, layers, pinCard, showCard, building, get attrTally() { return attrTally; }, setHideEst, setPhotoOnly, setPlaques, get plaquesOn() { return plaquesOn; }, setMetro, get metroOn() { return metroOn; }, get storyLayers() { return [...storyLayers]; }, metroLayer,
   get ferries() { return ferries; }, setBoats, get boatTip() { return boatTip.shown; }, get boatsOn() { return boatsOn; }, pinStation, plaqueGroup, get photoGids() { return photoGids; }, meshes, labelGroup, get labels() { return labels; }, flyTo, faceNorth, startPlay, questClick, startQuest, get quests() { return quests; },

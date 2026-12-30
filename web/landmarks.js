@@ -62,7 +62,7 @@ export function makeLandmarks({ THREE, uniforms, surfaceAt, ready = async () => 
           const g = surfaceAt(HOTEL.x, HOTEL.z) + surfaceAt(STATION.x, STATION.z) + u.uRelief.value;
           if (!(Math.abs(g - laid) < 0.004)) { laid = g; feet = houses.map(footOf); }
           houses.forEach((h, i) => {
-            const s = near < SHOWN ? standing({ year: h.from, uYear: u.uYear.value, uRise: u.uRise.value, playing: u.uPlaying.value > 0.5 }) : null;
+            const s = near < SHOWN ? standing({ year: h.from, uYear: u.uYear.value, uRise: u.uRise.value, playing: u.uPlaying.value > 0.5, film: u.uFilm.value }) : null;
             for (const m of made[i]) { m.visible = !!s; if (s) { m.position.y = feet[i] + s[0]; m.scale.y = s[1]; } }
             if (near < SHOWN) boxes[i].forEach((b, k) => { gone[i ? 7 : k] = b; });
           });

@@ -5,6 +5,7 @@ import { steady } from './net.js';
 import { gunzip } from './gz.js';
 import { SHADOWMAP_GLSL, REAL_GLSL } from './real.js';
 import { FAR_GROUND_GLSL } from './ortho-clipmap.js';
+import { MEADOW_GLSL } from './fall.js';
 
 export const PLAIN = 0, FOOTBALL = 1, BASKETBALL = 2, HANDBALL = 3, TENNIS = 4, VOLLEYBALL = 5, TRACK = 6;
 const NEAR = 450, MOST = 260;                  // metres to the goals that are drawn, and how many of each
@@ -159,6 +160,7 @@ const FRAG = /* glsl */`
   ${SHADOWMAP_GLSL}
   ${REAL_GLSL}
   ${FAR_GROUND_GLSL}
+  ${MEADOW_GLSL}
   ${LINES_GLSL}
   in vec2 vUv;
   in vec3 vW;
@@ -167,6 +169,7 @@ const FRAG = /* glsl */`
   float h2(vec2 p) { vec3 q = fract(p.xyx * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
   float n2(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(h2(i), h2(i + vec2(1, 0)), f.x), mix(h2(i + vec2(0, 1)), h2(i + vec2(1, 1)), f.x), f.y); }
   void main() {
+    if (thenAt(vW.xz).y < 0.5) discard;         // the film: a pitch comes with the ground it lies on today
     vec3 eye = vW - cameraPosition, c = vTint;
     float d = length(eye), px = max(length(vec2(length(dFdx(vUv)), length(dFdy(vUv)))) * 0.75, 1e-3), kind = floor(vSize.z), lines = 0.0;
     vec2 size = vSize.xy, p = vUv;
@@ -335,7 +338,7 @@ export async function makeSport({ THREE, uniforms, surfaceAt, base = 'models/' }
       if (!anew && put && Math.hypot(eye.x - put.x, eye.y - put.y, eye.z - put.z) < 60) return;
       put = { x: eye.x, y: eye.y, z: eye.z };
       for (const s of sets) {
-        const near = eye.y > NEAR * 2 ? [] : s.all.map(a => [Math.hypot(a[1] - eye.x, a[2] - eye.z, Math.max(0, eye.y - 300)), a]).filter(a => a[0] < NEAR).sort((a, b) => a[0] - b[0]).slice(0, MOST);
+        const near = eye.y > NEAR * 2 || uniforms.uTown?.value.x > 0.5 ? [] : s.all.map(a => [Math.hypot(a[1] - eye.x, a[2] - eye.z, Math.max(0, eye.y - 300)), a]).filter(a => a[0] < NEAR).sort((a, b) => a[0] - b[0]).slice(0, MOST);
         near.forEach(([, [, x, z, fx, fz, wide]], i) => { s.at.array.set([x, surfaceAt(x, z), z, wide], 4 * i); s.way.array.set([fx, fz, s.what === 'goal' && wide < 6 ? 2 : s.what === 'net' && wide < 10 ? 2.4 : s.tall], 3 * i); });
         s.own.instanceCount = near.length;
         s.mesh.visible = near.length > 0;

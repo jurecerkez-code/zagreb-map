@@ -1,14 +1,33 @@
-// How a building comes to its place: it falls out of the sky, lands hard and settles. In the growth film each one falls
-// in its year. The buildings whose year nobody knows do not: they are three in four, and forty thousand of them in the air
-// at once were a cloud of rubble over the finished city. At the film's end they grow out of the ground, in one quiet wave
-// from the middle of the view; so does each piece of the city that arrives while the map loads. app.js's vertex shader and
-// web/dust.js share it.
+// How a building comes to its place in the growth film. One whose year the records know falls out of the sky in that year,
+// lands hard and settles. Nearly all the others have no year, and thousands of them in the air at once were a cloud of
+// rubble over the city: they grow out of the ground, quietly, when web/growth.js lets them. So does each piece of the city
+// that arrives while the map loads. app.js's vertex shader, web/dust.js and the modelled churches share it. Without that
+// file, and in the colour look's own film, those without a year come at the very end, in one wave from the middle.
 export const LANDS = 0.70;         // the share of its time a building is in the air; the rest it settles
 export const FALL_S = 1.15;        // one building, seconds
 export const RISE_S = 1.5;         // one building growing out of the ground, seconds
 export const WAVE_S = 4.6;         // the last wave, seconds
 const SPEED = 900, LAST = 2.5, LOOSE = 0.5;   // the wave: metres a second, the furthest wait and how far one strays from it
 const g = n => n.toFixed(4);
+
+// The film's clock: its share, and the year it shows. pipeline/s36_growth.py has the same list. From 1850 to 1991 it runs
+// for three fifths of the film; in its last twentieth the year stands, and today's own land comes back.
+export const PACE = [[0, 1200], [0.09, 1600], [0.15, 1750], [0.25, 1850], [0.44, 1914], [0.57, 1945], [0.84, 1991], [0.95, 2026], [1, 2026]];
+export function paceYear(t, end = 2026) {
+  t = Math.min(1, Math.max(0, t));
+  const i = Math.max(1, PACE.findIndex(p => t <= p[0])), [a, from] = PACE[i - 1], [b, to] = PACE[i];
+  return Math.min(end, from + (t - a) / (b - a) * (to - from));
+}
+// The share at which it comes to a year; within the last year it runs on at the same pace.
+export function paceTime(year) {
+  let i = 1;
+  while (i < PACE.length - 2 && year > PACE[i][1]) i++;
+  const [a, from] = PACE[i - 1], [b, to] = PACE[i];
+  return Math.min(1, Math.max(0, a + (year - from) / (to - from) * (b - a)));
+}
+// How far a building is on its way (0 let go, 1 at rest) at the film's share t, when it touches the ground at `lands`:
+// just as the clock comes to its year. falls: how many falls the film is long.
+export const onItsWay = (t, lands, falls) => LANDS + (t - lands) * falls;
 
 export const FALL_GLSL = /* glsl */`
   uniform vec3 uLast;             // the last wave: where it starts (x, z), and 1 while it runs
@@ -38,48 +57,56 @@ export function falling(s, seed) {
 export const risen = s => 1 - (1 - Math.min(1, Math.max(0, s))) ** 3;
 export const waved = (away, seed, shown) => (shown * WAVE_S - Math.min(away / SPEED, LAST) - seed * LOOSE) / RISE_S;
 
-// The land the city had not reached yet: in the film the ground is meadow until the first dated building near it lands,
-// and today's streets across it are the dirt of a country road; the last wave paves the rest. A drawing, not a survey.
-export const TOWN = { n: 320, cell: 24, near: 44 };          // the map of it: cells a side, metres a cell, how far a building paves
-// The first year each cell of the map has a building near, as a byte: 0 is `from`, 250 is `to`, 255 never. rows: [x, z, year].
-export function townMap(rows, from, to) {
-  const { n, cell, near } = TOWN, out = new Uint8Array(n * n).fill(255), r = Math.ceil(near / cell);
-  for (const [x, z, year] of rows) {
-    const i = x / cell + n / 2 - 0.5, j = z / cell + n / 2 - 0.5, v = Math.round((year - from) / (to - from) * 250);
-    for (let b = Math.max(0, Math.round(j) - r); b <= Math.min(n - 1, Math.round(j) + r); b++) for (let a = Math.max(0, Math.round(i) - r); a <= Math.min(n - 1, Math.round(i) + r); a++) {
-      if (Math.hypot(a - i, b - j) * cell <= near && v < out[b * n + a]) out[b * n + a] = v;
-    }
-  }
-  return out;
-}
+// The land the town had not reached yet (web/growth.js has when it did): the strips of the plain and the orchards of the
+// hills, laid with photographs of those that are still there. Main roads run on from town to town. A drawing, not a survey.
+export const LAND = { side: 512, cell: 64, repeats: 2304 };   // the map of it: cells a side, metres a cell; metres after which the picture repeats
 export const MEADOW_GLSL = /* glsl */`
-  uniform sampler2D uTownMap;
-  uniform vec4 uTown;             // 1 while the film holds the meadows, the map's year at 0 and at 250, the film's year
-  uniform float uShowUnknown;
-  ${FALL_GLSL}
+  uniform sampler2D uTownMap;     // the film's clock at which the ground turns to town (r), main roads run there (g), and it looks as today (b)
+  uniform highp sampler2DArray uFields;   // the plain, the hills
+  uniform vec4 uTown;             // 1 while the film holds the land, its clock in the map's steps, the year it shows, how far today's own land is back
   float meadowNoise(vec2 p) {
     vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
     vec4 h = fract(sin(vec4(dot(i, vec2(12.9, 78.2)), dot(i + vec2(1, 0), vec2(12.9, 78.2)), dot(i + vec2(0, 1), vec2(12.9, 78.2)), dot(i + 1.0, vec2(12.9, 78.2)))) * 4375.85);
     return mix(mix(h.x, h.y, f.x), mix(h.z, h.w, f.x), f.y);
   }
-  // 1 on open land, 0 in the town.
-  float meadowAt(vec2 p) {
-    if (uTown.x < 0.5) return 0.0;
-    vec2 q = p + (vec2(meadowNoise(p / 26.0), meadowNoise(p.yx / 26.0 + 9.0)) - 0.5) * 46.0 + (vec2(meadowNoise(p / 7.0), meadowNoise(p.yx / 7.0 + 3.0)) - 0.5) * 9.0;
-    float built = texture(uTownMap, q / ${g(TOWN.n * TOWN.cell)} + 0.5).r * 255.0;
-    float open_ = smoothstep(0.0, 7.0, built - (uTown.w - uTown.y) / (uTown.z - uTown.y) * 250.0);
-    if (uLast.z > 0.5) open_ *= 1.0 - smoothstep(-0.2, 0.7, waved(p, 0.5, uShowUnknown));
-    return open_;
+  vec3 townFrom(vec2 p) { return textureLod(uTownMap, p / ${g(LAND.side * LAND.cell)} + 0.5, 0.0).rgb * 255.0; }
+  // The ground at p on the film's clock: open land (1) or town (0); how far it is today's own, which it is once nearly all
+  // of today's houses stand and its streets are paved; and how thickly it is built by then, from the first houses to that.
+  vec3 thenAt(vec2 p) {
+    if (uTown.x < 0.5) return vec3(0.0, 1.0, 1.0);
+    vec3 from = townFrom(p + (vec2(meadowNoise(p / 90.0), meadowNoise(p.yx / 90.0 + 9.0)) - 0.5) * 80.0 + (vec2(meadowNoise(p / 21.0), meadowNoise(p.yx / 21.0 + 3.0)) - 0.5) * 26.0);
+    float open_ = smoothstep(0.0, 9.0, from.r - uTown.y) * (1.0 - uTown.w);
+    return vec3(open_, max(uTown.w, (1.0 - open_) * smoothstep(-8.0, 8.0, uTown.y - from.b) * smoothstep(1868.0, 1915.0, uTown.z)),
+      clamp((uTown.y - from.r) / max(from.b - from.r, 6.0), 0.0, 1.0));
   }
+  float meadowAt(vec2 p) { return thenAt(p).x; }
+  // How far a main road is worn into the land here by then: it begins as a track in the grass.
+  float mainAt(vec2 p) { return uTown.x < 0.5 || uTown.w > 0.5 ? 1.0 : smoothstep(0.0, 18.0, uTown.y - townFrom(p).g + 12.0 * (meadowNoise(p / 9.0) - 0.5)); }
   // The ground of the town itself, before it was asphalt: trodden earth and river cobbles.
-  vec3 trodden(vec3 c) { return c * mix(vec3(1.0), vec3(0.64, 0.555, 0.45), uTown.x * (1.0 - smoothstep(1870.0, 1955.0, uTown.w))); }
-  // Fields and pasture: each parcel its own green or stubble, with a balk between them.
-  vec3 fieldAt(vec2 p, vec3 turf) {
-    vec2 q = mat2(0.94, 0.34, -0.34, 0.94) * p / vec2(46.0, 118.0);
-    float k = fract(sin(dot(floor(q), vec2(41.3, 289.1))) * 9371.7);
-    vec3 c = turf * mix(0.80, 1.35, k);
-    c = mix(c, vec3(0.150, 0.125, 0.060), step(0.76, k) * 0.75);
-    vec2 e = min(fract(q), 1.0 - fract(q)) * vec2(46.0, 118.0);
-    return c * mix(0.62, 1.0, smoothstep(0.4, 2.6, min(e.x, e.y)));
+  vec3 trodden(vec3 c) { return c * mix(vec3(1.0), vec3(0.64, 0.555, 0.45), uTown.x * (1.0 - smoothstep(1870.0, 1955.0, uTown.z))); }
+  // Between the first houses there are gardens, then yards: earth in ever larger patches.
+  vec3 yardAt(vec2 p, vec3 land, float built) {
+    float n = 0.55 * meadowNoise(p / 34.0) + 0.3 * meadowNoise(p / 11.0 + 4.0) + 0.15 * meadowNoise(p / 3.7);
+    return mix(land, vec3(0.262, 0.214, 0.153) * (0.78 + 0.44 * n), smoothstep(0.62, 0.38, n - 0.52 * built + 0.28));
+  }
+  // The land itself. Two layings of the picture, turned against each other, take turns: so its repeat never shows.
+  vec3 landAt(vec2 p, float high, vec2 gx, vec2 gy) {
+    const mat2 T = mat2(0.342, 0.940, -0.940, 0.342);
+    const float R = ${g(1 / LAND.repeats)};
+    float k = smoothstep(0.49, 0.51, 0.75 * meadowNoise(p / 760.0) + 0.25 * meadowNoise(p / 130.0 + 5.0));
+    float hill = step(26.0, high + 26.0 * (meadowNoise(p / 420.0 + 2.0) - 0.5));
+    vec3 a = k < 1.0 ? textureGrad(uFields, vec3(p * R, hill), gx * R, gy * R).rgb : vec3(0.0);
+    vec3 b = k > 0.0 ? textureGrad(uFields, vec3(T * p * R + 0.37, hill), T * gx * R, T * gy * R).rgb : vec3(0.0);
+    vec3 c = mix(a, b, k);
+    // The picture has a pixel to a metre and a half: nearer than that its grass is drawn, or it would blur. And its woods
+    // are flat: near by, where the trees themselves stand up, they are pasture.
+    float close = smoothstep(2.6, 0.7, 0.6 * max(length(gx), length(gy)) + 0.4 * min(length(gx), length(gy))), near = 1.0 - smoothstep(700.0, 1700.0, distance(p, cameraPosition.xz));
+    if (close + near > 0.0) {
+      float tuft = mix(0.5, 0.40 * meadowNoise(p / 6.1) + 0.36 * meadowNoise(p / 1.9 + 3.0) + 0.24 * meadowNoise(p / 0.63 + 7.0), close);
+      float flat_ = smoothstep(0.062, 0.022, dot(c, vec3(0.2126, 0.7152, 0.0722)));
+      c = mix(c, mix(vec3(0.036, 0.056, 0.021), vec3(0.078, 0.102, 0.038), smoothstep(0.2, 0.8, 0.5 * tuft + 0.5 * meadowNoise(p / 27.0 + 1.0))), 0.88 * flat_ * max(near, close));
+      c *= 1.0 + 0.7 * close * (tuft - 0.5);
+    }
+    return c;
   }
 `;

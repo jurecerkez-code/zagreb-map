@@ -182,7 +182,11 @@ export async function makeRoads({ THREE, base, baseGrid = null, scene, surfaceAt
       }
       void main() {
         vec2 planX = dFdx(vWorld.xz), planY = dFdy(vWorld.xz);
-        if (underCarpet(vWorld.xz)) discard;   // the real street is painted into the ground here (web/carpet.js)
+        // The film: over open land only a main road runs, a dirt one; the motorways came last.
+        vec3 then_ = thenAt(vWorld.xz);
+        float wild = then_.x, worn = wild > 0.5 ? mainAt(vWorld.xz) : 1.0;
+        if (then_.y > 0.5 && underCarpet(vWorld.xz)) discard;   // the real street is painted into the ground here (web/carpet.js)
+        if (uTown.x > 0.5 && (uTown.z < (vCls < 0.5 ? 1979.0 : vCls < 1.5 ? 1950.0 : 0.0) || (wild > 0.5 && (vCls > ${CLASSES.indexOf('tertiary')}.5 || worn < 0.03)))) discard;
         vec3 c = uCls[int(vCls + 0.5)];
         float eyeD = length(vWorld - cameraPosition);
         // A carriageway's bands by distance from the centreline: asphalt out to aHalf, the kerb just past it, the
@@ -204,11 +208,13 @@ export async function makeRoads({ THREE, base, baseGrid = null, scene, surfaceAt
         vec4 seen = vec4(0.0);
         if (uReal > 0.5 && uClipOn > 0.5) seen = orthoAt(vWorld.xz, planX, planY);
         seen.a *= farGround(eyeD) * uClipLand;
+        seen.a *= then_.y;
         if (uReal > 0.5 && pave > 0.5 && eyeD > 700.0 && seen.a < 0.5) discard;
         float town = 1.0 - 0.45 * smoothstep(500.0, 2200.0, eyeD);
         vec3 mat_ = mix(mix(vec3(0.098, 0.097, 0.096), vec3(0.36) * town, kerb), vec3(0.24, 0.232, 0.22) * town, side);
         mat_ = mix(mat_, vec3(0.24, 0.232, 0.22), pave) * (1.0 - 0.4 * uWet);
-        mat_ = mix(trodden(mat_), vec3(0.200, 0.160, 0.112), meadowAt(vWorld.xz));      // the film: a country road beyond the town
+        mat_ = mix(vec3(0.200, 0.160, 0.112), mat_, then_.y);
+        if (worn < 1.0) mat_ = mix(landAt(vWorld.xz, vWorld.y, planX, planY), mat_, worn);
         mat_ = mix(mat_, vec3(0.80, 0.83, 0.88), uSnow * mix(0.35, 0.85, max(side, pave)));
         mat_ = mix(mat_, groundPhoto(seen.rgb), seen.a);
         vec3 real = mat_ * realLight(n, sunlit, 1.0);

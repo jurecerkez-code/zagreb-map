@@ -4,7 +4,7 @@
 // The city model's own blank block steps aside for it, and stays what a click finds.
 import { steady } from './net.js';
 import { SHADOWMAP_GLSL, REAL_GLSL, STILL_LAYER } from './real.js';
-import { falling } from './fall.js';
+import { falling, onItsWay, paceTime } from './fall.js';
 import { parseMeshes } from './trg.js';
 import { gunzip } from './gz.js';
 
@@ -16,11 +16,14 @@ const UNIT = 0.004, TOWER = 11.05, DEEP = 6.15, DIAL = 64.78, REACH = 1.50;     
 // The hands' angles from twelve, clockwise, for an hour of the day (13.5: half past one).
 export const hands = hours => [(hours % 12) / 12 * 2 * Math.PI, (hours % 1) * 2 * Math.PI];
 
-// How the cathedral stands in the growth film: metres still to fall, its height as a share of itself; null before its year.
-export function standing({ year, uYear, uRise, playing }) {
-  const turn = (uYear - year + 1) / uRise;
+// How a modelled building stands in the growth film: metres still to fall, its height as a share of itself; null before
+// its year. film: app.js uFilm, which has the clock while the film in the real look is on.
+export function standing({ year, uYear, uRise, playing, film = null }) {
+  const reel = film?.x > 0.5, turn = reel ? onItsWay(film.y, paceTime(year), film.z) : (uYear - year + 1) / uRise;
   if (turn <= 0.003) return null;
-  return playing && turn < 1 ? falling(Math.max(0, turn), 0.4) : [0, 1];
+  if (!(reel || playing) || turn >= 1) return [0, 1];
+  const [up, tall] = falling(turn, 0.4);
+  return reel ? [up * film.w, tall * Math.min(1, turn / 0.14)] : [up, tall];
 }
 
 const VERT = /* glsl */`
@@ -327,7 +330,7 @@ export async function makeChurch({ THREE, uniforms, material, year, at, name, sl
     group,
     // Once a drawn frame. gid: the city model's own block, which goes while this one stands; hours: the time of day there.
     step(camera, gid, hours, fine = true) {
-      const u = uniforms, s = u.uReal.value === 1 && gid >= 0 ? standing({ year: year(), uYear: u.uYear.value, uRise: u.uRise.value, playing: u.uPlaying.value > 0.5 }) : null;
+      const u = uniforms, s = u.uReal.value === 1 && gid >= 0 ? standing({ year: year(), uYear: u.uYear.value, uRise: u.uRise.value, playing: u.uPlaying.value > 0.5, film: u.uFilm.value }) : null;
       group.visible = !!s;
       u.uGone.value[slot] = u.uReal.value === 1 ? gid : -1;
       if (!s) return;

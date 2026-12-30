@@ -15,6 +15,7 @@ import { gunzip } from './gz.js';
 export { gunzip } from './gz.js';
 import { REAL_GLSL, SHADOWMAP_GLSL, STILL_LAYER } from './real.js';
 import { CLIPMAP_GLSL } from './ortho-clipmap.js';
+import { MEADOW_GLSL } from './fall.js';
 import { makeTrees, KINDS, LEAF_GLSL, VIEWS } from './trees.js';
 import { makeCanopy, parseCrowns } from './canopy.js';
 
@@ -34,6 +35,7 @@ export const seasonOf = month => SEASONS.find(s => s.months.includes(Number(mont
 // enough to read as moving leaves at 400 m and nothing at 20 km.
 export const WIND = 0.35;
 const BLOCK = 5000;               // metres of a block of trees drawn, or left out, as one
+const GONE = [4600, 6800];        // metres from the eye: in the real look a tree fades from here, and is gone there
 
 export const VEG_COLOURS = {
   arg: {
@@ -208,9 +210,26 @@ export async function makeVeg({ THREE, renderer = null, base, scene, uniforms, o
       varying vec4 vShot;                // the picture's kind, its lower view, the mix to the next one, the hue
       varying vec4 vCrown;               // its colour in the City's photograph, and how sure that is a crown
       varying float vSeen;               // how far the photographed crown stands in for it, seen from above
+      uniform sampler2D uVegTex;
+      uniform vec2 uVegN, uVegOrigin;
+      uniform float uVegCell;
       ${CLIPMAP_GLSL}
+      ${MEADOW_GLSL}
+      // The film: today's woods stood then too, but of the trees in fields and streets only a few, until the place is as today.
+      float stoodThen() {
+        if (uTown.x < 0.5) return 1.0;
+        vec4 vg = textureLod(uVegTex, ((iOffset.xz - uVegOrigin) / uVegCell + 0.5) / uVegN, 0.0);
+        vec3 now = thenAt(iOffset.xz);
+        float some = max(max(mix(0.30 + 0.3 * now.z, 0.14, now.x), now.y), step(0.5, vg.a) * step(dot(vg.rgb, vec3(0.2126, 0.7152, 0.0722)), 0.19));
+        return smoothstep(fract(iPhase * 91.7) - 0.02, fract(iPhase * 91.7) + 0.06, some * 1.08);
+      }
       void main() {
         vCrown = vec4(0.0); vSeen = 0.0;
+        float size = iScale * stoodThen(), photographed = 0.0;
+        if (uReal > 0.5 && uClipOn > 0.5) photographed = orthoAt(iOffset.xz, vec2(3.0, 0.0), vec2(0.0, 3.0)).a * uClipLand;
+        // Far off the photograph has the wood itself, and a card to each tree would lie on it like a net of dots; and past
+        // ${GONE[1]} m a tree is no more than such a dot anywhere.
+        if (uReal > 0.5 && projectionMatrix[3][3] < 0.5) { float d = distance(cameraPosition, iOffset); size *= 1.0 - max(photographed * smoothstep(1500.0, 2600.0, d), smoothstep(${GONE[0].toFixed(1)}, ${GONE[1].toFixed(1)}, d)); }
         vUv = uv;
         vColor = iColor * uSeason;   // #33: the season is a hue shift of the tree's own colour, never a darkening
         // Spherical billboard in the view matrix's own axes: the map is seen from above, where a merely
@@ -218,9 +237,9 @@ export async function makeVeg({ THREE, renderer = null, base, scene, uniforms, o
         // disc from every angle the orbit controls allow. The centre sits at blob height (4.3*s).
         vec3 right = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
         vec3 up = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
-        vec3 centre = iOffset + vec3(0.0, 4.3 * iScale, 0.0);
+        vec3 centre = iOffset + vec3(0.0, 4.3 * size, 0.0);
         float real = step(0.5, uReal);
-        vec3 wp = centre + right * position.x * (mix(5.9, 9.5, real) * iScale) + up * position.y * (mix(8.6, 9.5, real) * iScale);
+        vec3 wp = centre + right * position.x * (mix(5.9, 9.5, real) * size) + up * position.y * (mix(8.6, 9.5, real) * size);
         if (real > 0.5) {
           // A tree seen from the side stands on its foot; its picture is the view nearest to how steeply it is seen.
           bool sunView = projectionMatrix[3][3] > 0.5;
@@ -232,7 +251,10 @@ export async function makeVeg({ THREE, renderer = null, base, scene, uniforms, o
           if (uClipOn > 0.5) {
             vec4 p = orthoAt(iOffset.xz, vec2(3.0, 0.0), vec2(0.0, 3.0));
             float lum = dot(p.rgb, vec3(0.3, 0.59, 0.11));
-            vCrown = vec4(p.rgb * clamp(lum * 1.35, 0.055, 0.17) / max(lum, 1e-3), p.a * smoothstep(0.03, 0.14, (p.g - max(p.r, p.b)) / max(lum, 1e-3)));
+            // A crown is a quiet green: what is louder in the photograph is a lawn, a court or an awning beside it.
+            vec3 hue = p.rgb / max(lum, 1e-3) - 1.0;
+            hue *= min(1.0, 0.5 / max(max(abs(hue.r), abs(hue.g)), max(abs(hue.b), 1e-3)));
+            vCrown = vec4((1.0 + hue) * clamp(lum * 1.35, 0.055, 0.17), p.a * smoothstep(0.03, 0.14, (p.g - max(p.r, p.b)) / max(lum, 1e-3)));
             // Straight from above a tree is a round card, and the photograph has the crown itself.
             vec3 off = cameraPosition - centre;
             float d = length(off);
@@ -244,8 +266,8 @@ export async function makeVeg({ THREE, renderer = null, base, scene, uniforms, o
         // so a row in the park moves as a crowd and not as one card. Only while frames are drawn at all (uTime stops
         // with the map), so a still map still idles at nothing.
         float lean = sin(uTime * 1.6 + iPhase * 6.2831853) * 0.06 * uWind * max(0.0, position.y + 0.5);
-        wp.x += lean * 8.6 * iScale;
-        wp.z += lean * 3.4 * iScale;
+        wp.x += lean * 8.6 * size;
+        wp.z += lean * 3.4 * size;
         vWorld = wp;
         // the crown is a ball: its card carries the ball's normals, so a tree has a sunny side and a shaded one
         vec3 fwd = vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]);
@@ -325,6 +347,7 @@ export async function makeVeg({ THREE, renderer = null, base, scene, uniforms, o
     colors[j * 3] = h; colors[j * 3 + 1] = h * 1.04; colors[j * 3 + 2] = h * 0.92;
     phases[j] = ((i * 2654435761) % 1000) / 1000;
   }
+  const drawn = [];
   for (let a = 0; a < nTrees;) {
     let b = a;
     const box = new THREE.Box3(), p = new THREE.Vector3();
@@ -340,6 +363,7 @@ export async function makeVeg({ THREE, renderer = null, base, scene, uniforms, o
     quads.name = 'trees';
     quads.layers.enable(STILL_LAYER);     // it casts a shadow (web/real.js)
     group.add(quads);
+    drawn.push(quads);
     a = b;
   }
   // The woods and parks between the mapped trees, in the real look.
@@ -479,6 +503,8 @@ export async function makeVeg({ THREE, renderer = null, base, scene, uniforms, o
     // The grown trees stand round `at` while the eye is low enough to see twigs (dist: metres from it to the point it looks at).
     near(at, camera, dist) {
       if (uniforms.uReal.value > 0) grow();
+      const real = uniforms.uReal.value === 1;
+      for (const q of drawn) q.visible = !real || camera.position.distanceTo(q.geometry.boundingSphere.center) - q.geometry.boundingSphere.radius < GONE[1];
       canopy?.look(at.x, at.z, dist, uniforms.uReal.value >= 0.5 && !!grown);
       if (!grown) return;
       const on = uniforms.uReal.value >= 0.5 && dist < 260, from = camera.position, u = treeMat.uniforms.uNearAt.value;
