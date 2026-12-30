@@ -121,6 +121,8 @@ const afterReveal = makeStartupQueue({
   first: ['looksOfReal', 'foto', 'terrain', 'attributes', 'roads', 'trees'],
   // The trams come early: the first thing the page offers is a ride on one. Then the city's edge, which nobody sees yet.
   order: ['trams', 'monuments', 'restPacks', 'facts', 'funicular', 'tour'],
+  // Neither the line nor the processor has anything else to do until the map is open.
+  until: curtain.gone,
   onFirst: part => { net.layers = part; showProgress(); },
   idle: () => new Promise(resolve => {
     if ('requestIdleCallback' in window) requestIdleCallback(resolve, { timeout: 1500 });
