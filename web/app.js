@@ -191,6 +191,7 @@ let failedId = null;   // the message a failed start shows, redrawn by a languag
 const t = s => (T ? legacy(T)(s) : s);
 function loadFailed(e, id = 'ui.failed') {
   console.error(e);
+  curtain.lift();
   failedId = id;
   const el = document.getElementById('loading');
   el.hidden = false;
@@ -397,7 +398,7 @@ const quality = makeQuality({ renderer, locked: QUALITY_PIN !== null, onLite: ()
 const stopwatch = makeStopwatch(renderer.getContext());
 // A device that crawls even at the smallest picture: smaller shadow maps, none for what moves, flat roofs a kilometre away
 // instead of three (quality.lite, where each is decided). What has been drawn stays until it is drawn again.
-function goLite() { document.documentElement.toggleAttribute('data-lite', quality.lite); invalidate(); }
+function goLite() { document.documentElement.toggleAttribute('data-lite', quality.lite); arrive(); }
 // A lost context (a GPU reset, a phone short of memory) leaves a blank map. The walls and streets were only on the chip
 // (web/shed.js), so the page opens itself again over the same place (web/comeback.js); where it just did, it says so.
 function viewNow() {
@@ -436,9 +437,10 @@ let pickKey = '';   // the resting pointer + tile count the last hover pick answ
 let pickGid = -1, pickRestAt = 0, pickBusy = false, pickReq = 0;   // rest state for the async hover pick (#23)
 const invalidate = (ms = 0) => { dirtyUntil = Math.max(dirtyUntil, performance.now() + ms); frameDue = -1; };   // it wakes a sleeping map too
 // Something has come in from the network: it wants frames too, but while the city is loading no more than the device
-// can spare (`steady` in the loop). The visitor's own hand asks through invalidate and always gets the full rate.
-let arrivedUntil = 0, settled = false, drew = false, drawnMs = 16;
-const arrive = (ms = 0) => { arrivedUntil = Math.max(arrivedUntil, performance.now() + ms); if (frameDue === Infinity) frameDue = -1; };
+// can spare (`steady` in the loop), or on a slow one every layer would hold up the next. The visitor's own hand asks
+// through invalidate and always gets the full rate.
+let arrivedUntil = 0, settled = false, drew = false, drewAt = -Infinity, drawnMs = 16, pace = 0;   // pace: ms between two frames nobody's hand asked for, while the city loads
+const arrive = (ms = 0) => { arrivedUntil = Math.max(arrivedUntil, performance.now() + ms); if (frameDue === Infinity) frameDue = pace ? drewAt + pace : -1; };
 controls.addEventListener('change', () => { invalidate(150); pickKey = ''; pickReq++; });
 addEventListener('resize', () => invalidate(200));
 // Like a web map: drag moves the city; Ctrl/Cmd with the left button, or the right button, turns and tilts it.
@@ -1742,7 +1744,7 @@ function dressTile(data, nB) {
   if (seenLooks) markLooks(data, nB, seenLooks, ATTR_FLOATS);
   if (attrs) markStoreys(data, nB, gid => { const a = readAttrs(attrs, gid, config.attrStride); return a.fsrc === 0 ? a : null; }, ATTR_FLOATS);
 }
-const dressTiles = () => { for (const m of meshes) { const t = m.material.uniforms?.uAttr?.value; if (t && m.userData.nB) { dressTile(t.image.data, m.userData.nB); t.needsUpdate = true; } } invalidate(300); };
+const dressTiles = () => { for (const m of meshes) { const t = m.material.uniforms?.uAttr?.value; if (t && m.userData.nB) { dressTile(t.image.data, m.userData.nB); t.needsUpdate = true; } } arrive(300); };
 // What of a tile a camera needs (web/graded.js), worked out once a pass. Two pixels are the least a triangle has to cover;
 // the maps of the shadows and of the sky over the streets keep nearly all. For an eye among the houses, those round it hide
 // the town: how high they stand is read from the picture of the roofs that keeps the people out of them (web/street.js),
@@ -1825,6 +1827,7 @@ function addTile(m) {
   }
   scene.add(mesh);
   meshes.push(mesh);
+  setTimeout(() => { houseMoved(mesh.position); arrive(100); }, 1300);   // its houses have landed: now they throw their shadows
   if (m.tables) cafeTables.push(m.tables);
   const known = { origin: m.origin, nB: m.nB, attr: data, floats: ATTR_FLOATS, ...size };
   roofYears?.addTile(known);
@@ -1880,6 +1883,7 @@ let mapRevealed = false, openedAt = 0;
 function liftCurtain(whole) {
   whole.then(async () => {
     await compiled.idle?.();
+    if (!curtain.up) return;
     for (let n = 0; n < 3; n++) { invalidate(400); await new Promise(requestAnimationFrame); }
     curtain.lift();
   });
@@ -1924,13 +1928,15 @@ for (const w of pool) {
     if (!mapRevealed && loaded >= revealAt && !failedId) {   // a failure stays
       mapRevealed = true;
       openedAt = frame;
-      invalidate(900);
+      invalidate();
+      arrive(900);
       document.getElementById('loading').hidden = true;
       const rest = afterReveal.release();
       rest.then(() => { settled = true; });
       startMapUpdates();
       document.getElementById('ready').textContent = T('ui.ready');   // the live region's "done" (finding 7)
       foldCreditSoon();
+      curtain.opened();
       liftCurtain(afterReveal.firstIn);
     }
     next();
@@ -2532,6 +2538,7 @@ function updateLods() {
     const flat = mesh.userData.flat;
     if (!flat) continue;
     const far = camera.position.distanceTo(mesh.userData.centre) > (quality.lite ? 1100 : 3000);
+    if (mesh.visible === far) houseMoved(mesh.position);
     mesh.visible = !far;
     flat.visible = far;
   }
@@ -5312,7 +5319,7 @@ function stepEye(dt, now, dist = 0) {
   const kind = weather?.kind, part = ride ? +ride.inside : THREE.MathUtils.clamp((520 - dist) / 400, 0, 1);
   if (part > 0) eyeProbe ??= makeProbe({ THREE, renderer, uniforms });
   if (ride) eyeAt.copy(camera.position); else { eyeAt.copy(controls.target); eyeAt.y = surfaceAt(eyeAt.x, eyeAt.z) + 1.5; }
-  if (eye.step(dt, now, { on: realOn() && !playing, dark: uniforms.uNight.value > 0.5, soft: kind === 'rain' || kind === 'snow', probe: eyeProbe, p: eyeAt, wide: ride ? 3 : Math.max(3, dist * 0.3), part })) { syncDaylight(); if (!ride) invalidate(120); }
+  if (eye.step(dt, now, { on: realOn() && !playing, dark: uniforms.uNight.value > 0.5, soft: kind === 'rain' || kind === 'snow', probe: eyeProbe, p: eyeAt, wide: ride ? 3 : Math.max(3, dist * 0.3), part })) { syncDaylight(); if (!ride) arrive(120); }
 }
 // The light follows the sun's mode and the weather; both looks share uSun, only this one has colours by the hour.
 // The land and the water before the terrain is in: the drawing's paper by year, the city's own ground in the real look.
@@ -5347,6 +5354,12 @@ const skyMap = makeSkyMap({ THREE, renderer, scene, uniforms, size: () => (quali
   before() { tilesAsDepth(); groundDrawn = terrainMeshes.map(m => m.material); for (const m of terrainMeshes) m.material = m.userData.pick ?? m.material; },
   after() { tilesAsDrawn(); terrainMeshes.forEach((m, i) => { m.material = groundDrawn[i]; }); } });
 const shadowAt = new THREE.Vector3();
+let mapsTick = 0, housesMoved = 0;
+// Only the houses the maps can show count: a square that arrives at the city's edge changes no shadow in the centre.
+function houseMoved({ x, z }) {
+  const reach = 700 + 1.7 * (ride ? 260 : THREE.MathUtils.clamp(camera.position.distanceTo(controls.target) * 0.95, 260, 4200)), side = config.tileSize;
+  if (Math.hypot(Math.max(x - shadowAt.x, shadowAt.x - x - side, 0), Math.max(z - shadowAt.z, shadowAt.z - z - side, 0)) < reach) housesMoved++;
+}
 let carpet = null, squaresAsked = false;
 function layCarpet() {
   const dist = ride ? 0 : camera.position.distanceTo(controls.target);
@@ -5390,7 +5403,7 @@ function stepFurniture() {
       scene.add(f.group); furniture = f; arrive(300);
     }).catch(optional('What stands in the streets'));
   }
-  if (furniture?.step(camera)) invalidate(200);
+  if (furniture?.step(camera)) arrive(200);
 }
 function castShadows() {
   const dist = ride ? 0 : camera.position.distanceTo(controls.target);
@@ -5400,8 +5413,12 @@ function castShadows() {
   // While the film plays or tiles drop in, the city changes with every frame: once in a while is enough.
   // Buildings that fall bring their shadows along where the machine can afford it (the sky's map follows more slowly).
   const falls = playing || uniforms.uLast.value.z > 0.5, quick = falls && uniforms.uReal.value > 0.5 && frameRate(frameMs) > 40;
-  const settle = falls ? Math.floor(performance.now() / 700) : performance.now() < dirtyUntil ? Math.floor(performance.now() / 500) : 0;
-  const key = `${meshes.length},${meshes.reduce((n, m) => n + m.visible, 0)},${uniforms.uYear.value | 0},${uniforms.uForce.value},${uniforms.uGone.value.toArray()},${uniforms.uGoneToo.value.toArray()},${uniforms.uGoneMore.value.map(v => v.toArray())},${uniforms.uMode.value},${uRelief.value},${uniforms.uMask.value.join('')},${veg ? 1 : 0},${settle && !ride ? settle : 's'}`;
+  // While the city loads, once in a while is by the machine's own clock: where a frame takes a second, two in a second
+  // would be every one.
+  const at = performance.now(), loads = !settled || loaded < config.tiles.length;
+  if (falls || at < dirtyUntil) { if (at - mapsTick >= Math.max(falls ? 700 : 500, loads ? 6 * drawnMs : 0)) mapsTick = at; } else mapsTick = 0;
+  const settle = mapsTick;
+  const key = `${housesMoved},${uniforms.uYear.value | 0},${uniforms.uForce.value},${uniforms.uGone.value.toArray()},${uniforms.uGoneToo.value.toArray()},${uniforms.uGoneMore.value.map(v => v.toArray())},${uniforms.uMode.value},${uRelief.value},${uniforms.uMask.value.join('')},${veg ? 1 : 0},${settle && !ride ? settle : 's'}`;
   const lit = roads?.lampsAt(uniforms.uReal.value > 0.5, dist);
   if (uniforms.uReal.value > 0) skyMap.draw({ centre: shadowAt, radius: ride ? 240 : THREE.MathUtils.clamp(dist * 0.9, 240, 3600),
     lamps: uniforms.uNight.value > 0.5 ? lit ?? [] : null, key: `${key},${terrainMeshes.length},${uniforms.uNight.value},${roads ? 1 : 0}` });
@@ -5697,9 +5714,9 @@ renderer.setAnimationLoop(now => {
   if (took !== null) {
     if (took > drawnMs && took > 140) drawnMs = took;     // the next frame's start says little where the GPU is a frame behind
     // While the city still arrives a good machine stumbles too, over every shader it meets for the first time: then only a
-    // long run of frames of half a second each counts.
+    // long run of frames of half a second each counts, or a short one of two seconds each.
     const calmNow = settled && loaded === config.tiles.length;
-    crawled = took > 440 ? crawled + 1 : 0;
+    crawled = took > 440 ? crawled + (took > 2000 ? 4 : 1) : 0;
     if (mapRevealed && (calmNow || crawled > 8) && took < 12000 && document.visibilityState === 'visible') quality.cost(took, now, sentMoving);
   }
   lastFrameAt = now;
@@ -5754,8 +5771,10 @@ renderer.setAnimationLoop(now => {
     (typeof reliefTween !== 'undefined' && !!reliefTween) || !!ride || postcard.on || uniforms.uReal.value !== realWant;
   // While the city loads, a slow device draws a quarter of the time and loads for the rest; a fast one never notices.
   const loading = !settled || loaded < config.tiles.length;
-  // Before the map opens nobody waits for a picture, only for the city: a tenth of the time then.
-  const steady = drawnMs < 40 ? 0 : Math.min(20000, (mapRevealed ? 4 : 10) * drawnMs);
+  // Before the map opens, and while its picture still covers it, nobody waits for a frame, only for the city: a tenth of the time then.
+  const steady = drawnMs < 40 ? 0 : Math.min(20000, (mapRevealed && !curtain.up ? 4 : 10) * drawnMs);
+  if (!loading && pace) frameDue = -1;   // the last of it is in: what waited for its turn is drawn now
+  pace = loading ? steady : 0;
   // What moves of its own accord never takes all of a slow device: two thirds of it stay for the cards and the buttons.
   const ambient = ms => (drawnMs < 60 ? ms : Math.max(ms, Math.min(3000, 3 * drawnMs)));
   let tier;
@@ -5773,6 +5792,7 @@ renderer.setAnimationLoop(now => {
   }
   frameDue = now + tier;
   drew = true;
+  drewAt = now;
   due++;
   const last = tier === Infinity;   // the map comes to rest with this frame: what is stepped only now and then is stepped now
   quality.frame(now, { moving, free: moving && tier === 0 && !loading, still: last });

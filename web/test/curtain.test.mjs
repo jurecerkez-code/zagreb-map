@@ -20,8 +20,9 @@ test('it lifts once, fades, and leaves the page', () => {
 });
 
 test('a map that never gets whole does not stay behind it', () => {
-  const s = stage();
-  makeCurtain(s);
+  const s = stage(), c = makeCurtain(s);
+  assert.deepEqual(s.timers, [], 'while the city is on the line the picture stays, with the count in front of it');
+  c.opened();
   assert.equal(s.timers[0][0], LONGEST_MS);
   s.timers[0][1]();
   assert.deepEqual(s.log, ['lifted']);
@@ -29,6 +30,6 @@ test('a map that never gets whole does not stay behind it', () => {
 
 test('without a picture there is nothing to lift', () => {
   const s = stage(), c = makeCurtain({ ...s, box: null });
-  c.lift();
+  c.lift(); c.opened();
   assert.deepEqual([s.log, s.timers, c.up], [[], [], false]);
 });
