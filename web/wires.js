@@ -6,6 +6,7 @@
 // layout() is pure and tested; makeWires() draws it: one call for the wires, each a strip turned to the eye that never
 // gets thinner than a pixel but fades instead, and one for the poles with their lamps.
 import { SHADOWMAP_GLSL, REAL_GLSL } from './real.js';
+import { whitePole } from './lamps.js';
 
 export const CONTACT = 5.47, SPAN = 31, POLE = 8.1, REACH = 13.5;   // metres: the pantograph's height, between two ties, a pole, how far a tie reaches
 
@@ -97,14 +98,19 @@ const WIRE_FRAG = /* glsl */`
 `;
 // A pole is a twelve-sided taper, a lamp a globe under its cap: both turned profiles, told apart by aKind.
 const POLE_VERT = /* glsl */`
-  in vec4 aAt;                // the foot or the lamp's middle; w: 0 a pole, 1 a lamp
+  in vec4 aAt;                // the foot or the lamp's middle; w: 0 a pole, 1 a lamp, 2 one of the centre's white poles
   out vec3 vN, vW;
   flat out float vLamp;
+  // The centre's poles are white cast iron, as in the photographs of its houses: a drum, a slim shaft with a ring, a knob.
+  const vec2 IRON[7] = vec2[7](vec2(0.175, -0.25), vec2(0.165, 1.24), vec2(0.092, 1.34), vec2(0.078, 5.70), vec2(0.104, 5.78), vec2(0.060, 8.02), vec2(0.0, 8.22));
   void main() {
     int ring = gl_VertexID / 72, k = gl_VertexID % 6, seg = (gl_VertexID / 6) % 12;
     float u = float(seg + (k == 1 || k == 2 || k == 4 ? 1 : 0)) / 12.0 * 6.2831853, up = float(ring + (k == 2 || k == 4 || k == 5 ? 1 : 0)) / 6.0;
     vec3 n = vec3(cos(u), 0.0, sin(u)), p;
-    if (aAt.w > 0.5) {
+    if (aAt.w > 1.5) {
+      vec2 q = IRON[int(up * 6.0 + 0.5)];
+      p = vec3(n.x * q.x, q.y, n.z * q.x);
+    } else if (aAt.w > 0.5) {
       float a = (up - 0.5) * 3.14159265;
       n = vec3(n.x * cos(a), sin(a), n.z * cos(a));
       p = n * 0.19;
@@ -130,12 +136,13 @@ const POLE_FRAG = /* glsl */`
   void main() {
     vec3 n = normalize(vN), eye = vW - cameraPosition;
     float vis = mapShadow(vW, n).x;
-    vec3 c = vLamp > 0.5 ? vec3(0.80, 0.79, 0.75) : vec3(0.105, 0.125, 0.115);
-    vec3 lit = c * realLight(n, vis, vLamp > 0.5 ? 1.0 : 0.8);
+    bool lamp = vLamp > 0.5 && vLamp < 1.5;
+    vec3 c = lamp ? vec3(0.80, 0.79, 0.75) : vLamp > 1.5 ? vec3(0.60, 0.60, 0.575) : vec3(0.105, 0.125, 0.115);
+    vec3 lit = c * realLight(n, vis, lamp ? 1.0 : 0.8);
     vec3 r = reflect(normalize(eye), n);
     lit += skyLin(r) * (0.03 + 0.25 * pow(1.0 - max(dot(-normalize(eye), n), 0.0), 4.0));
     lit = aerial(lit, eye);
-    if (vLamp > 0.5) lit += vec3(1.0, 0.80, 0.52) * 3.2 * step(0.5, uNight);
+    if (lamp) lit += vec3(1.0, 0.80, 0.52) * 3.2 * step(0.5, uNight);
     o = vec4(lit, 1.0);
     #define gl_FragColor o
     #include <tonemapping_fragment>
@@ -163,7 +170,7 @@ export function makeWires({ THREE, uniforms, cap = 2600, posts = 700 }) {
       const l = layout(rails, how), n = Math.min(cap, l.wires.length);
       for (let i = 0; i < n; i++) { const w = l.wires[i]; from.setXYZW(i, w[0], w[1], w[2], w[6]); to.setXYZ(i, w[3], w[4], w[5]); }
       wg.instanceCount = n; from.needsUpdate = to.needsUpdate = true;
-      const all = [...l.poles.map(p => [p[0], p[1], p[2], 0]), ...l.lamps.map(p => [...p, 1])].slice(0, posts);
+      const all = [...l.poles.map(p => [p[0], p[1], p[2], whitePole(p[0], p[2]) ? 2 : 0]), ...l.lamps.map(p => [...p, 1])].slice(0, posts);
       all.forEach((p, i) => at.setXYZW(i, ...p));
       pg.instanceCount = all.length; at.needsUpdate = true;
     },

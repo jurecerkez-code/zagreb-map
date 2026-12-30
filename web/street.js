@@ -213,9 +213,10 @@ export async function makeStreet({ THREE, renderer, scene, uniforms, surfaceAt, 
     return out;
   }
 
-  let looking = false, city = '', since = 0;             // what the city looks like (how), and since when
+  let looking = false, city = '', since = 0, pictures = 0;             // what the city looks like (how), and since when
   return {
     group, crowd, fleet, cars, people, solid, wires, life,
+    get pictures() { return pictures; },                  // how many times the houses have been looked at from above
     get parked() { return life.parked; }, get stops() { return life.stops; }, get graph() { return life.graph; }, want: life.count,
     // at: the point the visitor looks from or at; riding: { trip, free: the seats left empty for the view } inside a tram.
     step(now, camera, at, { shown = true, riding = null } = {}) {
@@ -234,7 +235,7 @@ export async function makeStreet({ THREE, renderer, scene, uniforms, surfaceAt, 
       if (!looking && (!solidAt || Math.hypot(at.x - solidAt.x, at.z - solidAt.z) > 70 || solid.how !== city && now - since > 700)) {
         looking = true;
         const a = { x: at.x, z: at.z };
-        solid.look(a.x, a.z, R).then(() => { solidAt = a; looking = false; life.housed(); hang(); }, () => { looking = false; });
+        solid.look(a.x, a.z, R).then(() => { solidAt = a; looking = false; pictures++; life.housed(); hang(); }, () => { looking = false; });
       }
       draw(camera, riding);
     },

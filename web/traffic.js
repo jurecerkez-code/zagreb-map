@@ -596,6 +596,8 @@ export function makeLife({ ways, pts, cells, rules = null, solid, surfaceAt, gar
     c.len = garage[c.body].l;
     pointOn(e, dir, s, lane.off, P);                       // with room before and behind, for one that comes at its own pace
     if (cars.some(o => o.path[1].e === e && o.path[1].dir === dir && Math.abs(o.s - s) < (o.len + c.len) / 2 + 9 || o.x !== undefined && Math.hypot(o.x - P.x, o.z - P.z) < (o.len + c.len) / 2 + (Math.cos(o.heading - P.heading) > 0.3 ? 9 : 2) || e.tight && o.path[1].e.tight === e.tight)) return false;
+    const hx = Math.cos(P.heading), hz = Math.sin(P.heading);                      // and nobody on the road there, or within its braking
+    if (people.some(m => { const a = (m.x - P.x) * hx + (m.z - P.z) * hz; return a > -c.len / 2 - 1 && a < c.len / 2 + 9 && Math.abs((m.z - P.z) * hx - (m.x - P.x) * hz) < 1.6; })) return false;
     lead(c);
     place(c, 0);
     cars.push(c);
@@ -723,6 +725,13 @@ export function makeLife({ ways, pts, cells, rules = null, solid, surfaceAt, gar
       for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) { const l = road.get(cell(x + a * 4, z + b * 4)); if (l) for (let i = 0; i < l.length; i += 4) if (l[i + 3] === wait && Math.hypot(l[i] - x, l[i + 1] - z) < 1.4) return l[i + 2]; }
       return null;
     };
+    // Somebody at a car's very nose, or under it but for the last metre: closer than the look ahead begins.
+    const atNose = c => {
+      if (c.x === undefined) return false;
+      const hx = Math.cos(c.heading), hz = Math.sin(c.heading), x = c.x + hx * c.len / 2, z = c.z + hz * c.len / 2;
+      for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) { const l = road.get(cell(x + a * 4, z + b * 4)); if (l) for (let i = 0; i < l.length; i += 4) { const dx = l[i + 2].x - x, dz = l[i + 2].z - z, on = dx * hx + dz * hz; if (on > -1.6 && on < 1 && Math.abs(dz * hx - dx * hz) < 1.05) return true; } }
+      return false;
+    };
     const spots = new Map();                      // the cars' own places, for those who meet where two lanes do
     for (const c of cars) if (c.x !== undefined) { const k = cell(c.x, c.z); (spots.get(k) ?? spots.set(k, []).get(k)).push(c); }
     const near = (x, z, f) => { for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) { const l = spots.get(cell(x + a * 4, z + b * 4)); if (l) for (const o of l) if (f(o)) return o; } return null; };
@@ -785,7 +794,7 @@ export function makeLife({ ways, pts, cells, rules = null, solid, surfaceAt, gar
       for (const n of c.holds) if (!coming.has(n) && c.s - p.s0 > front + n.half * 0.7) letGo(n, c);
       // People in the way, or at a crosswalk's kerb: one who can still stop well lets them go.
       const see = Math.max(22, front + 6 + c.v * c.v / 4, track ? Math.min(32, track.to + front + 1) : 0);
-      for (let d = front + 0.8; d < see; d += 1.8) {
+      if (atNose(c)) behind(0.1, 0, 'people'); else for (let d = front + 0.8; d < see; d += 1.8) {
         sample(c, c.s + d, Q);
         const hit = about(Q.x, Q.z, 0), kerb = hit || c.rude > 0 ? null : about(Q.x, Q.z, 1), stop = d - front - (hit ? 1.6 : 2.2);
         if (hit || (kerb && !c.over && c.v * c.v < 5 * Math.max(0.05, stop))) {
@@ -907,8 +916,20 @@ export function makeLife({ ways, pts, cells, rules = null, solid, surfaceAt, gar
         }
         const push = (a + (c.v > 0.2 ? -1 : 0.3) < 0 ? -long : long) - a;       // behind one that moves
         aside.x += fx * push; aside.z += fz * push;
+        // Whoever is at its side yet goes along it to the corner first.
+        const ma = (m.x - c.x) * fx + (m.z - c.z) * fz, mo = (m.z - c.z) * fx - (m.x - c.x) * fz;
+        if (Math.abs(ma) < long - 0.3 && Math.abs(mo) > 0.9) { const by = Math.sign(mo) * 1.45 - (dz * fx - dx * fz); aside.x -= fz * by; aside.z += fx * by; }
         return true;
       }
+    }
+    // The way is past the car and they are not: round its end after it, not through it.
+    if (m.x !== undefined) for (const c of cars) {
+      if (c.x === undefined || Math.abs(m.x - c.x) > 5 || Math.abs(m.z - c.z) > 5) continue;
+      const fx = Math.cos(c.heading), fz = Math.sin(c.heading), long = c.len / 2 + 0.45, at = (x, z) => [(x - c.x) * fx + (z - c.z) * fz, (z - c.z) * fx - (x - c.x) * fz], [ma, mo] = at(m.x, m.z), [qa, qo] = at(Q.x, Q.z);
+      if (![0.2, 0.4, 0.6, 0.8].some(t => Math.abs(ma + (qa - ma) * t) < c.len / 2 + 0.1 && Math.abs(mo + (qo - mo) * t) < 0.95)) continue;
+      const da = (ma + (c.v > 0.2 ? -1 : 0.3) < 0 ? -long : long) - qa, by = Math.abs(ma) < long - 0.3 ? (mo < 0 ? -1.45 : 1.45) - qo : 0;
+      aside.x += fx * da - fz * by; aside.z += fz * da + fx * by;
+      return m.past = true;                                  // and the way waits for them (stepWalker)
     }
     return false;
   }
@@ -947,10 +968,11 @@ export function makeLife({ ways, pts, cells, rules = null, solid, surfaceAt, gar
         }
       }
       m.v += ((stop ? 0 : m.pace * (m.cross?.go ? 1.12 : 1)) - m.v) * Math.min(1, dt * (stop ? 9 : 5));
-      if (!m.round) m.s += m.v * dt;
+      if (!m.round && !m.past) m.s += m.v * dt;
       advance(m);
     }
     smooth(m, m.s, 1.8, Q);
+    m.past = false;
     if (boxes.length || m.ax || m.az || m.cross?.go || m.among) {
       stepAside(boxes, Q.x, Q.z, m.heading ?? 0, m.v, aside);
       if (!aside.x && !aside.z) pastCar(m, aside);

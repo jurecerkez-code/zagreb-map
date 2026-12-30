@@ -90,13 +90,13 @@ export async function makeStatues({ THREE, uniforms, surfaceAt, yearMax, list, s
       const on = group.visible = wanted && uniforms.uReal.value === 1;
       uniforms.uGoneMore?.value[GONE].set(on ? BOX : -1, -1, -1, -1);
       if (!on) return;
-      const year = uniforms.uYear.value, r = uniforms.uRelief.value;
+      const year = uniforms.uYear.value, film = uniforms.uFilm?.value.x > 0.5, r = uniforms.uRelief.value;
       if (r !== relief) { relief = r; for (const a of all) a.y = NaN; }
       left = (left + 1) % 60;
       all.forEach((a, k) => {
         const { m, x, z, mesh } = a;
         const far = a.tall * 120;
-        mesh.visible = shownAt(m, year, yearMax) && camera.position.distanceTo(eye.set(x, Number.isFinite(a.y) ? a.y : surfaceAt(x, z), z)) < far;
+        mesh.visible = shownAt(m, year, yearMax, film) && camera.position.distanceTo(eye.set(x, Number.isFinite(a.y) ? a.y : surfaceAt(x, z), z)) < far;
         if (!mesh.visible || (Number.isFinite(a.y) && k % 60 !== left)) return;       // the ground comes in tiles: looked at again now and then
         let y = Infinity;
         for (const [dx, dz] of [[0, 0], [0.8, 0], [-0.8, 0], [0, 0.8], [0, -0.8]]) y = Math.min(y, surfaceAt(x + dx, z + dz));

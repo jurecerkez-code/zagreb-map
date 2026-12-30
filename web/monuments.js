@@ -40,10 +40,11 @@ const PEDESTALLED = new Set(['equestrian', 'statue', 'bust', 'column']);
 export const FIGURE_AT = { equestrian: 4.6, statue: 3.3, bust: 1.77, column: 1.6, obelisk: 0.75, fountain: 0, sculpture: 0.25,
   memorial: 0.3, stele: 0.05, cross: 0.2 };
 
-// Shown at `year` (the timeline's upper handle)? Pure, tested by the check script.
-export function shownAt(m, year, yearMax) {
+// Shown at `year` (the timeline's upper handle)? Pure, tested by the check script. dated: the growth film, where one
+// without a year waits for today (web/fall.js).
+export function shownAt(m, year, yearMax, dated = false) {
   if (year >= yearMax) return !(m.removed || []).some(([a, b]) => b >= yearMax);
-  if (m.year && year < m.year) return false;
+  if (m.year ? year < m.year : dated) return false;
   return !(m.removed || []).some(([a, b]) => year >= a && year <= b);
 }
 
@@ -167,7 +168,7 @@ export function makeMonuments(THREE, { list, uniforms, surfaceAt, camera, render
   const mat = new THREE.ShaderMaterial({
     uniforms: { uYear: uniforms.uYear, uReal: uniforms.uReal, uSun: uniforms.uSun, uSunCol: uniforms.uSunCol, uSkyCol: uniforms.uSkyCol,
       uNight: uniforms.uNight, uFog: uniforms.uFog, uFogColor: uniforms.uFogColor,
-      uFogDisplay: uniforms.uFogDisplay,
+      uFogDisplay: uniforms.uFogDisplay, uFilm: uniforms.uFilm ?? { value: new THREE.Vector4() },
       uYearMax: { value: yearMax }, uStone: { value: new THREE.Color() }, uFig: { value: [new THREE.Color(), new THREE.Color(), new THREE.Color()] },
       uWater: { value: new THREE.Color() }, uGold: { value: new THREE.Color() } },
     side: THREE.DoubleSide,
@@ -175,9 +176,10 @@ export function makeMonuments(THREE, { list, uniforms, surfaceAt, camera, render
       attribute float aPart;
       attribute vec4 aSpan;   // from year, hidden from, hidden to, material index (+ 10: the real look has its own model)
       uniform float uYear, uYearMax, uReal;
+      uniform vec4 uFilm;     // x: the growth film runs
       varying vec3 vN; varying float vPart, vMat, vDEye, vY;
       void main() {
-        bool hidden = (aSpan.x > 0.0 && uYear < aSpan.x) || (uYear >= aSpan.y && uYear <= aSpan.z) || (uYear >= uYearMax && aSpan.z >= uYearMax) || (aSpan.w > 9.5 && uReal > 0.5);
+        bool hidden = (aSpan.x > 0.0 ? uYear < aSpan.x : uFilm.x > 0.5 && uYear < uYearMax) || (uYear >= aSpan.y && uYear <= aSpan.z) || (uYear >= uYearMax && aSpan.z >= uYearMax) || (aSpan.w > 9.5 && uReal > 0.5);
         vec4 w = modelMatrix * instanceMatrix * vec4(position, 1.0);
         vN = normalize(mat3(modelMatrix * instanceMatrix) * normal);
         vPart = aPart; vMat = mod(aSpan.w, 10.0); vY = position.y;

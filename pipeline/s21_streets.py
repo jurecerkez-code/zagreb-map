@@ -44,6 +44,7 @@ NARROW = {"service": 2.4, "pedestrian": 2.0}  # metres: no carriageway is drawn 
 LANE = 2.8
 NUDGE = 3.0
 ROOFS = {"roof", "carport", "shelter"}      # Overture's classes for a building=* with no walls
+CLOTH = {92588: "e6d8bd"}                 # the double awning before the houses at the square's north-west corner: seen in the photograph
 AWNING_M2, AWNING_TOP = 160.0, 6.0          # an unmapped thing on a pedestrian street, no larger and no taller, is an awning
 TODAY = 0.2                                 # share of a footprint that today's map still covers with a building
 HALL_M = 30.0                               # a way that runs on longer than this inside is two gates, not a passage
@@ -55,6 +56,7 @@ GONE = {
     13602, 35991, 121544, 148944, 256439, 115953, 148945, 294967, 159280, 122202, 115945, 295499, 14407, 256528, 158772,
     53613, 127909, 13116, 159893, 293867, 295126, 294968, 84794, 126313, 295524, 290276, 84780, 13610, 276294, 227725,
     92758, 52378, 54029, 127908,
+    52098, 52099, 298298,                  # the roofs before the main square's two kiosks: web/furniture.js builds them
 }
 # A deck or a roof on posts over the way: a footbridge, a railway's viaduct, a filling station, a pipe bridge.
 OVERHEAD = {256502, 139868, 52195, 277023, 257409, 217193, 163932, 295488, 168590, 210397, 66823, 67045, 123891, 136946, 148215, 243677}
@@ -517,6 +519,7 @@ def main(argv=None):
     walks = [w for w in ways if w["cls"] == "pedestrian" and len(w["points"]) > 1]
     awning = awnings(all_houses, shapes, tree, today, np.array([shapely.LineString(w["points"][:, [0, 2]].astype(float)) for w in walks], dtype=object), set())
     awning -= airy
+    awning |= {b for b, h in enumerate(all_houses) if h.gid in CLOTH}
 
     # Ways mapped as going under or through the house they cross are not pushed out of it.
     drive = [w for w in ways if w["cls"] in CARS or w["cls"] == "pedestrian"]
@@ -608,10 +611,10 @@ def main(argv=None):
     doc = compact.write_roads2(dst, streets, [np.c_[s["xz"][:, 0], np.zeros(len(s["xz"])), s["xz"][:, 1]] for s in streets],
                                cfg["roads2"]["classes"], metadata={k: cfg["roads2"][k] for k in ("licence", "groups", "network")})
     (dst / "lamps.bin.gz").write_bytes(gzip.compress(lit[~dark].astype("<f4").tobytes(), 9, mtime=0))
-    paint = {b: mean_colour(shapes[b]) for b, k in kinds.items() if k == "open"}
+    paint = {b: CLOTH.get(all_houses[b].gid) or mean_colour(shapes[b]) for b, k in kinds.items() if k == "open"}
     out = {
         "source": "OpenStreetMap contributors, ODbL; Overture Maps 2026-12-16.0; Grad Zagreb, 3D model and orthophoto 2022",
-        "credit": next(a for a in attribution(load_sources()) if a["id"] == "overture"),
+        "credit": [a for a in attribution(load_sources()) if a["id"] in ("overture", "overture_places")],      # the shops' names too (s35_signs)
         "roads2": doc,
         "open": {str(all_houses[b].gid): [int(b in awning), paint[b]] for b, k in sorted(kinds.items()) if k == "open"},
         "gone": sorted(all_houses[b].gid for b in gone),

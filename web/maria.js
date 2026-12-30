@@ -44,7 +44,7 @@ export async function makeColumn({ THREE, uniforms, surfaceAt, invalidate = () =
     group,
     // Once a drawn frame. `px`: how many pixels a metre is tall at a metre from the eye; under four pixels it is no draw.
     step(camera, px, fine = true) {
-      const u = uniforms, s = u.uReal.value === 1 ? standing({ year: COLUMN.year, uYear: u.uYear.value, uRise: u.uRise.value, playing: u.uPlaying.value > 0.5 }) : null;
+      const u = uniforms, s = u.uReal.value === 1 ? standing({ year: COLUMN.year, uYear: u.uYear.value, uRise: u.uRise.value, playing: u.uPlaying.value > 0.5, film: u.uFilm.value }) : null;
       settle();
       middle.y = foot;
       const d = camera.position.distanceTo(middle);

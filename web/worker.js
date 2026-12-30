@@ -52,7 +52,7 @@ function partArea(t, p) {
   return sum;
 }
 // Building b's: its largest part, for the others are towers and storeys that stand on it.
-function footprint(t, b) {
+export function footprint(t, b) {
   let most = 0;
   for (let p = t.partStart[b]; p < t.partStart[b + 1]; p++) most = Math.max(most, partArea(t, p));
   return most;

@@ -1,4 +1,5 @@
-// The growth film in the real look (web/film.js): the city falls into place year by year, on its own screen.
+// The growth film in the real look (web/film.js): from today back to the two hills, then the city falls into place year by
+// year, on its own screen.
 import { test, expect } from '@playwright/test';
 
 const open = async page => {
@@ -20,13 +21,18 @@ test('the film plays in the real look, takes the keyboard, and gives everything 
   await expect(page.locator('.modes')).toBeHidden();
   let s = await state(page);
   expect(s).toMatchObject({ playing: true, real: true });
-  expect(s.now).toBeLessThan(1400);
-  await expect.poll(() => state(page).then(s => s.town), { timeout: 20_000 }).toBe(1);   // the meadows are in
+  await expect.poll(() => state(page).then(s => s.town), { timeout: 30_000 }).toBe(1);   // the meadows are in
+  await expect.poll(() => state(page).then(s => s.now), { timeout: 60_000, intervals: [50] }).toBeLessThan(1400);   // and it has run back
   // the space bar pauses; the slider then moves the year from the keyboard
   await page.keyboard.press('Space');
   await expect.poll(() => state(page).then(s => s.playing)).toBe(false);
   await expect(play).toHaveAttribute('aria-label', "Play the city's growth");
-  await at.evaluate(e => { e.value = '1895'; e.dispatchEvent(new Event('input', { bubbles: true })); });
+  // The line is the film's own time, a thousandth a step.
+  await page.evaluate(async () => {
+    const { paceTime } = await import('/fall.js'), e = document.querySelector('.film-at');
+    e.value = String(Math.ceil(1000 * paceTime(1895)));
+    e.dispatchEvent(new Event('input', { bubbles: true }));
+  });
   await expect(page.locator('.film-year')).toHaveText('1895', { timeout: 20_000 });
   await at.focus();
   await page.keyboard.press('ArrowRight');
@@ -41,12 +47,14 @@ test('the film plays in the real look, takes the keyboard, and gives everything 
   expect(errors).toEqual([]);
 });
 
-test('who asks for less motion sees the years without the falling and the flying', async ({ page }) => {
+test('who asks for less motion sees the years in still pictures, without the falling and the flying', async ({ page }) => {
   test.setTimeout(240_000);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await open(page);
   await expect(page.locator('.film')).toBeVisible();
   const eye = () => page.evaluate(() => window.__dbg.camera.position.toArray().map(Math.round).join());
+  await expect.poll(() => state(page).then(s => s.town), { timeout: 30_000 }).toBe(1);
+  await expect.poll(() => state(page).then(s => s.now), { timeout: 60_000 }).toBeGreaterThan(1201);
   const from = await eye();
   await expect.poll(() => state(page).then(s => s.now), { timeout: 60_000 }).toBeGreaterThan(1210);
   expect(await eye()).toBe(from);

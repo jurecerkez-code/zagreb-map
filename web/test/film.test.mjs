@@ -47,7 +47,7 @@ function filmLifecycle(year = 1976.6, orbitT = 0.31) {
     const { uniforms, config, T0, FROM_REST, camera, controls, calm, filmOrbit, playTime, playYear,
       performance, setHandle, playIcon, playBtn, T, drawHist, clearTimeout, filmNote, queueMicrotask } = env;
     let playing = env.playing, playT0 = env.playT0, playStart = 0, pausedFilmYear = null, pausedFilm = null;
-    let filmOrbitFrame = env.filmOrbitFrame, frameDue = 0, arrivalTimer = null;
+    let filmOrbitFrame = env.filmOrbitFrame, frameDue = 0, arrivalTimer = null, reel = null;      // the colour look's film has no reel
     ${startSource}
     ${stopSource}
     return {

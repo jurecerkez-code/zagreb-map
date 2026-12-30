@@ -3,10 +3,11 @@
 // place is measured, the people are nobody. Pure.
 import { BAN, WELL, RIM, FRONT, SQUARE, onSquare } from './trg.js';
 import { KING, PAVILION, MODEL, FOUNTAINS } from './parks.js';
+import { MASTS, FLAGS, CLOCK } from './lamps.js';
 
 export const MIDDLE = { x: 10, z: 2, r: 90 };
-// What nobody walks through: the ban on his steps and the spring in its pit.
-export const OBSTACLES = [{ x: BAN.x, z: BAN.z, r: 4.7 }, { x: WELL.x, z: WELL.z, r: RIM + 1.4 }];
+// What nobody walks through: the ban on his steps, the spring in its pit, the masts' stone feet and the clock.
+export const OBSTACLES = [{ x: BAN.x, z: BAN.z, r: 4.7 }, { x: WELL.x, z: WELL.z, r: RIM + 1.4 }, ...[...MASTS, ...FLAGS].map(([x, z]) => ({ x, z, r: 0.95 })), { x: CLOCK.x, z: CLOCK.z, r: 1.0 }];
 // And all over town: the king, the pavilion, the bronze model and every monument, by its kind; metres round the middle.
 const GIRTH = { equestrian: 3, fountain: 2.6, obelisk: 1.3, statue: 1.1, stele: 0.8, memorial: 0.8, sculpture: 0.8, bust: 0.6 };
 export const standing = (monuments = []) => [...OBSTACLES, { x: KING.x, z: KING.z, r: 4.7 }, { x: PAVILION.x, z: PAVILION.z, r: 5.4 }, { x: MODEL.x, z: MODEL.z, r: 2.4 },
@@ -31,10 +32,14 @@ export function aim(x, z, goal, out = {}, things = OBSTACLES) {
   let gx = goal.x - x, gz = goal.z - z;
   const far = Math.hypot(gx, gz) || 1e-6;
   gx /= far; gz /= far;
+  let first = null, near = Infinity;                          // the one that comes first on the straight way
   for (const o of things) {
-    const ox = o.x - x, oz = o.z - z, along = ox * gx + oz * gz, d = Math.hypot(ox, oz), r = o.r + 0.6;
+    const ox = o.x - x, oz = o.z - z, along = ox * gx + oz * gz, d = Math.hypot(ox, oz);
     const t = Math.max(0, Math.min(far, along));             // how near the straight way comes to its middle
-    if (along <= 0 || Math.hypot(ox - gx * t, oz - gz * t) >= o.r + 0.3) continue;
+    if (along > 0 && d - o.r < near && Math.hypot(ox - gx * t, oz - gz * t) < o.r + 0.3) { first = o; near = d - o.r; }
+  }
+  if (first) {
+    const ox = first.x - x, oz = first.z - z, d = Math.hypot(ox, oz), r = first.r + 0.6;
     if (d <= r) {                                            // on its edge: walk round it, and out
       const s = ox * gz - oz * gx > 0 ? 1 : -1, tx = -oz / d * s, tz = ox / d * s, out_ = (r - d) * 0.8;
       gx = tx - ox / d * out_; gz = tz - oz / d * out_;
@@ -44,7 +49,6 @@ export function aim(x, z, goal, out = {}, things = OBSTACLES) {
     }
     const l = Math.hypot(gx, gz);
     gx /= l; gz /= l;
-    break;
   }
   out.x = gx; out.z = gz;
   return out;
