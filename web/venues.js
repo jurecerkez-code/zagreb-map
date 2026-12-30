@@ -1,9 +1,11 @@
 // Great buildings the city's 3D model leaves out or flattens, built here in three.js to their real size, each where the
-// City's photograph shows it: the Arena Zagreb, the airport's terminal and the BIOcentar. The real look only. Nothing to download: a building is made the
+// City's photograph shows it: the Arena Zagreb, the airport's terminal, the BIOcentar and the two great malls (web/malls.js). The real look only. Nothing to download: a building is made the
 // first time somebody comes within sight of it. Kinds of surface, one shader for them all: see KIND.
 import { SHADOWMAP_GLSL, REAL_GLSL, STILL_LAYER } from './real.js';
+import { CLIPMAP_GLSL } from './ortho-clipmap.js';
+import { CENTAR, AVENUE, centarMesh, avenueMesh } from './malls.js';
 
-export const KIND = { CONCRETE: 0, SKIN: 1, GLASS: 2, MEMBRANE: 3, METAL: 4, SKYLIGHT: 5, PAINT: 6, LAMP: 7, ROOF: 8 };
+export const KIND = { CONCRETE: 0, SKIN: 1, GLASS: 2, MEMBRANE: 3, METAL: 4, SKYLIGHT: 5, PAINT: 6, LAMP: 7, ROOF: 8, PANEL: 9, PHOTO: 10, PANE: 11 };
 const FAR = 12000;                                                     // metres: drawn until, and made within
 
 // Geometry in metres from the building's own middle, y over its ground.
@@ -190,7 +192,10 @@ export function ringMesh() {
   return m.out();
 }
 
-export const VENUES = [{ name: 'arena', at: ARENA, since: 2008, build: () => arenaMesh() }, { name: 'terminal', at: TERMINAL, since: 2017, build: terminalMesh }, { name: 'biocentar', at: RING, since: 2015, build: ringMesh }];
+export const VENUES = [{ name: 'arena', at: ARENA, since: 2008, build: () => arenaMesh() }, { name: 'terminal', at: TERMINAL, since: 2017, build: terminalMesh }, { name: 'biocentar', at: RING, since: 2015, build: ringMesh },
+  { name: 'centar', at: CENTAR, since: 2010, build: () => centarMesh(mason(), KIND) }, { name: 'avenue', at: AVENUE, since: 2007, build: () => avenueMesh(mason(), KIND) }];
+// The city model's own blocks that go while one of these stands (uGoneMore, from this place on), by their numbers.
+const GONE = 3;
 
 const VERT = /* glsl */`
   in vec4 aNor, aTint;
@@ -211,6 +216,7 @@ const FRAG = /* glsl */`
   uniform float uSnow, uWet, uNight;
   ${SHADOWMAP_GLSL}
   ${REAL_GLSL}
+  ${CLIPMAP_GLSL}
   in vec3 vN, vW, vT;
   in vec2 vUv;
   flat in float vKind;
@@ -223,7 +229,7 @@ const FRAG = /* glsl */`
     vec3 eye = vW - cameraPosition, n = normalize(vN), c = vT, glow = vec3(0.0);
     if (dot(n, eye) > 0.0) n = -n;
     float d = length(eye), gloss = 0.0, near = 1.0 - smoothstep(80.0, 500.0, d);
-    vec2 p = vUv;
+    vec2 p = vUv, gx = dFdx(vW.xz), gy = dFdy(vW.xz);
     if (vKind < 0.5) {
       float stain = n2(vec2(p.x * 0.8 + vW.x * 0.3, p.y * 0.12)) * 0.6 + n2(vec2(p.x * 2.3 + vW.z, p.y * 0.7)) * 0.4;
       c *= vec3(0.66, 0.655, 0.635) * (0.86 + 0.18 * stain);
@@ -256,7 +262,23 @@ const FRAG = /* glsl */`
     else if (vKind < 5.5) { c = mix(vec3(0.05, 0.06, 0.07), vec3(0.30), max(every(p.x + p.y, 1.4, 0.10), every(p.x - p.y, 1.4, 0.10))); gloss = 0.5; glow = vec3(1.0, 0.86, 0.62) * uNight * 0.5; }
     else if (vKind < 6.5) { gloss = 0.07; }
     else if (vKind < 7.5) glow = vec3(1.0, 0.95, 0.85) * uNight * 5.0;
-    else {
+    else if (vKind > 10.5) {
+      // Glass over a hall: panes in white bars, the hall's own light under them.
+      float bars = max(every(p.x, 2.3, 0.16), every(p.y, 1.2, 0.07)), pane = h2(floor(p / vec2(2.3, 1.2)));
+      c = mix(vec3(0.085, 0.125, 0.135) * (0.8 + 0.4 * pane), vec3(0.52, 0.53, 0.53), bars);
+      gloss = 0.30 * (1.0 - bars);
+      glow = vec3(1.0, 0.86, 0.62) * uNight * 0.75 * (1.0 - bars);
+    } else if (vKind > 9.5) {
+      // A flat roof: the City's photograph of it.
+      vec4 ph = uClipOn > 0.5 ? orthoAt(vW.xz, gx, gy) : vec4(0.0);
+      c = mix(c * (0.9 + 0.2 * n2(p * 0.7)), ph.rgb * 0.70, ph.a);
+    } else if (vKind > 8.5) {
+      // Metal panels on a front, their joints, and a little of the sky in them.
+      float seam = max(every(p.x, 3.0, 0.035), every(p.y, 1.2, 0.03));
+      c *= 0.86 + 0.10 * h2(floor(p / vec2(3.0, 1.2))) + 0.06 * n2(p * vec2(0.4, 0.1));
+      c = mix(c, c * 0.45, seam * near);
+      gloss = 0.10;
+    } else {
       // Aluminium in standing seams, brushed by the weather.
       c *= vec3(0.47, 0.475, 0.48) * (0.86 + 0.20 * n2(vec2(p.x * 0.05, p.y * 1.3)));
       c *= 1.0 - 0.30 * every(p.y, 0.62, 0.05) * near - 0.12 * every(p.x, 12.0, 0.08);
@@ -278,6 +300,8 @@ export function makeVenues({ THREE, uniforms, surfaceAt, ready = async () => {},
   const group = new THREE.Group(), made = new Map();
   group.name = 'venues';
   let material = null;
+  // foot: where its heights are counted from, for one whose own ground the City's contours take for its roof.
+  const stands = v => surfaceAt(...(v.at.foot ?? [v.at.x, v.at.z]));
   async function make(v) {
     made.set(v, null);
     material ??= new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, uniforms, vertexShader: VERT, fragmentShader: FRAG, side: THREE.DoubleSide });
@@ -290,7 +314,7 @@ export function makeVenues({ THREE, uniforms, surfaceAt, ready = async () => {},
     g.computeBoundingSphere();
     const mesh = new THREE.Mesh(g, material);
     mesh.name = v.name;
-    mesh.position.set(v.at.x, surfaceAt(v.at.x, v.at.z), v.at.z);
+    mesh.position.set(v.at.x, stands(v), v.at.z);
     mesh.layers.enable(STILL_LAYER);
     await ready(mesh);
     made.set(v, mesh);
@@ -303,15 +327,17 @@ export function makeVenues({ THREE, uniforms, surfaceAt, ready = async () => {},
     step(camera) {
       const on = uniforms.uReal.value === 1, eye = camera.position;
       group.visible = on;
-      if (!on) return;
+      const gone = [];
       for (const v of venues) {
-        const near = Math.hypot(eye.x - v.at.x, eye.z - v.at.z) < FAR && uniforms.uYear.value >= v.since;
+        const near = on && Math.hypot(eye.x - v.at.x, eye.z - v.at.z) < FAR && uniforms.uYear.value >= v.since;
         if (near && !made.has(v)) make(v).catch(e => console.warn(`${v.name} was not built`, e));
         const mesh = made.get(v);
         if (!mesh) continue;
         mesh.visible = near;
-        mesh.position.y = surfaceAt(v.at.x, v.at.z);
+        mesh.position.y = stands(v);
+        if (near) gone.push(...(v.at.gids ?? []));
       }
+      uniforms.uGoneMore?.value.slice(GONE, 7).forEach((q, i) => q.set(...[0, 1, 2, 3].map(k => gone[4 * i + k] ?? -1)));
     },
   };
 }

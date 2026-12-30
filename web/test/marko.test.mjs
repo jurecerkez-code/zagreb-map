@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { gunzipSync } from 'node:zlib';
+import { gunzipSync } from './unpack.mjs';
 import { parseMeshes } from '../trg.js';
 import { joined } from '../cathedral.js';
 import { MARKO, paintRoof } from '../marko.js';

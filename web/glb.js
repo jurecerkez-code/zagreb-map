@@ -16,8 +16,9 @@ export function parseGlb(buffer) {
   const bin = 28 + jsonLength;
   const read = i => {
     const a = json.accessors[i], view = json.bufferViews[a.bufferView], T = TYPE[a.componentType], size = SIZE[a.type];
-    const at = bin + (view.byteOffset ?? 0) + (a.byteOffset ?? 0);
-    return { array: new T(buffer.slice(at, at + a.count * size * T.BYTES_PER_ELEMENT)), size, normalized: !!a.normalized };
+    // step: the numbers from one corner's to the next one's; more than size where the file fills up to four bytes.
+    const at = bin + (view.byteOffset ?? 0) + (a.byteOffset ?? 0), step = (view.byteStride ?? 0) / T.BYTES_PER_ELEMENT || size;
+    return { array: new T(buffer.slice(at, at + a.count * step * T.BYTES_PER_ELEMENT)), size, step, normalized: !!a.normalized };
   };
   const meshes = new Map();
   for (const node of json.nodes ?? []) {

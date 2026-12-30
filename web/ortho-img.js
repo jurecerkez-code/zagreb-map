@@ -30,18 +30,35 @@ export function decodeHDRGrid(doc, bytes) {
   return { w: doc.w, h: doc.h, rgba, xyz, slope, palette: doc.palette };
 }
 
-export async function loadOrthoData(base, config = null, fetchImpl = globalThis.fetch) {
-  const bytes = async name => {
-    const response = await fetchImpl(`${base}${name}`);
-    if (!response.ok) throw new Error(`orthophoto ${response.status}: ${name}`);
-    const raw = await response.arrayBuffer();
-    return name.endsWith('.gz') ? gunzip(raw) : raw;
-  };
+const fetched = async (base, name, fetchImpl) => {
+  const response = await fetchImpl(`${base}${name}`);
+  if (!response.ok) throw new Error(`orthophoto ${response.status}: ${name}`);
+  const raw = await response.arrayBuffer();
+  return name.endsWith('.gz') ? gunzip(raw) : raw;
+};
+export const loadRoofs = async (base, config = null, fetchImpl = globalThis.fetch) =>
+  decodeRGBAHeader(await fetched(base, `roof_rgb.bin${config?.orthoGz === true ? '.gz' : ''}`, fetchImpl));
+
+// A picture's pixels as they are in the file: no colour management, no alpha to multiply by.
+async function pixels(bytes) {
+  const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/webp' }), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+  const { width: w, height: h } = bitmap, canvas = document.createElement('canvas');
+  canvas.width = w; canvas.height = h;
+  const g = canvas.getContext('2d', { willReadFrequently: true });
+  g.drawImage(bitmap, 0, 0);
+  bitmap.close();
+  return { w, h, rgba: new Uint8Array(g.getImageData(0, 0, w, h).data.buffer) };
+}
+
+// roofs: who has the roofs' colours, where they are not all asked for at once.
+export async function loadOrthoData(base, config = null, fetchImpl = globalThis.fetch, roofs = null) {
+  const bytes = name => fetched(base, name, fetchImpl);
   // The version config makes gzip opt-in, so an old city never probes a nonexistent new file.
   const photoName = name => `${name}.bin${config?.orthoGz === true ? '.gz' : ''}`;
-  const roofPromise = bytes(photoName('roof_rgb'));
+  const roofPromise = roofs ? roofs() : loadRoofs(base, config, fetchImpl);
   let ground;
-  if (config?.ground2 === 'ground2.json') {
+  if (config?.groundWebp === true) ground = await pixels(await bytes('ground_rgb.webp'));
+  else if (config?.ground2 === 'ground2.json') {
     const response = await fetchImpl(`${base}ground2.json`);
     if (!response.ok) throw new Error(`orthophoto ground index ${response.status}`);
     const doc = await response.json();
@@ -50,7 +67,7 @@ export async function loadOrthoData(base, config = null, fetchImpl = globalThis.
   } else {
     ground = decodeRGBAHeader(await bytes(photoName('ground_rgb')));
   }
-  return { roof: decodeRGBAHeader(await roofPromise), ground };
+  return { roof: await roofPromise, ground };
 }
 
 export function decodeRGBAHeader(bytes) {

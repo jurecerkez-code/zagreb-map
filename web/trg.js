@@ -112,6 +112,16 @@ const FRAG = /* glsl */`
       c = mix(vec3(0.014, 0.016, 0.018), vec3(0.230, 0.205, 0.165) * (0.75 + 0.35 * sin(dot(vL.xz, vec2(52.0, 47.0)))), step(0.58, drawn) * 0.8);
       gloss = 0.62; tight = 300.0;
       glow = vec3(1.0, 0.66, 0.34) * uNight * step(0.52, h2(vec2(id, 7.0))) * (0.35 + 0.65 * h2(vec2(id, 11.0))) * 0.85;
+    } else if (vKind > 19.5) {
+      // What the statues (blender/statues.py) are cut from besides bronze: pale stone, polished black, aluminium, red paint, rust, a hedge, pink stone.
+      float stain = n2(vec2((vL.x + vL.z) * 2.6, vL.y * 0.7)) * 0.6 + n2(vec2((vL.x - vL.z) * 11.0, vL.y * 3.0)) * 0.4;
+      if (vKind < 20.5) { c = vec3(0.520, 0.490, 0.430) * (0.74 + 0.36 * stain) * mix(1.0, 0.94 + 0.12 * h2(floor((vL.xy + vL.zz * 1.7) * 90.0)), near); gloss = 0.02; }
+      else if (vKind < 21.5) { c = vec3(0.020, 0.020, 0.022) * (0.8 + 0.4 * stain); gloss = 0.16; tight = 240.0; }
+      else if (vKind < 22.5) { c = vec3(0.235, 0.238, 0.242) * (0.70 + 0.45 * stain); gloss = 0.22; tight = 22.0; metal = 1.0; }
+      else if (vKind < 23.5) { c = vec3(0.480, 0.022, 0.018) * (0.88 + 0.16 * stain); gloss = 0.10; tight = 60.0; }
+      else if (vKind < 24.5) { c = mix(vec3(0.060, 0.026, 0.016), vec3(0.150, 0.060, 0.030), stain); gloss = 0.03; }
+      else if (vKind > 25.5) { c = vec3(0.400, 0.235, 0.190) * (0.70 + 0.42 * stain); gloss = 0.02; }
+      else { c = mix(vec3(0.050, 0.022, 0.014), vec3(0.165, 0.085, 0.045), h2(floor(vL.xz * 22.0) + floor(vL.y * 22.0)) * 0.6 + 0.4 * n2(vL.xz * 5.0)) * (0.55 + 0.45 * smoothstep(-0.1, 0.5, vL.y)); }     // barberry
     } else if (vKind > 15.5) {
       // Their plaster, stone, tiles and slates.
       float along = vL.x * 0.9 + vL.z * 1.1, stain = n2(vec2(along * 1.3, vL.y * 0.22)) * 0.55 + n2(vec2(along * 4.7, vL.y * 0.8)) * 0.30 + n2(vL.xz * 0.35 + vL.y * 0.2) * 0.15;
@@ -167,7 +177,7 @@ const FRAG = /* glsl */`
     } else if (vKind < 0.5) {
       // Bronze gone dark in the weather: green where the rain stands, rubbed to a shine where it runs.
       float run = n2(vec2(vW.x * 5.0 + vW.z * 5.0, vW.y * 1.3)), stand = smoothstep(0.15, 0.9, n.y) * smoothstep(0.35, 0.75, n2(vW.xz * 2.3 + vW.y));
-      c = mix(vec3(0.030, 0.036, 0.031), vec3(0.052, 0.050, 0.038), run);
+      c = mix(vec3(0.046, 0.050, 0.044), vec3(0.086, 0.080, 0.064), run);
       c = mix(c, vec3(0.085, 0.118, 0.098), 0.45 * stand + 0.12 * smoothstep(0.55, 0.85, run));
       gloss = 0.13 + 0.12 * run; tight = 14.0; metal = 0.6;
     } else if (vKind < 1.5) {

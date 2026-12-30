@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { gunzipSync } from 'node:zlib';
+import { gunzipSync } from './unpack.mjs';
 import * as THREE from '../vendor/three.module.js';
 import { STANDS, MASTS, MAST_M, MIDDLE, PICTURE, PITCH, BOWL, BOXES, boxesOf, standsMesh, mastsMesh, floorMesh, seatsOf, seatForm, inside, makeStadium } from '../stadium.js';
 

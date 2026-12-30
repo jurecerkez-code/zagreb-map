@@ -19,6 +19,7 @@ import struct
 import numpy as np
 import shapely
 
+from . import dense
 from .s21_streets import DATA, houses
 
 SCALE = 500                                # one metre of bronze is so many of city
@@ -142,7 +143,7 @@ def build() -> tuple[bytes, dict]:
         gx, gz = np.meshgrid(np.clip(xs, 0, tall.shape[1] - 1), np.clip(zs, 0, tall.shape[0] - 1))
         inside = shapely.contains_xy(shape, gx * step + x0, gz * step + z0)
         tall[gz[inside], gx[inside]] = np.maximum(tall[gz[inside], gx[inside]], h.top * TALLER)
-    trees = np.frombuffer((DATA / cur["version"] / "veg_trees.bin").read_bytes(), "<f4").reshape(-1, 3)[:, [0, 2]].astype(float)
+    trees = np.frombuffer(dense.read(DATA / cur["version"] / "veg_trees.bin"), "<f4").reshape(-1, 3)[:, [0, 2]].astype(float)
     r = np.frombuffer(gzip.decompress((DATA / cur["streets_version"] / "trees.bin.gz").read_bytes()), "u1") / 10
     at = np.flatnonzero((trees[:, 0] > x0 + 6) & (trees[:, 0] < x1 - 6) & (trees[:, 1] > z0 + 6) & (trees[:, 1] < z1 - 6) & (r >= 2.4))
     for i in at[spread(trees[at], r[at], APART)]:

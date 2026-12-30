@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { gunzipSync } from 'node:zlib';
+import { gunzipSync } from './unpack.mjs';
 import { parseMeshes } from '../trg.js';
 import { CATHEDRAL, hands, joined, standing } from '../cathedral.js';
 import { COLUMN } from '../maria.js';

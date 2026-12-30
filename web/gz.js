@@ -3,10 +3,15 @@
 // (Safari before 16.4). A file the server or browser already unpacked passes through unchanged.
 
 import { steady } from './net.js';
+import { undense } from './dense.js';
 
 export const decoder = () => (typeof DecompressionStream === 'function' ? 'native' : 'fflate');
 
-export async function gunzip(buf) {
+// Unpacked, and as it was before pipeline/dense.py put its numbers in columns.
+export const gunzip = async buf => undense(await inflated(buf));
+
+// Only unpacked: a pack is many tiles, each dense by itself, and the workers undo each (web/worker.js).
+export async function inflated(buf) {
   const u8 = new Uint8Array(buf);
   if (u8.length < 2 || u8[0] !== 0x1f || u8[1] !== 0x8b) return buf;
   if (decoder() === 'native') {

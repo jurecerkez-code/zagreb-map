@@ -6,6 +6,8 @@ import struct
 
 import numpy as np
 
+from . import dense
+
 MAGIC = 0x31484648  # 'HFH1' read as a little-endian u32
 MAGIC2 = 0x32484648  # 'HFH2': v1 plus each building's own roof triangles (issue #32)
 HEADER = struct.Struct("<5I2f")  # magic, nB, nP, nR, nV, originX, originZ (28 bytes)
@@ -13,6 +15,8 @@ HEADER = struct.Struct("<5I2f")  # magic, nB, nP, nR, nV, originX, originZ (28 b
 
 def parse(buf: bytes | memoryview, offset: int = 0) -> dict:
     """Decode one tile starting at `offset`. Arrays are read-only views into `buf`."""
+    if bytes(buf[offset:offset + 4]) == dense.MAGIC:
+        buf, offset = dense.undense(bytes(buf[offset:])), 0
     magic, nB, nP, nR, nV, ox, oz = HEADER.unpack_from(buf, offset)
     if magic not in (MAGIC, MAGIC2):
         raise ValueError(f"bad tile magic {magic:#010x} at offset {offset}")

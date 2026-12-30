@@ -1,6 +1,7 @@
 // Turns one binary tile into an extruded mesh. Positions stay in decimetres from the tile origin.
 import { ShapeUtils, Vector2 } from './vendor/three.core.js';
 import { parse, ATTR_FLOATS } from './tile.js';
+import { undense } from './dense.js';
 import { AWNING, CANOPY, Extra, notchOf, cutWall, mouthsOf, passages, openRoof, readStreets } from './openings.js';
 import { graded } from './graded.js';
 
@@ -773,7 +774,7 @@ export function openSquares(t) {
 let known = null;
 self.onmessage = ({ data: { buf, id, streets } }) => {
   if (streets) { known = readStreets(streets); return; }       // comes once, before the first tile
-  const m = build(openSquares(parse(buf)), known);
+  const m = build(openSquares(parse(undense(buf))), known);
   // Only what is used leaves here, in numbers no wider than they need to be: four hundred tiles stay in the phone's memory.
   const narrow = m.bld.length < 65535 ? Uint16Array : Uint32Array, tight = a => (a.byteLength < a.buffer.byteLength ? a.slice() : a);
   m.pos = tight(m.pos); m.bld = tight(m.bld); m.wall = tight(m.wall);

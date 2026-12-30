@@ -97,3 +97,11 @@ def test_the_ground_runs_through_the_feet_of_a_slope():
     inner = (x > 200) & (x < 950) & (z > 200) & (z < 950)
     off = np.abs(h - (0.25 * x + 5.0))[inner]
     assert np.percentile(off, 95) < 0.3 and off.max() < 1.5                            # thirty metres up, and it hardly pulls
+
+def test_a_storey_on_a_roof_is_not_the_ground():
+    def box(x, z, w, d):
+        return np.array([[x, z], [x + w, z], [x + w, z + d], [x, z + d], [x, z]], float)
+
+    hall, storey = (1, 13.6, 21.2, box(0, 0, 100, 100)), (2, 32.3, 23.0, box(10, 10, 30, 30))
+    uphill, beside = (3, 20.0, 9.0, box(100, 0, 30, 30)), (4, 32.3, 10.0, box(300, 0, 30, 30))
+    assert g.on_ground([hall, storey, uphill, beside]).tolist() == [True, False, True, True]

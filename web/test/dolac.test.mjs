@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { gunzipSync } from 'node:zlib';
+import { tileBytes } from './unpack.mjs';
 import { SQUARE, TERRACE, GROUND, stalls, within } from '../dolac.js';
 
 globalThis.self ??= {};
@@ -12,11 +12,9 @@ const { parse } = await import('../tile.js');
 const DATA = new URL(`../data/${JSON.parse(readFileSync(new URL('../data/current.json', import.meta.url))).version}/`, import.meta.url);
 const DOLAC = 89781;
 function tileOf(gid) {
-  const config = JSON.parse(readFileSync(new URL('zagreb.json', DATA))), packs = new Map();
+  const config = JSON.parse(readFileSync(new URL('zagreb.json', DATA)));
   for (const t of config.tiles) {
-    const name = typeof t.pack === 'number' ? config.packs[t.pack].file ?? config.packs[t.pack] : t.pack;
-    if (!packs.has(name)) packs.set(name, gunzipSync(readFileSync(new URL(name, DATA))));
-    const p = packs.get(name), at = p.byteOffset + t.offset, parsed = parse(p.buffer.slice(at, at + t.length)), b = parsed.gid.indexOf(gid);
+    const parsed = parse(tileBytes(DATA, t)), b = parsed.gid.indexOf(gid);
     if (b >= 0) return [parsed, b];
   }
   throw new Error('no such building');

@@ -28,6 +28,7 @@ export const SEASONS = [
   { key: 'summer', months: [6, 7, 8], tint: [1.00, 1.00, 1.00], bare: 0 },
   { key: 'autumn', months: [9, 10, 11], tint: [1.10, 1.00, 0.86], bare: 0.10 },
 ];
+export const PHOTO_MONTH = 7;     // the City's photograph shows every tree in leaf: those on the map match the ground they stand on
 export const seasonOf = month => SEASONS.find(s => s.months.includes(Number(month))) || SEASONS[2];
 // How much the crowns lean at the top in a full wind (fraction of the canopy's own width): a few tenths of a metre,
 // enough to read as moving leaves at 400 m and nothing at 20 km.
@@ -75,7 +76,7 @@ export async function loadVegetationData(base, config = null, ground = null) {
   }
   const compact = meta.format === VEG2_FORMAT;
   if (compact && !['veg0.bin', 'veg2.bin.gz'].includes(meta.file)) throw new Error('veg2: bad sibling file');
-  const treeName = compact ? meta.file : 'veg_trees.bin';
+  const treeName = compact ? meta.file : `veg_trees.bin${config?.treesGz === true ? '.gz' : ''}`;
   const [treeBuf, maskBuf] = await Promise.all([
     steady(`${base}${treeName}`).then(r => {
       if (!r.ok) throw new Error(`vegetation ${r.status}`);
@@ -453,9 +454,9 @@ export async function makeVeg({ THREE, renderer = null, base, scene, uniforms, o
     },
     get on() { return show; },
     retheme,
-    // #33: the season, from the month the visitor arrives in (or ?month=): a hue shift on the crowns and, in winter, a
+    // #33: the season of a month (the photograph's, or ?month=): a hue shift on the crowns and, in winter, a
     // thinner canopy. The look's own colour is untouched, so the seasons cannot fight the theme.
-    setSeason(month = new Date().getMonth() + 1) {
+    setSeason(month = PHOTO_MONTH) {
       const s = seasonOf(month);
       season = s;
       dressTrees();
@@ -469,7 +470,7 @@ export async function makeVeg({ THREE, renderer = null, base, scene, uniforms, o
       const n = v === undefined || v === null ? WIND : Number(v);
       wind = treeMat.uniforms.uWind.value = Math.max(0, Math.min(1, Number.isFinite(n) ? n : WIND));
     },
-    get season() { return seasonOf(new Date().getMonth() + 1).key; },
+    get season() { return season.key; },
     // The trees and the green cover are unlit: at night they are darkened by hand, or they would glow.
     setNight(v, look) {
       nightOn = !!v;
@@ -512,6 +513,7 @@ export async function makeVeg({ THREE, renderer = null, base, scene, uniforms, o
     get cable() { return cable; },
     gardens(from) { canopy?.gardens(from); },
     bare(on) { canopy?.bare(on); },
+    replant() { canopy?.again(); },
     // A cell of the mask is 16 m wide: a flower bed on a paved square paints a lawn over it. paved(x, z) says where not.
     pave(paved, { x, z, r }) {
       const cells_ = v => Math.round(v / m.cell);

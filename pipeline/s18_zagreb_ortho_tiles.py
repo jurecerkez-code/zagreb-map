@@ -9,11 +9,11 @@ the City's server for nothing.
 
 Three pictures, each wider and coarser than the last:
   the centre   5 x 4 km at 25 cm, every roof put back over its house and the shadows lifted (pipeline/true_ortho.py)
-  the trams    19 x 13 km at 1 m, as photographed, in the same tones
+  the trams    19 x 13 km at 1 m, and at 50 cm where a line runs or a landmark stands, the roofs put back too
   the city     all of it at 4 m
 
 Output: web/data/ortho/index.json and <level>/<tx>_<tz>.avif, 512 px each; tile (0, 0) has its north-west corner at the
-map's origin. web/ortho-clipmap.js reads them. Some 74 MB, in git beside the map
+map's origin. web/ortho-clipmap.js reads them. Some 96 MB, in git beside the map
 (git add -f: web/data is ignored); scripts/ortho_on.py names them in data/current.json.
 """
 import argparse
@@ -37,10 +37,15 @@ WMS = ("https://geoportal.zagreb.hr/Public/Ortofoto2022_Public/MapServer/WMSServ
 PAUSE = 0.4                                # seconds between two requests: it is the City's server
 TILE = 512
 CENTRE, TRAMS, CITY = (-2, -2, 3, 2), (-9, -6, 10, 7), (-4, -5, 5, 6)      # blocks x0, z0, x1, z1: of 1024, 1024 and 4096 m
-# Single blocks that people come close to beyond the centre, as sharp as it but as the camera took them: Maksimir with its stadium
-# and zoo, the campus and the driving ground at Borongaj, the Arena, Mladost on the Sava. And, half as sharp, the airport with the driving ground beside it.
+# Single blocks that people come close to beyond the centre, as sharp as it: Maksimir with its stadium and zoo, the campus and
+# the driving ground at Borongaj, the Arena, Mladost on the Sava. And, half as sharp, the airport with the driving ground beside
+# it, as the camera took it: the tiles of the towns round the city stand in no roof model.
 PLACES = [(3, -1), (3, -2), (5, 0), (-3, 4), (-4, 3)]
 AIRPORT, ROUND = (5, 6, 8, 10), (3, 7, 10, 12)                              # its blocks, and the country round it at 1 m
+# Half as sharp as the centre: every block a tram runs through, by rows from north to south, and the landmarks away from the rails.
+SHARP = [(x, z) for z, xs in {-6: (-1, 0), -5: (-1,), -4: (-1,), -3: (-1, 0, 5), -2: (3, 4, 5, 6), -1: (-4, -3, 3, 4), 0: (-9, -3, 3, 4),
+                              1: (-8, -7, -5, -4, -3, 3, 5), 2: (-7, -6, -5, -4, -3, -2, -1, 0, 1, 2, 4), 3: (-5, -4, -2, -1, 0, 1),
+                              4: (-3, -2, -1, 0, 1, 2), 5: (2,)}.items() for x in xs]
 LEVELS = {"q": (0.25, 50), "h": (0.5, 46), "1": (1, 38), "4": (4, 40), "s": (16, 44)}     # name: metres a pixel, AVIF quality
 
 
@@ -76,15 +81,16 @@ def fetched(p: Path, url: str) -> Path:
 
 
 def photo(bx: int, bz: int) -> np.ndarray:
-    """A block of the centre with its margin, from the squares round it that are there."""
-    k, m = 4096, true.MARGIN
+    """A block with its margin, from the squares round it that are there."""
+    k, m = round(1024 / true.RES), true.MARGIN
     out = np.zeros((true.SIDE, true.SIDE, 3), np.uint8)
     for dz in (-1, 0, 1):
         for dx in (-1, 0, 1):
-            p = RAW / f"1024_{k}_{bx + dx}_{bz + dz}.jpg"
-            if not p.exists():
+            p = next((q for n in (k, 4096) if (q := RAW / f"1024_{n}_{bx + dx}_{bz + dz}.jpg").exists()), None)
+            if p is None:
                 continue
-            a = np.asarray(Image.open(p).convert("RGB"))
+            a = Image.open(p).convert("RGB")
+            a = np.asarray(a if a.width == k else a.resize((k, k), Image.Resampling.BOX))
             x, z = dx * k + m, dz * k + m
             x0, z0, x1, z1 = max(0, x), max(0, z), min(true.SIDE, x + k), min(true.SIDE, z + k)
             out[z0:z1, x0:x1] = a[z0 - z:z1 - z, x0 - x:x1 - x]
@@ -119,14 +125,18 @@ def centre(job) -> list[tuple]:
 
 
 def trams(job) -> list[tuple]:
+    bx, bz, version, out = job
+    true.at(0.5)
+    high, gid = true.roofs(version, bx, bz)
+    pic = photo(bx, bz)
+    a = true.rectify(pic, high, gid, true.cameras(true.edges(pic, high, gid), bx, bz), bx, bz)
+    np.save(RAW / f"true_{bx}_{bz}.npy", shrunk(a, 8))
+    return cut(shrunk(a, 2), "1", bx, bz, out) + (cut(a, "h", bx, bz, out) if (bx, bz) in SHARP else [])
+
+
+def round_(job) -> list[tuple]:
     bx, bz, _, out = job
     return cut(true.tone(true.linear(np.asarray(Image.open(source(bx, bz, 1024, 1024)).convert("RGB")))), "1", bx, bz, out)
-
-
-def place(job) -> list[tuple]:
-    bx, bz, _, out = job
-    a = true.tone(true.linear(np.asarray(Image.open(source(bx, bz, 1024, 4096)).convert("RGB"))))
-    return cut(a, "q", bx, bz, out) + cut(shrunk(a, 2), "h", bx, bz, out)
 
 
 def airport(job) -> list[tuple]:
@@ -170,24 +180,27 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="s18_zagreb_ortho_tiles")
     ap.add_argument("--out", type=Path, default=WEB / "ortho")
     ap.add_argument("--only", help="bx,bz: one block of the centre, to look at")
-    ap.add_argument("--more", action="store_true", help="the centre, the trams and the city are cut: only the places and the airport")
+    ap.add_argument("--more", action="store_true", help="the 5 x 4 km of the centre are cut already: all but them")
     args = ap.parse_args(argv)
     version = WEB / json.loads((WEB / "current.json").read_text())["version"]
-    core = [tuple(int(v) for v in args.only.split(","))] if args.only else blocks(CENTRE)
-    wide = [] if args.only else [b for b in blocks(TRAMS) if b not in core]
+    core = [tuple(int(v) for v in args.only.split(","))] if args.only else blocks(CENTRE) + PLACES
+    core = PLACES if args.more else core
+    wide = [] if args.only else [b for b in blocks(TRAMS) if b not in blocks(CENTRE) + PLACES]
+    beyond = [b for b in blocks(ROUND) if b not in blocks(TRAMS)]
     city_ = [] if args.only else blocks(CITY)
     # work, its squares, their metres and pixels, and how many at once: a block of the centre takes some 4 GB while it is
     # worked on, and a process that ends gives all of it back
-    jobs = [] if args.more else [(centre, core, 1024, 4096, 2), (trams, wide, 1024, 1024, 4), (whole, city_, 4096, 1024, 4)]
+    jobs = [(centre, core, 1024, 4096, 2), (trams, wide, 1024, 2048, 4), (whole, city_, 4096, 1024, 4)]
     if not args.only:
-        jobs += [(place, PLACES, 1024, 4096, 2), (airport, blocks(AIRPORT), 1024, 2048, 3), (trams, blocks(ROUND), 1024, 1024, 4)]
+        jobs += [(airport, [b for b in blocks(AIRPORT) if b not in blocks(TRAMS)], 1024, 2048, 3), (round_, beyond, 1024, 1024, 4)]
     for _, squares, metres, px, _ in jobs:
         for b in squares:
             source(*b, metres, px)
     done = []
     if args.more:
-        old = json.loads((args.out / "index.json").read_text())
-        done = [(lv["dir"], x, z, (args.out / lv["dir"] / f"{x}_{z}.avif").stat().st_size) for lv in old["levels"] for x, z in lv["tiles"]]
+        have = [(name, round(1024 / res / TILE)) for name, (res, _) in LEVELS.items() if res <= 1]
+        done = [(d, bx * n + x, bz * n + z, (args.out / d / f"{bx * n + x}_{bz * n + z}.avif").stat().st_size)
+                for d, n in have for bx, bz in blocks(CENTRE) for z in range(n) for x in range(n)]
     for work, squares, _, _, hands in jobs:
         with ProcessPoolExecutor(hands, mp_context=get_context("spawn"), max_tasks_per_child=1 if work is centre else None) as ex:
             for tiles in ex.map(work, [(*b, version, args.out) for b in squares]):
@@ -197,7 +210,7 @@ def main(argv=None) -> int:
         x0, z0, x1, z1 = (v // 2 for v in CITY)
         done += [t for z in range(z0, z1 + 1) for x in range(x0, x1 + 1) for t in far((x, z, version, args.out))]
     done = list({t[:3]: t for t in done}.values())
-    x0, z0, x1, z1 = (v * 1024 for v in CENTRE)
+    x0, z0, x1, z1 = (v * 1024 for v in TRAMS)
     index = {"format": "zagreb-ortho-tiles", "tilePx": TILE, "ext": "avif", "true": [x0, z0, x1, z1],
              "credit": "Ortofoto 2022, Grad Zagreb", "origin": list(city.ORIGIN), "crs": city.CRS,
              "levels": [{"dir": name, "res": res, "bytes": sum(t[3] for t in done if t[0] == name),

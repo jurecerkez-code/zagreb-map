@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { gunzipSync } from 'node:zlib';
+import { gunzipSync } from './unpack.mjs';
 import { ShapeUtils, Vector2 } from '../vendor/three.core.js';
 import { parseSquares, areaPieces } from '../carpet.js';
 
