@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { gunzipSync } from 'node:zlib';
+import { gunzipSync } from './unpack.mjs';
 import { parseTrams, makeNet, matchLive, tramNow, tramsDataPath } from '../trams.js';
 
 const at = f => new URL(`../${f}`, import.meta.url), dir = tramsDataPath(JSON.parse(readFileSync(at('data/current.json'), 'utf8')));

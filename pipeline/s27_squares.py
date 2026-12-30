@@ -23,6 +23,7 @@ import struct
 import numpy as np
 import shapely
 
+from . import dense
 from .s21_streets import DATA, OVERTURE, PHOTO, houses, local
 from .s25_trees import FULL, MOST, ROUGH, box_mean
 from .s25_trees import GREEN as GREEN_BY
@@ -115,7 +116,7 @@ def crowns_near(current: dict, folder, lanes: list, squares):
     cell, x0, z0 = int(meta["cell"]), meta["x0"], meta["z0"]
     i0, j0 = (max(0, int(np.ceil((-REACH - v) / cell))) for v in (x0, z0))
     n = 2 * REACH // cell
-    trees = np.frombuffer((DATA / current["version"] / "veg_trees.bin").read_bytes(), "<f4").reshape(-1, 3)[:, [0, 2]].astype(float)
+    trees = np.frombuffer(dense.read(DATA / current["version"] / "veg_trees.bin"), "<f4").reshape(-1, 3)[:, [0, 2]].astype(float)
     radius = np.frombuffer(gzip.decompress((folder / "trees.bin.gz").read_bytes()), "u1") / 10
     walls = [p for p in shapely.get_parts([h.shape for h in houses(DATA / current["version"]) if h.top > 3]) if p.geom_type == "Polygon"]
     tree, lane_tree = shapely.STRtree(walls), shapely.STRtree(lanes)

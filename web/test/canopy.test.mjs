@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { gunzipSync } from 'node:zlib';
+import { gunzipSync } from './unpack.mjs';
 import { woodCells, gardenShare, streetCells, parseCrowns, GARDEN } from '../canopy.js';
 import { crownScales, scaleOf, TALL } from '../veg.js';
 

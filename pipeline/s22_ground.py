@@ -10,6 +10,7 @@ stay as they were, and so does the ground beside them.
 
     uv run python -m pipeline.s21_streets --src v20261110-roofs2 --dst v20261227-streets
     uv run python -m pipeline.s22_ground --src v20261110-roofs2 --dst v20261227-streets
+    uv run python -m pipeline.s22_ground --src v20261231-dense --dst v20261231-first --mend
 """
 from __future__ import annotations
 
@@ -23,6 +24,7 @@ import shapely
 from scipy import sparse
 from scipy.ndimage import binary_dilation, map_coordinates, minimum_filter, uniform_filter
 from scipy.sparse.linalg import LinearOperator, cg
+from scipy.spatial import cKDTree
 
 from . import city, terrain
 from .s21_streets import DATA, outline
@@ -32,6 +34,8 @@ from .zagreb_city import dem_sampler
 DEM = Path("data/raw/dem")
 STIFF, TIE = 0.005, 2e-4                 # how much the shape between the houses counts against a foot; a pull to it far from any
 SHARP = 0.8                             # metres: a foot further off than this weighs less and less
+STOREY = 3.0                            # metres: a foot this far over the one below it may be on that one's roof
+REACH = 200                             # metres round such a foot in which --mend draws the ground anew
 LEVELS = (4, 2, 1)                      # the grid, coarse to fine
 
 
@@ -50,6 +54,18 @@ def feet(version: Path):
                 continue
             out.append((int(tile["gid"][b]), float(tile["ground"][b]) / 10, max(float(h) for h, _ in own), shapely.get_coordinates(shape)))
     return out
+
+
+def on_ground(houses) -> np.ndarray:
+    """Which of them stand on the ground: not a part whose foot is the roof of another one that spreads under it (Avenue
+    Mall's upper storeys lifted the ground there by twenty metres)."""
+    shapes = np.array([shapely.make_valid(shapely.Polygon(c)) if len(c) > 3 else shapely.Point(c[0]) for *_, c in houses], dtype=object)
+    foot, top = np.array([f for _, f, *_ in houses]), np.array([f + h for _, f, h, _ in houses])
+    i, j = shapely.STRtree(shapes).query(shapes, predicate="intersects")
+    k = (foot[i] > foot[j] + STOREY) & (top[j] > foot[i] - STOREY)
+    i, j = i[k], j[k]
+    under = np.bincount(i, shapely.area(shapely.intersection(shapes[i], shapes[j])), len(houses))
+    return under < 0.4 * np.maximum(shapely.area(shapes), 1e-6)
 
 
 def weights(grid, x, z, step=1):
@@ -130,9 +146,10 @@ def main(argv=None):
     ap.add_argument("--check", action="store_true", help="leave every tenth house out and say how well the ground meets it")
     ap.add_argument("--stiff", type=float, nargs="+", default=[STIFF], help="the stiffnesses to check")
     ap.add_argument("--cell", type=float, help="check with nodes this far apart")
+    ap.add_argument("--mend", action="store_true", help="only where a storey on a roof was taken for a house on the ground: the rest of dst's terrain stays")
     args = ap.parse_args(argv)
     src, dst = DATA / args.src, DATA / args.dst
-    old = terrain.unpack(gzip.decompress((src / "terrain.bin.gz").read_bytes()))
+    old = terrain.unpack(gzip.decompress(((dst if args.mend else src) / "terrain.bin.gz").read_bytes()))
     grid, before = old["grid"], old["h"].astype(np.float32)
     if args.check and args.cell:
         whole = terrain.Grid(grid.x0, grid.z0, args.cell, int((grid.nx - 1) * grid.cell / args.cell) + 1, int((grid.nz - 1) * grid.cell / args.cell) + 1)
@@ -162,7 +179,15 @@ def main(argv=None):
             h, _ = fit(grid, base, houses, keep=~out, rounds=3, stiff=stiff)
             report(f"left out, stiffness {stiff}", h, out)
         return
-    h, _ = fit(grid, base, houses)
+    down = on_ground(houses)
+    print(f"{(~down).sum():,} parts stand on another one's roof")
+    h, _ = fit(grid, base, houses, keep=down)
+    if args.mend:
+        high = np.array([c.mean(0) for (*_, c), d in zip(houses, down, strict=True) if not d])
+        far, _ = cKDTree(high).query(np.c_[nx.ravel(), nz.ravel()], distance_upper_bound=REACH)
+        near = np.isfinite(far).reshape(before.shape) & (h < before - 0.5)
+        print(f"{near.sum():,} nodes sink, by up to {np.max(before - h, where=near, initial=0):.1f} m")
+        h = np.where(near, h, before)
     wet = wet_nodes(old["cls"])
     h = np.where(wet, before, np.maximum(h, city.TERRAIN["water_z"] + city.TERRAIN["ground_min"]))
     report("after", h)

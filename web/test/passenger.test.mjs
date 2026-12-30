@@ -42,9 +42,10 @@ test('from a seat one sees that one sits in a tram: the roof, the car ahead and 
 });
 
 test('the seats ahead stay empty, and no others', () => {
-  assert.equal(freeFor('right').length, 3);
+  assert.equal(freeFor('right').length, 5);                        // one's own, and the two pairs ahead
   assert.ok(freeFor('right').includes(seatOf('right')) && !freeFor('right').includes(seatOf('left')));
-  assert.deepEqual(freeFor('aisle'), []);
+  assert.ok(freeFor('aisle').length > 0 && freeFor('aisle').every(i => !freeFor('right').includes(i)));
+  assert.deepEqual(freeFor('outside'), []);
 });
 
 test('the axes are square and the sight line is a unit, whatever the head does', () => {

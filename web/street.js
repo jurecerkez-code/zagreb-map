@@ -89,7 +89,9 @@ export function atStrap({ s, x, y }, turn, grip, size = 1) {
 export const SEAT_TOP = 0.86, FLOOR = 0.35;
 
 export async function makeStreet({ THREE, renderer, scene, uniforms, surfaceAt, ways, pts, rules = null, trams, before, after, how, small = false, models = 'models/', hour = () => 15, raised = () => 0, things }) {
-  const [folk, garage] = await Promise.all([loadPeople(models), loadCars(models)]);
+  const winter = uniforms.uSnow?.value > 0;      // it snows as the street opens: coats and scarves, not T-shirts
+  const [folk, garage] = await Promise.all([loadPeople(models, winter), loadCars(models)]);
+  const wear = (seed, who) => dress(seed, folk.people[who].old, winter);
   const crowd = makeCrowd({ THREE, uniforms, data: folk, caps: small ? [10, 60, 260] : [20, 120, 520], cast: 130, layer: MOVER_LAYER });
   const fleet = makeFleet({ THREE, uniforms, data: garage, caps: small ? [7, 30, 240] : [12, 60, 440], cast: 170, layer: MOVER_LAYER });
   const group = new THREE.Group();
@@ -116,7 +118,7 @@ export async function makeStreet({ THREE, renderer, scene, uniforms, surfaceAt, 
   // Whether nobody would see somebody appear at (x, z): further off than `far`, or out of the picture.
   const hidden = (x, z, far) => { const d = Math.hypot(x - eye.position.x, z - eye.position.z); ball.center.set(x, surfaceAt(x, z) + 1, z); ball.radius = 3; return d > far || !seen.intersectsSphere(ball); };
   const life = makeLife({ ways, pts, cells: indexWays(ways, pts), rules, solid, surfaceAt, garage: garage.cars, folk: folk.people.length,
-    stride: crowd.strideOf, clips: Object.fromEntries(Object.entries(CLIPS).map(([k, c]) => [k, c.s])), dress, paintOf, trams, hidden, things, hour, small });
+    stride: crowd.strideOf, clips: Object.fromEntries(Object.entries(CLIPS).map(([k, c]) => [k, c.s])), dress: wear, paintOf, trams, hidden, things, hour, small });
   const { cars, people } = life;
 
   // ---- the wires over the tracks, once the houses they are tied to are known
@@ -176,11 +178,11 @@ export async function makeStreet({ THREE, renderer, scene, uniforms, surfaceAt, 
     if (c) return c;
     const full = 0.34 + 0.34 * hash(trip, 1);
     c = [];
-    SEATS.forEach((s, i) => { if (hash(trip, i + 10) < full) { const who = Math.floor(hash(trip, i + 90) * folk.people.length); c.push({ seat: i, s, who, clip: hash(trip, i + 170) < 0.42 ? 'sitPhone' : 'sit', phase: hash(trip, i + 250), look: dress(trip * 31 + i, who) }); } });
+    SEATS.forEach((s, i) => { if (hash(trip, i + 10) < full) { const who = Math.floor(hash(trip, i + 90) * folk.people.length); c.push({ seat: i, s, who, clip: hash(trip, i + 170) < 0.42 ? 'sitPhone' : 'sit', phase: hash(trip, i + 250), look: wear(trip * 31 + i, who) }); } });
     const taken = new Set();
     STANDS.forEach((s, i) => {
       if (hash(trip, i + 330) >= full * 0.9) return;
-      const who = Math.floor(hash(trip, i + 360) * folk.people.length), look = dress(trip * 37 + i, who), holds = hash(trip, i + 390) < 0.7;
+      const who = Math.floor(hash(trip, i + 360) * folk.people.length), look = wear(trip * 37 + i, who), holds = hash(trip, i + 390) < 0.7;
       const at = holds ? atStrap(s, (hash(trip, i + 450) - 0.5) * 1.1, grips[who] ??= gripOf(folk.people[who].joints, folk.parents), look.size) : s;
       const key = `${at.s},${Math.round(at.x)},${at.y > 0}`;
       if (taken.has(key)) return;                             // two do not share a strap

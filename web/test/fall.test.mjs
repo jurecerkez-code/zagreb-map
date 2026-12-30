@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { gunzipSync } from 'node:zlib';
+import { gunzipSync } from './unpack.mjs';
 import { falling, waved, risen, townMap, FALL_GLSL, LANDS, FALL_S, RISE_S, WAVE_S, TOWN } from '../fall.js';
 import { paceYear, paceTime, pathAt, landsAt } from '../film.js';
 import { FILM_NAMES } from '../film-names.js';

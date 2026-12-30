@@ -16,6 +16,7 @@ Everything is in the map's local frame (x east, z south, metres) in blocks of 10
 """
 import gzip
 import json
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -30,9 +31,25 @@ SIDE = round(BLOCK / RES) + 2 * MARGIN
 FLYING = 3860.0
 CAMERAS = np.array([(-2484, 788), (-1493, 719), (-587, 760), (391, 745), (1327, 795), (2277, 763), (3223, 784),
                     (-1828, -1465), (-937, -1440), (89, -1501), (1042, -1515), (1934, -1480), (2832, -1497),
-                    (-281, 2926), (1531, 2950), (2462, 2948)], np.float32)
+                    (-281, 2926), (1531, 2950), (2462, 2948),
+                    # beyond the centre, row by row from north to south: read off all the cells of a block together
+                    (697, -6153), (1500, -6277), (2371, -6244), (3243, -6211), (4114, -6178), (5080, -6168), (6045, -6157), (6948, -6212), (7933, -6238),
+                    (-6848, -3657), (-6206, -3783), (-5331, -3798), (-4456, -3812), (-3581, -3827), (-2596, -3883), (-1856, -3861), (-960, -3843), (-97, -3902),
+                    (858, -3855), (1774, -3793), (2706, -3771), (3554, -3834), (4568, -3820), (5533, -3703), (6423, -3873), (7254, -3861), (8084, -3849), (9062, -3824),
+                    (10040, -3798),
+                    (-9069, -1459), (-8066, -1437), (-7223, -1441), (-6496, -1537), (-5564, -1581), (-4721, -1730), (-3829, -1680), (-2748, -1413), (3791, -1378),
+                    (4792, -1582), (5755, -1481), (6699, -1508), (7597, -1623), (8578, -1639), (9428, -1519), (10362, -1584),
+                    (-9039, 830), (-8034, 834), (-7134, 822), (-6252, 812), (-5287, 838), (-4374, 879), (-3438, 809), (4186, 820), (5221, 964), (6010, 783), (7026, 775),
+                    (7917, 834), (9061, 822), (9985, 728),
+                    (-6106, 2891), (-5186, 2878), (-4165, 2919), (-3198, 2969), (-2304, 2948), (-1311, 2972), (568, 2831), (3428, 2938), (4450, 2897), (5324, 3018),
+                    (6370, 2900), (7381, 2898),
+                    (-7613, 5212), (-6672, 5267), (-5658, 5257), (-4645, 5247), (-3724, 5209), (-2721, 5113), (-1742, 5191), (-812, 5172), (107, 5201), (1099, 5172),
+                    (2002, 5147), (2934, 5285), (3939, 5235), (4945, 5185), (5950, 5135), (6804, 5199),
+                    (-7425, 7263), (-6462, 7225), (-5498, 7187), (-4534, 7149), (-3571, 7111), (-2456, 7099), (-1342, 7087), (-549, 7116), (390, 7134), (1329, 7152)], np.float32)
 # How far a shadow falls for a metre of height, by the flight line (a row of cameras from west to east).
-SHADOW = np.array([(-0.87, -0.35) if z < 0 else (-1.35, -0.25) if z > 2000 else (-0.85, -0.425) for _, z in CAMERAS], np.float32)
+ROWS = {-6200: (-1.05, -0.23), -3840: (-0.90, -0.28), -1480: (-0.87, -0.35), 780: (-0.85, -0.425), 2920: (-1.35, -0.25),
+        5190: (-1.20, -0.27), 7130: (-1.05, -0.35)}
+SHADOW = np.array([ROWS[min(ROWS, key=lambda row: abs(row - z))] for _, z in CAMERAS], np.float32)
 HAZE = np.array([0.019, 0.026, 0.031], np.float32)    # what the air added, linear
 WHITE = np.array([1.045, 0.995, 0.925], np.float32)   # a white roof in that morning's sun: the map brings its own
 LIFT = np.array([4.5, 4.0, 2.9], np.float32)          # sunlit over shaded, linear: the same paving either side of a shadow's edge
@@ -40,6 +57,13 @@ SQUARES = [(-62, -34, 88, 36)]                           # metres: Trg bana Jela
 # The fenced building site of 2022 at the square's east end, crane and all: laid with the paving beside it (the box).
 SITE = [(93, -21), (114, -17), (113, -6), (104, 30), (97, 47), (81, 37), (88, 0)], (60, -20, 86, 32)
 GREY = np.array([0.30, 0.59, 0.11], np.float32)
+
+
+def at(res: float) -> None:
+    """Work at `res` metres a pixel from here on, in this process: 0.5 is a quarter of the work."""
+    global RES, MARGIN, SIDE
+    RES, MARGIN = res, round(64 / res)
+    SIDE = round(BLOCK / RES) + 2 * MARGIN
 
 
 def linear(a: np.ndarray) -> np.ndarray:
@@ -122,6 +146,11 @@ def _area(ring: np.ndarray) -> float:
     return abs(x @ np.roll(z, -1) - z @ np.roll(x, -1)) / 2
 
 
+@lru_cache(2)
+def _pack(path: Path) -> bytes:
+    return gzip.decompress(path.read_bytes())
+
+
 def roofs(version: Path, bx: int, bz: int) -> tuple[np.ndarray, np.ndarray]:
     """(metres above the ground, building) of every pixel of a block with its margin; 0 on the ground."""
     x0, z0 = bx * BLOCK - MARGIN * RES, bz * BLOCK - MARGIN * RES
@@ -132,8 +161,8 @@ def roofs(version: Path, bx: int, bz: int) -> tuple[np.ndarray, np.ndarray]:
     for t in cfg["tiles"]:
         if not (-s - 150 < t["tx"] * s - x0 < far + 150 and -s - 150 < t["tz"] * s - z0 < far + 150):
             continue
-        tile = parse(gzip.decompress((version / t["pack"]).read_bytes())[t["offset"]:t["offset"] + t["length"]])
-        for b, roof in enumerate(tile["roofs"]):
+        tile = parse(_pack(version / t["pack"])[t["offset"]:t["offset"] + t["length"]])
+        for b, roof in enumerate(tile.get("roofs") or [None] * len(tile["gid"])):
             if roof is None or not len(roof["tri"]):
                 for h, rings in parts(tile, b):
                     _flat(high, gid, [((r - (x0, z0)) / RES, hole) for r, hole in rings], h, tile["gid"][b])

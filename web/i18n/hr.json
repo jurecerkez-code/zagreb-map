@@ -246,6 +246,7 @@
   "ui.radio.failed": "{name} se trenutačno ne javlja.",
   "ui.board.cta": "Provozaj se tramvajem",
   "ui.grow": "Gledaj kako je grad rastao",
+  "ui.table": "Na tvom stolu",
   "ui.board.title": "Uđi u tramvaj",
   "ui.board.live": "Uživo iz ZET-a, stanje u {time}",
   "ui.board.tt": "Po ZET-ovu voznom redu: dojava uživo trenutačno nije dostupna.",

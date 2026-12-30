@@ -94,14 +94,15 @@ test('what the visitor does not see yet waits until the map is open, not only un
 test('app wires attributes directly after terrain, and source workers are deployable beside a bundle', () => {
   const app = fs.readFileSync(new URL('../app.js', import.meta.url), 'utf8');
   const terrain = app.indexOf("afterReveal.add('terrain'");
-  const attrs = app.indexOf("afterReveal.add('attributes'");
+  const attrs = app.indexOf("afterReveal.add('openingFacts'");
+  assert.ok(app.indexOf("afterReveal.add(config.opening ? 'restFacts' : 'attributes'") > attrs, 'all the facts after the opening view\'s own');
   const roads = app.indexOf("afterReveal.add('roads'");
-  assert.ok(terrain >= 0 && terrain < attrs && attrs < roads, 'terrain → attributes → roads registration is required');
+  assert.ok(terrain >= 0 && terrain < attrs && attrs < roads, 'terrain → openingFacts → roads registration is required');
   const start = app.indexOf('mapRevealed = true');
   const end = app.indexOf('foldCreditSoon();', start);
   assert.ok(start >= 0 && end > start, 'the reveal block must be present');
   const reveal = app.slice(start, end);
-  assert.ok(!reveal.includes("afterReveal.add('attributes'"), 'attributes must not bypass the queue at reveal');
+  assert.ok(!reveal.includes('askAttrs(') && !reveal.includes("'attributes'"), 'attributes must not bypass the queue at reveal');
 });
 
 test('only local development asks /rt, and only the real Pages URL asks for the build stamp', () => {
@@ -117,9 +118,9 @@ test('app wires the reveal gate to the specified work and starts the service wor
   const src = fs.readFileSync(new URL('../app.js', import.meta.url), 'utf8');
   const plan = src.slice(src.indexOf('function scheduleDeferredLayers()'), src.indexOf('// ?at=x,z'));
   const names = [...plan.matchAll(/afterReveal\.add\('([^']+)'/g)].map(m => m[1]);
-  assert.deepEqual(names, ['restPacks', 'terrain', 'attributes', 'roads', 'foto', 'trees', 'ortho', 'monuments', 'facts', 'funicular', 'tour', 'trams', 'around']);
+  assert.deepEqual(names, ['restPacks', 'restStreets', 'terrain', 'openingFacts', 'roads', 'foto', 'trees', 'ortho', 'monuments', 'facts', 'funicular', 'tour', 'trams', 'around']);
   assert.ok(plan.indexOf('await loadTerrain(base);') < plan.indexOf("afterReveal.add('roads'"), 'roads wait for the terrain attempt');
-  assert.ok(plan.indexOf("afterReveal.add('attributes'") > plan.indexOf('try { await loadTerrain(base); }'), 'attributes wait for terrain');
+  assert.ok(plan.indexOf('askAttrs()') > plan.indexOf('try { await loadTerrain(base); }'), 'attributes wait for terrain');
   assert.match(src, /if \(name === 'foto'\) afterReveal\.add\('foto', loadPhotoColours\);/, 'switching to Foto later still requests its colours');
   assert.ok(src.indexOf('scheduleDeferredLayers();') < src.indexOf('renderer.setAnimationLoop('));
   const reveal = src.indexOf('mapRevealed = true;');

@@ -181,6 +181,7 @@ export const STREET_GLSL = /* glsl */`
     return Stuff(stLin(a.rgb), (b.rg * 2.0 - 1.0) * R, a.a);
   }
   vec3 dirtAt(vec2 p, float span) { return texture(uSt, vec3(p / span, 3.0)).rgb; }
+  float lawnIn(float a) { return smoothstep(${(LAWN * 0.25).toFixed(3)}, ${(LAWN * 0.75).toFixed(3)}, a) * (1.0 - smoothstep(${(LAWN * 1.2).toFixed(3)}, ${(LAWN * 1.4).toFixed(3)}, a)); }
   // A town's lawn near the eye: blades, clumps, and the paler patches where people cut across.
   Stuff lawn(vec2 p, vec3 far, float d) {
     vec2 dx = dFdx(p), dy = dFdy(p);
@@ -242,7 +243,11 @@ export const STREET_GLSL = /* glsl */`
     float fR = clamp(fwidth(road), 0.004, 0.5), fW = clamp(fwidth(walk), 0.004, 0.5), fT = clamp(fwidth(track), 0.003, 1.0), fP = clamp(fwidth(paint), 0.004, 0.5);
     float mid = 1.0 - smoothstep(40.0, 260.0, d), near = 1.0 - smoothstep(25.0, 90.0, d);
     // A lawn drawn to its own outline: grass whatever the 16 m mask says, up to its edge.
-    float plot = smoothstep(${(LAWN * 0.25).toFixed(3)}, ${(LAWN * 0.75).toFixed(3)}, T.a) * (1.0 - smoothstep(${(LAWN * 1.2).toFixed(3)}, ${(LAWN * 1.4).toFixed(3)}, T.a));
+    // The polygons are drawn without a soft edge: four looks half a texel out round their steps off.
+    vec2 step_ = 0.9 / vec2(textureSize(uCar, 0));
+    float plot = lawnIn(T.a) * 0.2;
+    for (int i = 0; i < 4; i++) plot += lawnIn(texture(uCar, uv + step_ * vec2(i < 2 ? 1.0 : -1.0, i % 2 < 1 ? 1.0 : -1.0)).a) * 0.2;
+    plot = smoothstep(0.3, 0.7, plot);
     c = mix(c, turfAt(p.xz), plot * (1.0 - turfHere));
     // A wood's floor: last autumn's leaves, bare earth where the slope sheds them, ivy in patches (pipeline/s27_squares.py).
     float under = smoothstep(${(WOODS * 0.35).toFixed(3)}, ${(WOODS * 0.75).toFixed(3)}, T.a) * (1.0 - smoothstep(${(WOODS * 1.25).toFixed(3)}, ${(WOODS * 1.6).toFixed(3)}, T.a));
@@ -265,12 +270,13 @@ export const STREET_GLSL = /* glsl */`
     if (cobbled) sett = setts(onMark, dirt, d);
     // The pavement.
     float granite = 1.0 - smoothstep(${(GRANITE_R - 30).toFixed(1)}, ${(GRANITE_R + 30).toFixed(1)}, out_ + 60.0 * (wide - 0.5));
-    float sandy = step(abs(p.x - mix(78.0, 110.0, clamp((p.z - 180.0) / 280.0, 0.0, 1.0))), 43.0) * step(196.0, p.z) * step(p.z, 846.0), close_ = 1.0 - smoothstep(5.0, 26.0, d);
+    granite *= 1.0 - step(abs(p.z + 130.5 - 0.152 * (p.x + 237.0)), 7.5) * step(abs(p.x + 212.0), 62.0);          // the Strossmayer promenade is asphalt
+    float sandy = step(abs(p.x - mix(78.0, 110.0, clamp((p.z - 180.0) / 280.0, 0.0, 1.0))), 43.0) * step(196.0, p.z) * step(p.z, 846.0) + step(length(p.xz - vec2(-63.5, -230.5)), 8.5), close_ = 1.0 - smoothstep(5.0, 26.0, d);
     if (onWalk > 0.01) {
       Stuff w = Stuff(vec3(0.205, 0.202, 0.196) * mix(0.90, 1.10, wide), vec2(0.0), 0.88);
       if (cobbled) w = sett;
       else if (sandy > 0.5) {
-        // The walks of the parks from Zrinjevac to the station: rolled gravel, pale in the City's photograph, darker where it is trodden.
+        // The walks of the parks from Zrinjevac to the station: rolled gravel (and Zagorka's terrace), pale in the City's photograph, darker where it is trodden.
         float grain = wHash(floor(p.xz * 95.0)), clump = wNoise(p.xz * 21.0);
         w = Stuff(vec3(0.300, 0.272, 0.232) * mix(0.86, 1.12, wide * 0.5 + blot * 0.5), (vec2(wHash(floor(p.xz * 95.0) + 5.0), wHash(floor(p.xz * 95.0) + 9.0)) - 0.5) * 0.22 * close_, 0.95);
         w.c *= mix(1.0, (0.70 + 0.60 * grain) * (0.90 + 0.20 * clump), close_);
@@ -516,8 +522,8 @@ export function areaPieces(areas, x, z, R, triangles) {
 
 // The texture's owner. update() draws the window again when the eye has left its middle or the view has changed size.
 export function makeCarpet({ THREE, renderer, uniforms, ways, pts, size = 2048 }) {
-  const cells = indexWays(ways, pts);
-  const target = new THREE.WebGLRenderTarget(size, size, { depthBuffer: false, stencilBuffer: false, generateMipmaps: false,
+  let cells = indexWays(ways, pts);
+  const target = new THREE.WebGLRenderTarget(size, size, { depthBuffer: false, stencilBuffer: false, generateMipmaps: false, samples: 4,
     minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
   target.texture.anisotropy = 1;
   const scene = new THREE.Scene(), camera = new THREE.Camera(), at = { value: new THREE.Vector3() };
@@ -591,6 +597,7 @@ export function makeCarpet({ THREE, renderer, uniforms, ways, pts, size = 2048 }
     },
     off() { uniforms.uCarOn.value = 0; },
     pave(list) { areas = list; last.x = NaN; },
+    know(w, p) { ways = w; pts = p; cells = indexWays(w, p); },      // the streets beyond the opening view are in
     get state() { return { ...last, pieces: geometry.instanceCount }; },
     dispose() { target.dispose(); geometry.dispose(); material.dispose(); ground.dispose(); fill.material.dispose(); },
   };

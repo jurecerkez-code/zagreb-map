@@ -246,6 +246,7 @@
   "ui.radio.failed": "{name} is not answering right now.",
   "ui.board.cta": "Ride a tram now",
   "ui.grow": "Watch the city grow",
+  "ui.table": "On your table",
   "ui.board.title": "Get on a tram",
   "ui.board.live": "Live from ZET, as of {time}",
   "ui.board.tt": "By ZET’s timetable: the live feed is not available right now.",

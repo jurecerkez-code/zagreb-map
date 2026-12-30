@@ -1,7 +1,7 @@
 // The people in the streets, at the stops and in the trams: how they are drawn and how they move.
 //
-// Eight bodies in winter clothes come from Blender (blender/people.py, MakeHuman's CC0 data), each at three levels of
-// detail. The movement is code: the joint angles of an ordinary gait (hip, knee and ankle through one stride, as gait
+// The bodies come from Blender (blender/people.py, MakeHuman's CC0 data), each at three levels of detail: twelve in
+// summer's clothes, as the trees of the City's photograph are in leaf, and eight in coats for a day on which it snows. The movement is code: the joint angles of an ordinary gait (hip, knee and ankle through one stride, as gait
 // laboratories publish them), a few ways of standing, a seat, a hand on the rail. At load every pose becomes a row of
 // bone matrices in one texture, and the planted foot is put on the ground, so nobody slides or floats.
 //
@@ -199,7 +199,7 @@ export function parsePeople(buf) {
   const dv = new DataView(buf), n = dv.getUint32(0, true), head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, n)));
   const base = 4 + n, parents = head.bones.map(b => b[1]);
   const people = head.people.map(p => ({
-    name: p.name,
+    name: p.name, old: !!p.old,
     joints: Array.from({ length: BONES }, (_, b) => p.joints.slice(b * 3, b * 3 + 3)),
     lods: p.lods.map(([at, nv, ni]) => {
       const cols = new Int16Array(buf.slice(base + at, base + at + nv * 16)), steps = new Int16Array(buf.slice(base + at + nv * 16, base + at + nv * 16 + ni * 2));
@@ -304,10 +304,11 @@ const FRAG = /* glsl */`
   }
 `;
 
-export async function loadPeople(base) {
+export async function loadPeople(base, winter = false) {
+  const name = winter ? 'people-winter' : 'people';
   const [bin, image] = await Promise.all([
-    steady(`${base}people.bin.gz`).then(r => { if (!r.ok) throw new Error(`people.bin.gz: ${r.status}`); return r.arrayBuffer(); }).then(gunzip),
-    steady(`${base}people.webp`).then(r => { if (!r.ok) throw new Error(`people.webp: ${r.status}`); return r.blob(); }).then(b => createImageBitmap(b, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' })),
+    steady(`${base}${name}.bin.gz`).then(r => { if (!r.ok) throw new Error(`${name}.bin.gz: ${r.status}`); return r.arrayBuffer(); }).then(gunzip),
+    steady(`${base}${name}.webp`).then(r => { if (!r.ok) throw new Error(`${name}.webp: ${r.status}`); return r.blob(); }).then(b => createImageBitmap(b, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' })),
   ]);
   return { ...parsePeople(bin.buffer ? bin.buffer.slice(bin.byteOffset, bin.byteOffset + bin.byteLength) : bin), image };
 }
@@ -444,14 +445,16 @@ export function makeCrowd({ THREE, uniforms, data, caps = [22, 130, 520], cast =
   };
 }
 
-// What somebody wears, from a seed: winter's darker colours, now and then a bright one.
+// What somebody wears, from a seed: summer's light cottons, now and then a bright one, or winter's darker wool.
+const LIGHT = ['#f2efe8', '#e9e6dd', '#dfe5ea', '#f0ece0', '#c9d3dc', '#d9cfbd', '#1d1e22', '#2b2e36', '#33435e', '#64798f', '#8fb0c9', '#b9c7a8', '#6f7f5c', '#a8524c', '#cf9486', '#d8c28c', '#7b8086', '#a9aeb3', '#d7a9b0', '#3f6f6a'];
+const COTTONS = ['#424d61', '#56657c', '#2f3847', '#74808f', '#1f2126', '#a8977a', '#c2b596', '#5a5f66', '#8d8f88', '#34435c'];
 const TOPS = ['#22283a', '#1b1c20', '#3a3c42', '#5a4632', '#7c6248', '#2e3a30', '#4a1f28', '#33455f', '#6d6a63', '#23405a', '#8d1f2a', '#c9bfae', '#51606e', '#2b2b2f', '#3f5a4a', '#b5752c'];
 const LEGS = ['#2b3a55', '#1f2430', '#1c1c1f', '#3b4a66', '#4a4640', '#2a2f3a', '#5b5a58', '#38455a'];
 const HAIRS = ['#2a1d15', '#1a1412', '#4b3423', '#6d4a2c', '#8c6b42', '#3a2820'], GREYS = ['#8e8c88', '#a9a7a2', '#6f6d6a'];
 const KNITS = ['#6a2630', '#b9b3a6', '#2b3650', '#4d4f55', '#2a2a2e', '#36473c', '#1f1f24', '#6b5d58'];
 const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
-export function dress(seed, who) {
+export function dress(seed, old = false, winter = false) {
   const r = k => { const x = Math.sin(seed * 12.9898 + k * 78.233) * 43758.5453; return x - Math.floor(x); };
-  const old = who === 4 || who === 5, pick = (l, k) => rgb(l[Math.floor(r(k) * l.length)]);
-  return { top: pick(TOPS, 1), leg: pick(LEGS, 2), hair: pick(old ? GREYS : HAIRS, 3), knit: pick(KNITS, 4), size: 0.95 + 0.10 * r(5) };
+  const pick = (l, k) => rgb(l[Math.floor(r(k) * l.length)]);
+  return { top: pick(winter ? TOPS : LIGHT, 1), leg: pick(winter ? LEGS : COTTONS, 2), hair: pick(old ? GREYS : HAIRS, 3), knit: pick(KNITS, 4), size: 0.95 + 0.10 * r(5) };
 }

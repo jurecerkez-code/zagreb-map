@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, statSync } from 'node:fs';
-import { gunzipSync } from 'node:zlib';
+import { gunzipSync } from './unpack.mjs';
 import { parseGlb } from '../glb.js';
 import { SECTIONS, WIDTH, HEIGHT, LEAVES, leavesOf } from '../tram-model.js';
 

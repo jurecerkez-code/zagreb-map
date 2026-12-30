@@ -20,7 +20,8 @@ def ground(version: str) -> dict:
 
 def test_the_land_goes_past_the_border_and_changes_nothing_inside_it():
     old, new = ground("v20261227-streets"), ground(CURRENT["streets_version"])
-    assert (old["h"] == new["h"]).all() and old["grid"] == new["grid"]
+    changed = old["h"] != new["h"]                   # the halls the old model took for hills (s22 --mend): few, and only ever lower
+    assert old["grid"] == new["grid"] and changed.mean() < 0.003 and (new["h"] <= old["h"]).all()
     inside = np.isin(old["cls"], (terrain.LAND, terrain.WATER))
     assert (old["cls"] == new["cls"])[inside].all()
     assert ((new["cls"] != terrain.OUTSIDE) >= (old["cls"] != terrain.OUTSIDE)).all()
