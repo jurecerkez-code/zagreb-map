@@ -5,6 +5,10 @@
 // the cab swings out over the kerb in a bend and the two middle sections cut its corner, as they do in Draskoviceva.
 // Shading: the paint, the steel and the seats take web/real.js's sun and sky; inside, the sun comes in through the
 // windows only; the glass mirrors the street and carries the rain and the snow of the map's weather.
+//
+// The one tram the visitor rides is a closer model (blender/tmk_inside.py) with its light baked in: how much of the day
+// comes in by the panes to each spot, and what the ceiling's lamps give it. Its sun is a shadow map of the car itself
+// (makeCarSun), so the light lies on the floor in the shapes of the windows, the poles and the seats, and swings in a bend.
 import { REAL_GLSL, SHADOWMAP_GLSL } from './real.js';
 import { loadGlb } from './glb.js';
 
@@ -77,19 +81,20 @@ export function hitTram(sections, o, v, grow = 0) {
   return best;
 }
 
-const KIND = { matte: 0, gloss: 1, lamp: 2, sign: 3, glass: 4, wind: 5 };
+const KIND = { matte: 0, gloss: 1, lamp: 2, sign: 3, glass: 4, wind: 5, panel: 6 };
 
 const VERT = /* glsl */`
   attribute vec3 aPos, aNor, aCol;
   attribute vec2 aAo, aUv;
   attribute vec4 aKind;      // the material, its weave, a pane's foot, and a door leaf's way (LEAVES): 128 and so many cm along the car
-  attribute vec4 aTram;      // the sign's row and in its fraction how far the doors are open, 1 for the tram the visitor rides, metres run, speed m/s
+  attribute vec4 aTram;      // the sign's row and in its fraction how far the doors are open, 1 for the tram the visitor rides, 1 while it brakes, speed m/s
   uniform float uScale;
   varying vec3 vWorld, vN, vCol, vL;
   varying vec2 vAo, vUv;
   flat varying vec4 vTram;
   flat varying vec3 vSunL, vEyeL;
   flat varying float vKind, vCloth;
+  flat varying vec3 vFwd;
   varying float vFoot;
   void main() {
     vec3 p = aPos * uScale;
@@ -102,7 +107,7 @@ const VERT = /* glsl */`
     vec4 w = instanceMatrix * vec4(p, 1.0);
     mat3 r = mat3(instanceMatrix);
     vWorld = w.xyz; vN = r * aNor; vCol = aCol * aCol; vAo = aAo; vUv = aUv; vKind = aKind.x; vCloth = aKind.y; vFoot = aKind.z * 0.01; vTram = vec4(floor(aTram.x + 0.001), aTram.yzw);
-    vSunL = uSun * r;
+    vSunL = uSun * r; vFwd = instanceMatrix[0].xyz;
     vEyeL = (cameraPosition - instanceMatrix[3].xyz) * r;
     gl_Position = projectionMatrix * viewMatrix * w;
     if (aTram.y < -0.5 && projectionMatrix[3][3] < 0.5) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);   // the sun's view alone is parallel
@@ -140,16 +145,54 @@ const BODY = /* glsl */`
   ${HEAD}
   uniform sampler2D uAo, uSigns;
   uniform float uRows, uAoOn;
+  #ifdef BAKED
+  uniform sampler2D uPanel, uDesk;               // the printed things aboard, the driver's displays (web/tram-panels.js)
+  uniform highp sampler2DShadow uInMap;          // the car as the sun sees it (makeCarSun)
+  uniform mat4 uInM;
+  uniform float uInOn;
+  flat varying vec3 vFwd;
+  // The sun that comes in by the panes to p: the car's own roof, posts, poles and seats stand in its way.
+  float carSun(vec3 p) {
+    vec3 s = (uInM * vec4(p, 1.0)).xyz * 0.5 + 0.5;
+    vec2 e = abs(s.xy - 0.5);
+    if (uInOn < 0.5 || max(e.x, e.y) > 0.495) return 0.0;
+    vec2 px = 1.25 / vec2(textureSize(uInMap, 0));
+    float v = 0.0;
+    for (int k = 0; k < 6; k++) { float a = float(k) * 1.0472 + 0.4; v += textureLod(uInMap, vec3(s.xy + px * vec2(cos(a), sin(a)) * (k % 2 == 0 ? 1.0 : 0.45), s.z), 0.0); }
+    return v / 6.0 * (1.0 - smoothstep(0.42, 0.495, max(e.x, e.y)));
+  }
+  // What the painted poles and the worn floor mirror: the ceiling with its two strips, the bright band of the panes at the
+  // car's sides, the dark length of the car, the floor.
+  vec3 room(vec3 r, vec3 lamp, float soft) {
+    float ahead = dot(r, vFwd), side = sqrt(max(0.0, 1.0 - ahead * ahead - r.y * r.y));
+    vec3 pane = mix(uSkyE * 0.16, uSkyE * 0.62 + uSunE * 0.07 + vec3(0.05, 0.045, 0.035) * uNight, smoothstep(0.22, 0.62, side));
+    float t = (2.92 - vL.y) / max(r.y, 0.04), z = abs(vL.z + dot(r, vec3(-vFwd.z, 0.0, vFwd.x)) * t);
+    vec3 top = lamp * (0.32 + 1.5 * smoothstep(0.07 + soft, 0.0, abs(z - 0.39) - 0.05)) + uSkyE * 0.10;
+    return mix(uSkyE * 0.05 + lamp * 0.10, mix(pane, top, smoothstep(0.34, 0.60, r.y)), smoothstep(-0.34, -0.08, r.y));
+  }
+  #endif
   void main() {
     vec3 n = normalize(vN), eye = vWorld - cameraPosition;
     float d = length(eye);
     vec3 dir = eye / max(d, 1e-3);
-    if (vKind > 1.5) {
+    #ifdef BAKED
+    if (vKind > 5.5 && vCol.r < 0.5) {
+      gl_FragColor = vec4(texture2D(uDesk, vec2(vUv.x, 1.0 - vUv.y)).rgb * mix(1.15, 0.45, uNight) + 0.010, 1.0);
+      ${TAIL}
+      return;
+    }
+    #endif
+    if (vKind > 1.5 && vKind < 5.5) {
       vec3 c = vCol * 3.2;                                        // a lamp: its own light, by day and by night
       if (vCol.g > 0.9 && vCol.r < 0.1) c = vec3(0.93, 0.97, 1.0) * mix(0.62, 1.5, max(uNight, 0.5 * uOver));   // the ceiling's strips
       else if (vCol.b > 0.9 && vCol.r < 0.1) c = vec3(0.012, 0.030, 0.045);                                    // a screen, resting
+      else if (vCol.r > 0.9 && vCol.g < 0.1) c = vec3(0.62, 0.012, 0.008) * mix(mix(0.42, 1.0, uNight), 2.1, vTram.z);   // the tail: brighter when it brakes
       if (vKind > 2.5) {                                          // the amber display: line and destination
-        vec4 s = texture2D(uSigns, vec2(vUv.x, (uRows - vTram.x - vUv.y) / uRows));
+        float row = vTram.x;
+        #ifdef BAKED
+        if (vCol.r > 0.5) row = uRows - 1.0;                      // the one over the aisle says what comes next
+        #endif
+        vec4 s = texture2D(uSigns, vec2(vUv.x, (uRows - row - vUv.y) / uRows));
         c = vec3(0.012) + s.rgb * s.rgb * vec3(1.7, 0.86, 0.16) * 1.35;
       }
       gl_FragColor = vec4(aerial(c, eye), 1.0);
@@ -157,10 +200,13 @@ const BODY = /* glsl */`
       return;
     }
     float ao = uAoOn > 0.5 ? texture2D(uAo, vAo).r : 1.0;
-    float gloss = step(0.5, vKind);
+    float gloss = step(0.5, vKind) * step(vKind, 1.5);
     // The lining, the floor, the seats: anything matte within the walls and under the ceiling.
     float inside = (1.0 - gloss) * step(abs(vL.z), 1.118) * step(0.33, vL.y) * step(vL.y, 2.96) * uAoOn;
     vec3 c = vCol, lit;
+    #ifdef BAKED
+    if (vKind > 5.5) { c = texture2D(uPanel, vec2(vUv.x, 1.0 - vUv.y)).rgb * 0.86; inside = 1.0; }
+    #endif
     if (inside > 0.5) {
       // Fabric, rubber and worn steel up close.
       float near = 1.0 - smoothstep(1.5, 7.0, d);
@@ -188,6 +234,23 @@ const BODY = /* glsl */`
       // The sun through a window: from here towards it, does the ray leave by glass?
       vec3 s = vSunL;
       float side = s.z >= 0.0 ? 1.12 : -1.12, t = (side - vL.z) / (abs(s.z) < 0.02 ? 0.02 * sign(side) : s.z);
+      #ifdef BAKED
+      vec3 bk = texture2D(uAo, vAo, -1.0).rgb;                    // blender/tmk_inside.py atlas()
+      ao = bk.r;
+      float dayIn = bk.g * bk.g * 0.62, lampIn = bk.b * bk.b * 0.62, facing = max(dot(n, uSun), 0.0);
+      float sun = facing > 0.0 ? carSun(vWorld + n * 0.02 + uSun * 0.035) * facing : 0.0;
+      if (sun > 0.0) sun *= mapShadow(vWorld + uSun * min(min(t, (3.45 - vL.y) / max(s.y, 0.05)), 6.0) * 1.02, vec3(0.0)).x;   // and the houses across the street
+      vec3 lamp = vec3(0.95, 0.97, 1.0) * mix(0.16 + 0.24 * uOver, 1.75, uNight);      // by night the car is the brightest room in the street
+      // The eye that looks out of a window sees the room behind it lighter than a camera would. Its light has been off the
+      // pavements and the houses by the time it is in: less blue than the sky.
+      vec3 day = (mix(vec3(dot(uSkyE, vec3(0.30, 0.45, 0.25))), uSkyE, 0.45) * 5.2 + uSunE * vec3(1.0, 0.97, 0.90) * 0.62) * dayIn, lamps = lamp * lampIn * 1.7;
+      lit = c * (day + lamps + uSunE * sun);
+      vec3 r = reflect(dir, n);
+      float graze = pow(1.0 - clamp(-dot(dir, n), 0.0, 1.0), 5.0);
+      float shine = vCloth > 0.5 && vCloth < 1.5 ? 0.0 : vCloth > 2.5 && vCloth < 3.5 ? 1.0 : vCloth > 1.5 && vCloth < 2.5 ? 0.30 : 0.34;
+      lit += room(r, lamp, 0.10 + 0.25 * (1.0 - shine)) * (0.045 + 0.50 * graze) * shine * (0.25 + 0.75 * ao);
+      lit += uSunE * sun * pow(max(dot(r, uSun), 0.0), mix(18.0, 90.0, shine)) * mix(0.05, 0.9, shine);
+      #else
       vec2 hit = vL.xy + s.xy * t;
       float post = abs(fract(hit.x / 1.38 + 0.5) - 0.5) * 1.38;
       float win = smoothstep(1.03, 1.07, hit.y) * smoothstep(2.60, 2.54, hit.y) * smoothstep(0.045, 0.075, post);
@@ -203,6 +266,7 @@ const BODY = /* glsl */`
       vec3 r = reflect(dir, n);
       float sheen = pow(1.0 - clamp(-dot(dir, n), 0.0, 1.0), 5.0);
       lit += (day + lamps) * sheen * 0.10 + uSunE * sun * pow(max(dot(r, uSun), 0.0), 40.0) * 0.35;
+      #endif
     } else {
       float vis = max(dot(n, uSun), 0.0) > 0.0 ? mapShadow(vWorld, n * 1.4).x : unlit(vWorld, n);
       if (vL.y < 0.55) vis *= smoothstep(0.05, 0.75, vL.y + 0.35);
@@ -289,9 +353,12 @@ const GLASS = /* glsl */`
       c = mix(c, uSunE * 0.5, dust); a = max(a, dust);
     } else {
       float vis = mapShadow(vWorld, n).x;
-      c = mix(vec3(0.010, 0.012, 0.014) + (uSkyE * 0.02 + vec3(0.30, 0.31, 0.30) * uNight), around(r), min(1.0, fres * 1.6 + 0.05));
+      // By night the lit room stands behind it: up close it is seen through the pane, from far off the pane itself is light.
+      float off = smoothstep(8.0, 70.0, d);
+      vec3 lit = vec3(0.30, 0.31, 0.30) * mix(0.10, 1.0, off) * uNight;
+      c = mix(vec3(0.010, 0.012, 0.014) + uSkyE * 0.02 + lit, around(r), min(1.0, fres * 1.6 + 0.05));
       c += uSunE * vis * pow(max(dot(r, uSun), 0.0), 700.0) * 5.0;
-      a = clamp(0.40 + fres, 0.0, 0.96);
+      a = clamp(mix(0.40, 0.12 + 0.28 * off, uNight) + fres, 0.0, 0.96);
     }
     float close = 1.0 - smoothstep(3.0, 9.0, d);
     vec2 pane = vec2(mix(vL.x, vL.z, front), vL.y - 1.02);
@@ -386,7 +453,7 @@ function geometryOf(THREE, mesh, wanted, name) {
   const count = parts.reduce((n, p) => n + p.attributes.POSITION.array.length / p.attributes.POSITION.size, 0);
   const pos = new Int16Array(count * 4), nor = new Int8Array(count * 4), col = new Uint8Array(count * 4),
     ao = new Uint16Array(count * 2), uv = new Uint16Array(count * 2), kind = new Uint8Array(count * 4);
-  const idx = new Uint16Array(parts.reduce((n, p) => n + p.index.length, 0));
+  const idx = new (count > 65535 ? Uint32Array : Uint16Array)(parts.reduce((n, p) => n + p.index.length, 0));
   const whole = idx.length - parts.reduce((n, p) => n + (p.fittings ?? 0), 0);      // the seats and straps go last
   let v = 0, k = 0, last = whole;
   for (const p of parts) {
@@ -422,18 +489,22 @@ function geometryOf(THREE, mesh, wanted, name) {
   return g;
 }
 
-const SOLID = ['matte', 'gloss', 'lamp', 'sign'], CLEAR = ['glass', 'wind'];
+const SOLID = ['matte', 'gloss', 'lamp', 'sign', 'panel'], CLEAR = ['glass', 'wind'];
 const ROW_W = 512, ROW_H = 64;
 
 // A set of trams drawn from one model file: `cap` of them, every piece an instanced mesh. put() places one, end() says
 // how many there are this frame.
 // `like`: a detailed set whose buffers and materials this one borrows, to draw the same tram without its fittings, its
 // bogies and its cab. That is a third of the triangles, for the trams too far off to look into.
-export function makeTramSet({ THREE, uniforms, model, cap, name, detailed, like = null }) {
+// `cast`: with `like`, a material of its own for the whole of it but the glass: what the sun sees of the car (makeCarSun).
+// `panels`: the closer model, its light baked, with this sheet of printed things (web/tram-panels.js).
+export function makeTramSet({ THREE, uniforms, model, cap, name, detailed, like = null, cast = null, panels = null }) {
   const group = new THREE.Group();
   group.name = name;
-  const shared = like ? like.shared : { ...uniforms, uAo: { value: null }, uAoOn: { value: detailed ? 1 : 0 }, uSigns: { value: null }, uRows: { value: cap }, uScale: { value: 1 / 2000 } };
-  const solid = like ? like.materials[0] : new THREE.ShaderMaterial({ uniforms: shared, vertexShader: `uniform vec3 uSun;\n${VERT}`, fragmentShader: BODY });
+  const rows = cap + (panels ? 1 : 0);          // the signs' rows: one a tram, and the ridden one's display over its aisle
+  const shared = like ? like.shared : { ...uniforms, uAo: { value: null }, uAoOn: { value: detailed ? 1 : 0 }, uSigns: { value: null }, uRows: { value: rows }, uScale: { value: 1 / 2000 },
+    ...(panels && { uPanel: { value: panels.texture }, uDesk: { value: panels.desk.texture }, uInMap: { value: null }, uInM: { value: new THREE.Matrix4() }, uInOn: { value: 0 } }) };
+  const solid = cast ?? (like ? like.materials[0] : new THREE.ShaderMaterial({ uniforms: shared, defines: panels ? { BAKED: 1 } : {}, vertexShader: `uniform vec3 uSun;\n${VERT}`, fragmentShader: BODY }));
   const clear = like ? like.materials[1] : detailed ? new THREE.ShaderMaterial({ uniforms: shared, vertexShader: `uniform vec3 uSun;\n${VERT}`, fragmentShader: GLASS,
     transparent: true, depthWrite: false, side: THREE.DoubleSide }) : null;
   const pieces = [];                      // { meshes: [InstancedMesh], per: how many a tram has, from(pose) -> frames }
@@ -441,8 +512,8 @@ export function makeTramSet({ THREE, uniforms, model, cap, name, detailed, like 
     const mesh = model?.meshes.get(key);
     if (!mesh && !like) return;
     const list = [];
-    for (const [wanted, material, order] of [[SOLID, solid, 0], [CLEAR, clear, 40]]) {
-      const g = like ? like.without(key, order) : material && geometryOf(THREE, mesh, wanted, key);
+    for (const [wanted, material, order] of cast ? [[SOLID, solid, 0]] : [[SOLID, solid, 0], [CLEAR, clear, 40]]) {
+      const g = like ? like.without(key, order, !cast) : material && geometryOf(THREE, mesh, wanted, key);
       if (!g) continue;
       const m = new THREE.InstancedMesh(g, material, cap * per);
       m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -464,25 +535,26 @@ export function makeTramSet({ THREE, uniforms, model, cap, name, detailed, like 
   add('rear', 1, p => [p.sections[4]]);
   if (detailed || like) {
     add('bellows', 4, p => p.bellows);
-    add('pantograph', 1, p => [p.sections[2]]);
+    if (!cast) add('pantograph', 1, p => [p.sections[2]]);
   }
+  if (cast) add('cab', 1, p => [p.sections[0]]);
   if (detailed) {
     add('bogie', 3, p => p.bogies);
     add('cab', 1, p => [p.sections[0]]);
     add('handle', 1, p => [p.sections[0]], [3.45 - 1.22 + 0.30, 1.075, -0.66]);
   }
-  let signs = null;
+  let signs = null, lit = null;                 // lit: when the light baked for it is on it
   if (detailed) {
     for (const im of model.images.slice(0, 1)) {
-      createImageBitmap(im, { colorSpaceConversion: 'none' }).then(bmp => {
+      lit = createImageBitmap(im, { colorSpaceConversion: 'none' }).then(bmp => {
         const t = new THREE.Texture(bmp);
         t.flipY = false; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.anisotropy = 2; t.needsUpdate = true;
         shared.uAo.value = t;
       });
     }
     const c = document.createElement('canvas');
-    c.width = ROW_W; c.height = ROW_H * cap;
-    signs = { canvas: c, g: c.getContext('2d'), rows: new Array(cap).fill(''), texture: new THREE.CanvasTexture(c) };   // #24: data texture, not display colour: the lamps' coverage
+    c.width = ROW_W; c.height = ROW_H * rows;
+    signs = { canvas: c, g: c.getContext('2d'), rows: new Array(rows).fill(''), texture: new THREE.CanvasTexture(c) };   // #24: data texture, not display colour: the lamps' coverage
     signs.texture.minFilter = THREE.LinearMipmapLinearFilter;
     signs.texture.anisotropy = 4;
     shared.uSigns.value = signs.texture;
@@ -494,7 +566,7 @@ export function makeTramSet({ THREE, uniforms, model, cap, name, detailed, like 
     shared.uSigns.value ??= white;
   }
 
-  // The destination display, as a dot matrix reads from the pavement: the line's number, then where it goes.
+  // A display as a dot matrix reads: the line's number, then where it goes; over the aisle the next stop alone.
   function writeSign(row, line, to) {
     const text = `${line}|${to}`;
     if (!signs || signs.rows[row] === text) return;
@@ -515,20 +587,22 @@ export function makeTramSet({ THREE, uniforms, model, cap, name, detailed, like 
   }
 
   return {
-    group, cap, writeSign, shared, materials: [solid, clear].filter(Boolean),
+    group, cap, writeSign, shared, lit, materials: [solid, clear].filter(Boolean),
+    // The display over the ridden tram's aisle.
+    say(text) { if (panels) writeSign(rows - 1, '', text); },
     // A piece's geometry less its fittings, on the same buffers.
-    without(key, order) {
+    without(key, order, less = true) {
       const m = pieces.find(p => p.key === key)?.meshes.find(x => x.renderOrder === order);
       if (!m) return null;
       const g = new THREE.BufferGeometry();
       for (const [n, a] of Object.entries(m.geometry.attributes)) if (n !== 'aTram') g.setAttribute(n, a);
       g.setIndex(m.geometry.index);
-      g.setDrawRange(0, m.geometry.userData.whole);
+      if (less) g.setDrawRange(0, m.geometry.userData.whole);
       return g;
     },
-    // Tram number k of this frame. row: its sign; ridden: the visitor sits in it; run, speed: metres and m/s; notch:
-    // the driver's handle, -1 (brake) to 1.
-    put(k, pose, { row = 0, ridden = false, run = 0, speed = 0, notch = 0, door = 0 } = {}) {
+    // Tram number k of this frame. row: its sign; ridden: the visitor sits in it; speed: m/s; notch: the driver's handle,
+    // -1 (brake) to 1; door: how far the doors are open.
+    put(k, pose, { row = 0, ridden = false, speed = 0, notch = 0, door = 0 } = {}) {
       for (const p of pieces) {
         p.from(pose).forEach((f, i) => {
           for (const m of p.meshes) {
@@ -538,7 +612,7 @@ export function makeTramSet({ THREE, uniforms, model, cap, name, detailed, like 
               const c = Math.cos(notch * 0.42), s = Math.sin(notch * 0.42), o = at * 16;
               for (let q = 0; q < 3; q++) { const x = a[o + q], y = a[o + 4 + q]; a[o + q] = x * c - y * s; a[o + 4 + q] = x * s + y * c; }
             }
-            m.geometry.attributes.aTram.array.set([row + 0.9 * door, ridden ? 1 : 0, run, speed], at * 4);
+            m.geometry.attributes.aTram.array.set([row + 0.9 * door, ridden ? 1 : 0, notch < -0.08 || speed < 0.2 ? 1 : 0, speed], at * 4);
           }
         });
       }
@@ -562,4 +636,63 @@ export function makeTramSet({ THREE, uniforms, model, cap, name, detailed, like 
   };
 }
 
-export const loadTram = (THREE, base, far = false) => loadGlb(`${base}tmk2200${far ? '-far' : ''}.glb.gz`);
+// The sun in the car the visitor rides. A shadow map of that one tram, from the plain model's buffers (its seats, poles and
+// posts stand where the closer one's do), drawn round the visitor and kept in the car's own frame: between two drawings it
+// moves with the car. shared: the closer set's uniforms, which it writes.
+const CAST = /* glsl */`
+  attribute vec3 aPos;
+  attribute vec4 aKind, aTram;
+  uniform float uScale;
+  void main() {
+    vec3 p = aPos * uScale;
+    if (aKind.w > 0.5) { float open = fract(aTram.x + 0.001) / 0.9; p.z += 0.085 * smoothstep(0.0, 0.26, open); p.x += (aKind.w - 128.0) * 0.01 * smoothstep(0.16, 1.0, open); }
+    gl_Position = projectionMatrix * viewMatrix * instanceMatrix * vec4(p, 1.0);
+  }
+`;
+export function makeCarSun({ THREE, renderer, near, shared, size = 1024, every = 2 }) {
+  const R = 7.6, OUT = 22;                     // metres seen each way from the visitor; how far off the camera stands
+  const make = n => {
+    const t = new THREE.WebGLRenderTarget(n, n, { depthBuffer: true, stencilBuffer: false, generateMipmaps: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+    t.depthTexture = new THREE.DepthTexture(n, n, THREE.UnsignedIntType);
+    t.depthTexture.compareFunction = THREE.LessEqualCompare;
+    t.depthTexture.minFilter = t.depthTexture.magFilter = THREE.LinearFilter;
+    renderer.initRenderTarget(t);
+    return t;
+  };
+  const blank = make(1), rt = make(size), scene = new THREE.Scene(), cam = new THREE.OrthographicCamera(-R, R, R, -R, 1, 2 * OUT);
+  const set = makeTramSet({ THREE, uniforms: {}, cap: 1, name: 'tram-sun', like: near,
+    cast: new THREE.ShaderMaterial({ uniforms: near.shared, side: THREE.DoubleSide, colorWrite: false, vertexShader: CAST, fragmentShader: 'void main() {}' }) });
+  scene.add(set.group);
+  shared.uInMap.value = blank.depthTexture;     // a comparison sampler holds a comparison texture before the first map too
+  const now = new THREE.Matrix4(), then = new THREE.Matrix4(), seen = new THREE.Matrix4(), mid = new THREE.Vector3(), clear = new THREE.Color();
+  let beat = 0;
+  return {
+    // section, x: where along the car the visitor is. sun: towards it. No map by night or with the sun on the horizon.
+    step({ pose, section, x, sun, night = false, door = 0 }) {
+      if (night || sun.y < 0.03) { shared.uInOn.value = 0; beat = 0; return; }
+      writeFrame(now.elements, 0, pose.sections[section]);
+      if (beat++ % every === 0) {
+        mid.set(x, 1.5, 0).applyMatrix4(now);
+        cam.position.copy(mid).addScaledVector(sun, OUT);
+        cam.up.setFromMatrixColumn(now, 0);     // the map lies along the car: its texels stay with it
+        cam.lookAt(mid);
+        cam.updateMatrixWorld(); cam.updateProjectionMatrix();
+        set.put(0, pose, { door }); set.end(1);
+        const old = renderer.getRenderTarget(), alpha = renderer.getClearAlpha();
+        renderer.getClearColor(clear);
+        shared.uInMap.value = blank.depthTexture;   // a pass must not read the map it writes
+        renderer.setRenderTarget(rt); renderer.clear(true, true, false); renderer.render(scene, cam);
+        renderer.setRenderTarget(old); renderer.setClearColor(clear, alpha);
+        shared.uInMap.value = rt.depthTexture;
+        then.copy(now);
+        seen.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+      }
+      shared.uInM.value.multiplyMatrices(seen, then).multiply(now.invert());
+      shared.uInOn.value = 1;
+    },
+    off() { shared.uInOn.value = 0; beat = 0; },
+  };
+}
+
+// kind: '' the whole model, '-far' the fleet's shell, '-in' the closer one for the tram one rides.
+export const loadTram = (THREE, base, kind = '') => loadGlb(`${base}tmk2200${kind}.glb.gz`);

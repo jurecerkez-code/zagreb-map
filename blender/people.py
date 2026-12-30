@@ -21,7 +21,8 @@ from pathlib import Path
 
 import bpy
 import numpy as np
-from mathutils import kdtree
+from mathutils import Vector, kdtree
+from mathutils.bvhtree import BVHTree
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from pipeline import dense  # noqa: E402
@@ -317,6 +318,26 @@ def vertex_normals(pos, faces):
     return n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
 
 
+def covered(d: Data, v: np.ndarray, at: np.ndarray, clothes, deep: float = 0.28) -> np.ndarray:
+    """Which of the body's corners `at` lie under a collar, a sleeve or a skirt, further in from the hem than `deep`
+    decimetres. Kept, their skin came through the cloth at the shoulders once both were thinned out and bent."""
+    fv = d.base["faceVerts"].reshape(-1, 4)
+    n = vertex_normals(v, [f.astype(int) for f in fv[(fv < 13380).all(1)]])
+    trees = [BVHTree.FromPolygons([Vector(q) for q in o["pos"] * 10], [[int(i) for i in f] for f in o["faces"]]) for o in clothes]
+    under = np.zeros(len(at), bool)
+    for k, i in enumerate(at):
+        q, out = Vector(v[i]), Vector(n[i])
+        # Cloth over it, or cloth it has already come through by a little.
+        under[k] = any(t.ray_cast(q, out, 0.8)[0] is not None or t.ray_cast(q, -out, 0.12)[0] is not None for t in trees)
+    if under.all() or not under.any():
+        return at[under]
+    tree = kdtree.KDTree(int((~under).sum()))
+    for j, i in enumerate(at[~under]):
+        tree.insert(Vector(v[i]), j)
+    tree.balance()
+    return np.array([i for i, u in zip(at, under, strict=True) if u and tree.find(Vector(v[i]))[2] > deep], int)
+
+
 def pieces(d: Data, p: dict, atlas: Atlas, wbase: np.ndarray):
     """Everything one person wears and is: dicts of positions (metres), faces, uv per corner, kind, weights, normals."""
     v = body(d, p)
@@ -417,6 +438,7 @@ def pieces(d: Data, p: dict, atlas: Atlas, wbase: np.ndarray):
     hidden[(region == 1) | ((region == 2) & (v[:, 1] > v[region == 1][:, 1].min() - 0.25))] = False   # the neck runs on into the collar
     hidden[shod] = True
     hidden[v[:, 1] < v[:, 1].min() + 0.95] = True                # the foot is in its shoe
+    hidden[covered(d, v, np.where(~hidden & np.isin(region, (1, 2, 3, 4, 7, 8, 9)))[0], out)] = True
     show = (~hidden[fv]).any(1) & (fv < 13380).all(1)
     head = face = None                                           # the first round sets them, the hands borrow them
     for parts, share in (((0, 1, 2), 0.24), ((5, 6, *bare), 0.22 if bare else 0.07)):

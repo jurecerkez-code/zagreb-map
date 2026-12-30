@@ -55,14 +55,27 @@ MATS = {
     "tyre": ("#5d6268", 0.0, 0.40, "matte"),
     "floor": ("#4a4f55", 0.0, 0.85, "matte"), "lining": ("#d9dbdb", 0.0, 0.75, "matte"),
     "seat": ("#24508c", 0.0, 0.90, "matte"), "shell": ("#8b9299", 0.0, 0.55, "matte"),
-    "pole": ("#e8b21c", 0.0, 0.45, "matte"), "dash": ("#24272b", 0.0, 0.80, "matte"),
-    "dash_top": ("#15171a", 0.0, 0.92, "matte"), "button": ("#c33a2c", 0.0, 0.50, "matte"),
+    "pole": ("#e8b21c", 0.0, 0.45, "matte"), "dash": ("#2c3035", 0.0, 0.80, "matte"),
+    "dash_top": ("#1e2125", 0.0, 0.92, "matte"), "button": ("#c33a2c", 0.0, 0.50, "matte"),
     "glass": ("#0e1a22", 0.0, 0.06, "glass"), "wind": ("#13242e", 0.0, 0.05, "wind"),
     "head": ("#ffffff", 0.0, 0.3, "lamp"), "tail": ("#ff0000", 0.0, 0.3, "lamp"),
     "amber": ("#ff9500", 0.0, 0.3, "lamp"), "strip": ("#00ff00", 0.0, 0.3, "lamp"),
-    "screen": ("#0000ff", 0.0, 0.3, "lamp"), "sign": ("#000000", 0.0, 0.3, "sign"),
+    "screen": ("#0000ff", 0.0, 0.3, "lamp"), "go": ("#28e070", 0.0, 0.3, "lamp"),
+    "sign": ("#000000", 0.0, 0.3, "sign"), "sign_in": ("#ff0000", 0.0, 0.3, "sign"), "panel": ("#ffffff", 0.0, 0.5, "panel"),
+    "desk": ("#000000", 0.0, 0.3, "panel"),
 }
-FINAL = ["gloss", "matte", "glass", "wind", "lamp", "sign"]
+FINAL = ["gloss", "matte", "glass", "wind", "lamp", "sign", "panel"]
+
+
+def table(name: str) -> dict:
+    """PLAN and RAIL of web/tram-plan.js: strict JSON inside, so the seats of the model and of its passengers are one list."""
+    text = (Path(__file__).resolve().parent.parent / "web" / "tram-plan.js").read_text()
+    at = text.index("{", text.index(f"export const {name} ="))
+    return json.JSONDecoder().raw_decode(text[at:])[0]
+
+
+PLAN, RAIL = table("PLAN"), table("RAIL")
+BOX_IN, BOX_TOP = 0.43, 0.775      # the housings over the wheels: how far from the middle of the car they begin, how high they stand
 
 
 def lin(hex_: str) -> tuple[float, float, float]:
@@ -176,11 +189,14 @@ def material(name: str):
         p.inputs["Alpha"].default_value = 0.62 if final == "glass" else 0.30
     if final == "lamp":
         glow = {"head": ("#fff4dc", 5), "tail": ("#ff1a10", 3), "amber": ("#ff8a10", 2), "strip": ("#fff6e6", 3),
-                "screen": ("#6fc3ff", 1.2)}[name]
+                "screen": ("#6fc3ff", 1.2), "go": ("#28e070", 1.5)}[name]
         p.inputs["Emission Color"].default_value = (*lin(glow[0]), 1)
         p.inputs["Emission Strength"].default_value = glow[1]
         p.inputs["Base Color"].default_value = (*lin(glow[0]), 1)
     return m
+
+
+KIT: dict = {}                    # what blender/tmk_inside.py puts in place of the plain lining, leaves and fittings
 
 
 # ---------- the body side ----------
@@ -221,14 +237,18 @@ def door(p: Part, side: int, x0: float, x1: float, leaves: int) -> None:
         p.wall(side, b, b + r, z0, z1, "rubber", d + 0.004)
         # the leaf from inside, and its edges: it slides out along the wall when the door opens (web/tram-model.js)
         e = d + 0.036
-        for u0, u1, v0, v1 in ((a, b, z0, g0), (a, b, g1, z1), (a, a + m, g0, g1), (b - m, b, g0, g1)):
-            p.wall(side, u0, u1, v0, v1, "shell", e, inner=True)
+        if "leaf" in KIT:
+            KIT["leaf"](p, side, (a, b, z0, z1), (a + m, b - m, g0, g1), e, d + 0.014, k)
+        else:
+            for u0, u1, v0, v1 in ((a, b, z0, g0), (a, b, g1, z1), (a, a + m, g0, g1), (b - m, b, g0, g1)):
+                p.wall(side, u0, u1, v0, v1, "shell", e, inner=True)
         for x, s in ((a - r, -1), (b + r, 1)):
             y0, y1 = [[side * (half_width(z) - t) for z in (z0, z1)] for t in (d + 0.004, e)]
             q = [(x, y0[0], z0), (x, y1[0], z0), (x, y1[1], z1), (x, y0[1], z1)]
             p.face(q if s * side > 0 else q[::-1], "rubber")
-        hx = b - 0.05 if k % 2 == 0 else a + 0.05            # the grab rail by the closing edge, inside
-        p.rod((hx, side * (W2 - 0.14), 0.85), (hx, side * (W2 - 0.14), 1.75), 0.016, "pole")
+        if "leaf" not in KIT:
+            hx = b - 0.05 if k % 2 == 0 else a + 0.05        # the grab rail by the closing edge, inside
+            p.rod((hx, side * (W2 - 0.14), 0.85), (hx, side * (W2 - 0.14), 1.75), 0.016, "pole")
 
 
 def side_wall(p: Part, side: int, x0: float, x1: float, bays, doors, wheels) -> None:
@@ -242,10 +262,6 @@ def side_wall(p: Part, side: int, x0: float, x1: float, bays, doors, wheels) -> 
         edges = [a, *[x for x in bays if a + 0.35 < x < b - 0.35], b]
         for e0, e1 in zip(edges[:-1], edges[1:], strict=True):
             window(p, side, e0, e1)
-        for e in edges:                                      # inside: the posts between the panes, and the sill's ledge
-            q = min(max(e, a + 0.045), b - 0.045)
-            p.box((q, side * (W2 - 0.052), (SILL + HEAD) / 2), (0.085, 0.045, HEAD - SILL + 0.02), "lining", 0.010)
-        p.box(((a + b) / 2, side * (W2 - 0.082), SILL + 0.004), (b - a, 0.052, 0.034), "shell", 0.010)
         low = sorted({a, b, *[min(b, max(a, c + s * 1.32)) for c in wheels for s in (-1, 1)]})
         for e0, e1 in zip(low[:-1], low[1:], strict=True):
             if e1 - e0 < 1e-4:
@@ -260,47 +276,61 @@ def side_wall(p: Part, side: int, x0: float, x1: float, bays, doors, wheels) -> 
     p.wall(side, x0, x1, HEAD, 2.66, "silver")               # the thin bright line over the glass
     p.wall(side, x0, x1, 2.66, 3.00, "blue")
     p.wall(side, x0, x1, 3.00, 3.33, "roof")
-    # inside: the lining under the sill and over the glass, facing in
     solid = [(a, b) for a, b in zip(cuts[:-1], cuts[1:], strict=True)
              if not any(abs((a + b) / 2 - c) < w / 2 for c, w, _ in doors)]
-    for a, b in solid:
+    KIT.get("lining", lining)(p, side, x0, x1, [[a, *[x for x in bays if a + 0.35 < x < b - 0.35], b] for a, b in solid])
+
+
+def lining(p: Part, side: int, x0: float, x1: float, solid) -> None:
+    """The wall from inside, facing in: under the sill and over the glass, the posts between the panes and the sill's ledge.
+    solid: for each stretch between the doors the edges of its panes."""
+    for edges in solid:
+        a, b = edges[0], edges[-1]
         p.wall(side, a, b, FLOOR, 0.52, "shell", 0.066, inner=True)
         p.wall(side, a, b, 0.52, 0.535, "rubber", 0.072, inner=True)
         p.wall(side, a, b, 0.535, SILL, "lining", 0.06, inner=True)
-        for e0, e1 in zip([a, *[x for x in bays if a + 0.35 < x < b - 0.35]], [*[x for x in bays if a + 0.35 < x < b - 0.35], b], strict=True):
-            if e1 - e0 > 1.1:                                    # the hinged upper light of the longer panes
+        for e in edges:
+            q = min(max(e, a + 0.045), b - 0.045)
+            p.box((q, side * (W2 - 0.052), (SILL + HEAD) / 2), (0.085, 0.045, HEAD - SILL + 0.02), "lining", 0.010)
+        p.box(((a + b) / 2, side * (W2 - 0.082), SILL + 0.004), (b - a, 0.052, 0.034), "shell", 0.010)
+        for e0, e1 in zip(edges[:-1], edges[1:], strict=True):
+            if e1 - e0 > 1.1:                                # the hinged upper light of the longer panes
                 p.box(((e0 + e1) / 2, side * (half_width(2.16) - 0.030), 2.16), (e1 - e0 - 0.09, 0.030, 0.036), "black", 0.006)
     p.wall(side, x0, x1, HEAD - 0.07, HEAD + 0.02, "lining", 0.06, inner=True)
 
 
-def seat(p: Part, x: float, y: float, face: int) -> None:
-    """One moulded seat: a grey shell with a dished, upholstered front, on the axis (x, y), looking along x * face."""
+def turned(x: float, y: float, face: float):
+    """From a seat's own metres (ahead, to its left, up) to the section's."""
+    c, n = math.cos(math.radians(face)), math.sin(math.radians(face))
+    return lambda u, v, z: (x + u * c - v * n, y + u * n + v * c, z)
+
+
+def seat(p: Part, x: float, y: float, face: float) -> None:
+    """One moulded seat: a grey shell with a dished, upholstered front, on the axis (x, y), looking `face` degrees from ahead."""
     front = [(0.205, 0.772), (0.226, 0.812), (0.205, 0.840), (0.11, 0.838), (0.0, 0.826), (-0.12, 0.826), (-0.178, 0.856), (-0.202, 0.93),
              (-0.220, 1.05), (-0.246, 1.22), (-0.272, 1.38), (-0.288, 1.462), (-0.304, 1.488)]
     back = [(0.198, 0.752), (0.02, 0.785), (-0.17, 0.788), (-0.232, 0.845), (-0.258, 1.03), (-0.290, 1.25), (-0.322, 1.46), (-0.318, 1.488)]
-    ys = [-0.212, -0.178, -0.09, 0.09, 0.178, 0.212]
+    ys, to = [-0.212, -0.178, -0.09, 0.09, 0.178, 0.212], turned(x, y, face)
 
     def at(k, w):
         dx, z = front[k]
         edge = max(0.0, (abs(w) - 0.09) / 0.122) ** 2
         lean = min(1.0, max(0.0, (z - 0.85) / 0.12))             # the pan's edges rise, the back's come forward
-        return (x + face * (dx + 0.030 * edge * lean), y + w, z + 0.020 * edge * (1 - lean))
+        return to(dx + 0.030 * edge * lean, w, z + 0.020 * edge * (1 - lean))
 
-    def put(q, mat):
-        p.face(q if face > 0 else q[::-1], mat, True)
     for k in range(len(front) - 1):
         for a, b in zip(ys[:-1], ys[1:], strict=True):
             cloth = abs(a + b) / 2 < 0.18 and 0 < k < len(front) - 2
-            put([at(k, a), at(k, b), at(k + 1, b), at(k + 1, a)], "seat" if cloth else "shell")
+            p.face([at(k, a), at(k, b), at(k + 1, b), at(k + 1, a)], "seat" if cloth else "shell", True)
     for (x0, z0), (x1, z1) in zip(back[:-1], back[1:], strict=True):
-        put([(x + face * x0, y + 0.205, z0), (x + face * x0, y - 0.205, z0), (x + face * x1, y - 0.205, z1), (x + face * x1, y + 0.205, z1)], "shell")
+        p.face([to(x0, 0.205, z0), to(x0, -0.205, z0), to(x1, -0.205, z1), to(x1, 0.205, z1)], "shell", True)
     for s in (-1, 1):                                            # the rim that joins the two
         w = s * ys[-1]
         for k in range(len(front) - 1):
             t0, t1 = k / (len(front) - 1) * (len(back) - 1), (k + 1) / (len(front) - 1) * (len(back) - 1)
             b0, b1 = (tuple(back[int(t)][c] + (back[min(int(t) + 1, len(back) - 1)][c] - back[int(t)][c]) * (t % 1) for c in (0, 1)) for t in (t0, t1))
-            q = [at(k, w), at(k + 1, w), (x + face * b1[0], y + s * 0.205, b1[1]), (x + face * b0[0], y + s * 0.205, b0[1])]
-            put(q if s > 0 else q[::-1], "shell")
+            q = [at(k, w), at(k + 1, w), to(b1[0], s * 0.205, b1[1]), to(b0[0], s * 0.205, b0[1])]
+            p.face(q if s > 0 else q[::-1], "shell", True)
 
 
 def strap(p: Part, x: float, y: float, z: float) -> None:
@@ -313,8 +343,9 @@ def strap(p: Part, x: float, y: float, z: float) -> None:
         p.rod(a, b, 0.0085, "shell", 5)
 
 
-def interior(p: Part, x0: float, x1: float, seats, poles, doors=(), screens=(), signs=(), wheels=()) -> None:
-    """seats: pairs (x, y, facing); poles: (x, y); doors: (centre, width) on the right; screens: glass beside a door."""
+def interior(p: Part, name: str, x0: float, x1: float, doors=(), signs=()) -> None:
+    """The inside of section `name` as web/tram-plan.js lays it out; doors: (centre, width) on the right."""
+    plan = PLAN[name]
     p.face([(x0, -1.08, FLOOR), (x1, -1.08, FLOOR), (x1, 1.08, FLOOR), (x0, 1.08, FLOOR)], "floor")
     # The ceiling across: a flat middle, a step, the light's diffuser, a cove down to the wall over the windows.
     half = [(0.0, 2.945), (0.40, 2.945), (0.415, 2.915), (0.45, 2.912), (0.60, 2.885), (0.64, 2.872), (0.80, 2.835), (0.93, 2.765), (1.01, 2.67), (1.048, 2.56)]
@@ -328,36 +359,43 @@ def interior(p: Part, x0: float, x1: float, seats, poles, doors=(), screens=(), 
         p.box((cx, 0, 2.944), (0.62, 0.34, 0.012), "shell", 0.004)
         for j in range(5):
             p.box((cx, -0.12 + 0.06 * j, 2.936), (0.56, 0.018, 0.008), "rubber")
-    for s in (-0.56, 0.56):                                  # the rails overhead, on hangers, with straps
-        p.rod((x0 + 0.12, s, 2.26), (x1 - 0.12, s, 2.26), 0.017, "pole", 8)
+    for s in (-RAIL["y"], RAIL["y"]):                        # the rails overhead, on hangers, with straps
+        p.rod((x0 + 0.12, s, RAIL["h"]), (x1 - 0.12, s, RAIL["h"]), 0.017, "pole", 8)
         m = max(2, round((x1 - x0) / 1.9))
         for k in range(m + 1):
             hx = x0 + 0.12 + k * (x1 - x0 - 0.24) / m
-            p.rod((hx, s, 2.26), (hx, s, 2.90), 0.013, "pole", 6)
+            p.rod((hx, s, RAIL["h"]), (hx, s, 2.90), 0.013, "pole", 6)
         k = x0 + 0.62
         while k < x1 - 0.4:
-            strap(p, k, s, 2.262)
-            k += 0.78
-    for x, y, face in seats:                                 # a pair of seats, facing forward (1) or back (-1)
-        for dy in (-0.222, 0.222):
-            seat(p, x, y + dy, face)
-        p.box((x - face * 0.02, y, 0.55), (0.30, 0.62, 0.42), "shell", 0.03)
-        aisle = -1 if y > 0 else 1                           # the hand hold on the aisle's shoulder of the backrest
-        ax, ay = x - face * 0.300, y + aisle * 0.40
-        p.rod((ax, ay, 1.30), (ax - face * 0.02, ay + aisle * 0.045, 1.36), 0.011, "pole", 6)
-        p.rod((ax - face * 0.02, ay + aisle * 0.045, 1.36), (ax - face * 0.03, ay + aisle * 0.045, 1.50), 0.011, "pole", 6)
-        p.rod((ax - face * 0.03, ay + aisle * 0.045, 1.50), (ax - face * 0.02, ay, 1.53), 0.011, "pole", 6)
-        p.rod((ax - face * 0.02, ay, 1.53), (ax - face * 0.015, y - aisle * 0.40, 1.53), 0.011, "pole", 6)
-    for x, y in poles:
+            strap(p, k, s, RAIL["h"] + 0.002)
+            k += RAIL["step"]
+    over = [w for w in plan["wheels"]]
+    for a, b in over:                                        # the low floor's price: a housing over each pair of wheels, and the seats on it
+        for s in (-1, 1):
+            p.box(((a + b) / 2, s * (BOX_IN + 1.07) / 2, (FLOOR + BOX_TOP) / 2), (b - a, 1.07 - BOX_IN, BOX_TOP - FLOOR), "shell", 0.035)
+            p.box(((a + b) / 2, s * 1.025, (BOX_TOP + SILL) / 2), (b - a, 0.10, SILL - BOX_TOP), "shell", 0.012)
+    for x, y, face in plan["seats"]:
+        seat(p, x, y, face)
+        to = turned(x, y, face)
+        if any(a < x < b for a, b in over):
+            continue
+        wall = math.copysign(1.0, y)                         # hung from the wall on a beam, one leg to the floor: the floor runs on under it
+        for u in (-0.06, 0.10):
+            q = to(u, 0, 0)
+            p.rod((q[0], wall * 1.06, 0.742), (q[0], y - wall * 0.17, 0.742), 0.016, "steel", 5)
+        if abs(y) < 0.6 or abs(y) > 0.75 and not any(abs(o[0] - x) < 0.01 and abs(o[1]) < 0.6 and o[1] * y > 0 for o in plan["seats"]):
+            q = to(0.02, 0, 0)                               # the hand hold on the aisle's shoulder of the backrest
+            p.rod((q[0], y, FLOOR), (q[0], y, 0.745), 0.020, "steel", 6)
+            v = -math.copysign(0.232, y) * math.cos(math.radians(face))
+            for a, b in (((-0.262, 1.20), (-0.300, 1.32)), ((-0.300, 1.32), (-0.330, 1.50)), ((-0.330, 1.50), (-0.322, 1.545))):
+                p.rod(to(a[0], v, a[1]), to(b[0], v, b[1]), 0.011, "pole", 6)
+            p.rod(to(-0.322, v, 1.545), to(-0.322, v * 0.25, 1.545), 0.011, "pole", 6)
+    for x, y in plan["poles"]:
         p.rod((x, y, FLOOR), (x, y, 2.90), 0.018, "pole", 10)
         for z in (FLOOR + 0.012, 2.888):
             p.cyl((x, y, z), 0.036, 0.024, "shell", seg=10)
-    for c in wheels:                                         # the low floor's price: a housing over each pair of wheels
-        for s in (-1, 1):
-            a, b = max(x0 + 0.02, c - 1.24), min(x1 - 0.02, c + 1.24)
-            p.box(((a + b) / 2, s * 0.72, 0.445), (b - a, 0.66, 0.21), "shell", 0.03)
     for c, w in doors:
-        # the yellow edge of the step, the panel over the door with the line's map, a button on the post
+        # the yellow edge of the step, the panel over the door with the line's map
         p.face([(c - w / 2, -1.07, FLOOR + .003), (c + w / 2, -1.07, FLOOR + .003), (c + w / 2, -0.99, FLOOR + .003), (c - w / 2, -0.99, FLOOR + .003)], "pole")
         y, z = -1.012, 2.60                                  # it hangs a hand's breadth clear of the ceiling's cove
         q = [(-0.46, 0.0, 0.0), (0.46, 0.0, 0.0), (0.46, 0.080, 0.130), (-0.46, 0.080, 0.130)]
@@ -365,18 +403,24 @@ def interior(p: Part, x0: float, x1: float, seats, poles, doors=(), screens=(), 
         for k, m in enumerate(("button", "blue", "pole")):
             a, b = 0.030 + 0.026 * k, 0.040 + 0.026 * k
             p.face([(c + u, y + 0.004 + v * 0.615, z + v) for u, v in ((-0.42, a), (0.42, a), (0.42, b), (-0.42, b))][::-1], m)
-    for x, s in screens:                                     # a pane between a door and the seats: s is its side of the pole
-        p.face([(x, -1.05, 0.62), (x, -0.58, 0.62), (x, -0.58, 1.86), (x, -1.05, 1.86)], "glass")
-        for z in (0.60, 1.88):
-            p.rod((x, -1.06, z), (x, -0.55, z), 0.014, "pole", 6)
-        p.box((x + s * 0.012, -0.55, 1.36), (0.10, 0.10, 0.19), "pole", 0.018)            # the ticket validator on its pole
-        p.box((x + s * 0.064, -0.55, 1.385), (0.006, 0.066, 0.055), "rubber")
-        p.box((x + s * 0.064, -0.55, 1.315), (0.006, 0.050, 0.016), "steel")
-        p.cyl((x, -0.52, 1.10), 0.020, 0.022, "button", "y", 10)
+        # beside it, on a pole: a pane that keeps the draught off the seats, the validator and the button to stop
+        for x, y in plan["poles"]:
+            if y < -0.48 and 0 < abs(x - c) - w / 2 < 0.13:
+                s = math.copysign(1.0, c - x)
+                p.cyl((x, y + 0.03, 1.20), 0.020, 0.022, "button", "y", 10)
+                pane = any(abs(o[0] - x) < 1.0 and o[1] < 0 and (o[0] - x) * s < 0 for o in plan["seats"])
+                if not pane and len(doors) > 1:
+                    continue
+                if pane:
+                    p.face([(x, -1.05, 0.62), (x, y - 0.03, 0.62), (x, y - 0.03, 1.86), (x, -1.05, 1.86)], "glass")
+                    for z in (0.60, 1.88):
+                        p.rod((x, -1.06, z), (x, y, z), 0.014, "pole", 6)
+                p.box((x + s * 0.012, y, 1.46), (0.10, 0.10, 0.19), "dash", 0.018)
+                p.box((x + s * 0.064, y, 1.485), (0.006, 0.066, 0.055), "rubber")
     for x in signs:                                          # the next-stop display across the aisle, read from both ends
-        p.box((x, 0, 2.745), (0.10, 0.98, 0.21), "black", 0.012)
+        p.box((x, 0, 2.765), (0.08, 0.86, 0.18), "black", 0.012)
         for s in (-1, 1):
-            q = [(x + s * 0.052, s * 0.45, 2.670), (x + s * 0.052, -s * 0.45, 2.670), (x + s * 0.052, -s * 0.45, 2.820), (x + s * 0.052, s * 0.45, 2.820)]
+            q = [(x + s * 0.042, s * 0.40, 2.695), (x + s * 0.042, -s * 0.40, 2.695), (x + s * 0.042, -s * 0.40, 2.835), (x + s * 0.042, s * 0.40, 2.835)]
             p.face(q[::-1], "sign", uvs=[(1, 1), (0, 1), (0, 0), (1, 0)])
 
 
@@ -491,12 +535,9 @@ def front() -> Part:
         p.wall(s, cab, x1, 2.66, 3.00, "blue")
         p.wall(s, cab, x1, 3.00, 3.33, "roof")
         p.wall(s, cab - 0.006, cab + 0.006, 0.30, 2.60, "rubber", -0.002)
-        # the mirrors, on short arms from the cab's corner
-        p.rod((x1 + 0.10, s * 1.10, 2.42), (x1 + 0.30, s * 1.36, 2.36), 0.018, "rubber")
-        p.box((x1 + 0.31, s * 1.38, 2.12), (0.09, 0.17, 0.44), "black", 0.02)
-    interior(p, x0, cab, [(-2.75, 0.70, 1), (-1.95, 0.70, 1), (-0.55, 0.70, -1), (0.35, 0.70, 1), (-2.75, -0.70, 1),
-                          (-1.95, -0.70, 1), (-0.75, -0.70, 1)], [(0.35, -0.55)],
-             doors=[(0.82, 0.76)], screens=[(0.35, 1)], signs=[1.9], wheels=b)
+        # no mirrors: a camera looks back along each side, in a pod by the cab's roof
+        p.box((x1 - 0.16, s * (half_width(2.76) + 0.045), 2.76), (0.24, 0.10, 0.075), "black", 0.024)
+    KIT.get("interior", interior)(p, "front", x0, cab, doors=[(0.82, 0.76)], signs=[-0.4])
     under(p, x0, x1 + 0.4, b)
     nose(p, x1, 1, False)
     unit(p, -0.6, 3.0, 1.35, 0.26)
@@ -509,9 +550,7 @@ def suspended(name: str) -> Part:
     p, x0, x1 = Part(name), -SUSP / 2, SUSP / 2
     side_wall(p, -1, x0, x1, [0.0], [(-1.72, 1.36, 2), (1.72, 1.36, 2)], [])
     side_wall(p, 1, x0, x1, [-1.6, 0.0, 1.6], [], [])
-    interior(p, x0, x1, [(-2.3, 0.70, 1), (-1.5, 0.70, 1), (1.5, 0.70, -1), (2.3, 0.70, -1), (-0.38, -0.70, 1),
-                         (0.42, -0.70, -1)], [(-2.47, -0.55), (-0.97, -0.55), (0.97, -0.55), (2.47, -0.55), (0, 0.45)],
-             doors=[(-1.72, 1.36), (1.72, 1.36)], screens=[(-0.97, -1), (0.97, 1)], signs=[0.0])
+    KIT.get("interior", interior)(p, "second", x0, x1, doors=[(-1.72, 1.36), (1.72, 1.36)], signs=[0.0])
     under(p, x0, x1, [])
     unit(p, 0, 3.4, 1.4, 0.28)
     fairing(p, x0 + 0.05, x1 - 0.05)
@@ -526,7 +565,7 @@ def middle() -> Part:
     p, x0, x1 = Part("middle"), -MID / 2, MID / 2
     for s in (-1, 1):
         side_wall(p, s, x0, x1, [0.0], [], [0.0])
-    interior(p, x0, x1, [(-0.95, 0.70, 1), (0.95, 0.70, -1), (-0.95, -0.70, 1), (0.95, -0.70, -1)], [], wheels=[0.0])
+    KIT.get("interior", interior)(p, "middle", x0, x1)
     under(p, x0, x1, [0.0])
     fairing(p, x0 + 0.05, x1 - 0.05)
     p.box((0, 0, 3.37), (1.5, 0.9, 0.10), "unit", 0.02)
@@ -536,23 +575,30 @@ def middle() -> Part:
     return p
 
 
+def back_wall(p: Part, xb: float) -> None:
+    """Behind the last seats: the end's own lining, and the desk for driving backwards in the depot shut in a cabinet."""
+    nose(p, xb, -1, True, liner=True)
+    p.box((xb - 0.20, 0, 0.735), (0.10, 2.12, 0.78), "lining", 0.02)
+    p.face([(xb + 0.02, 1.05, 2.905), (xb - 0.40, 0.95, 2.905), (xb - 0.40, -0.95, 2.905), (xb + 0.02, -1.05, 2.905)], "lining")
+
+
 def rear() -> Part:
     p, x0, x1 = Part("rear"), -END / 2 + NOSE, END / 2
     b = [BOGIES[2] - CENTRE["rear"]]
-    side_wall(p, -1, x0, x1, [-0.9, 0.6], [(2.55, 0.86, 1)], b)
-    side_wall(p, 1, x0, x1, [-0.9, 0.6, 2.1], [], b)
-    interior(p, x0, x1, [(-1.5, 0.70, 1), (-0.7, 0.70, 1), (0.1, 0.70, 1), (0.9, 0.70, 1), (-1.5, -0.70, 1),
-                         (-0.7, -0.70, 1), (0.1, -0.70, 1), (0.9, -0.70, 1), (2.5, 0.70, -1)],
-             [(2.0, -0.55), (3.1, -0.55)], doors=[(2.55, 0.86)], screens=[(2.05, 1)], signs=[-0.2], wheels=b)
+    side_wall(p, -1, x0, x1, [-1.62, 0.30], [(2.55, 0.86, 1)], b)
+    side_wall(p, 1, x0, x1, [-1.62, 0.30, 1.90], [], b)
+    KIT.get("interior", interior)(p, "rear", x0, x1, doors=[(2.55, 0.86)], signs=[0.8])
     under(p, x0 - 0.4, x1, b)
     nose(p, x0, -1, True)
+    KIT.get("back_wall", back_wall)(p, x0)
     unit(p, 0.6, 3.0, 1.35, 0.26)
     fairing(p, x0 + 0.6, x1 - 0.05)
     return p
 
 
-def bellows() -> Part:
-    """One joint: ribs of dark rubber round the gangway, and the floor's turntable. 0.5 m, a little over for overlap."""
+def bellows(plain: bool = True) -> Part:
+    """One joint: ribs of dark rubber round the gangway, and the floor's turntable. 0.5 m, a little over for overlap.
+    plain: with its lining, which the closer model folds finer."""
     p, n = Part("bellows"), 6
     zs = [0.30, 0.38, 0.70, 1.02, 1.80, 2.62, 2.84, 3.00, 3.10]
     w = 0.62
@@ -571,7 +617,7 @@ def bellows() -> Part:
     half = [(1.005, FLOOR), (1.040, 1.02), (1.035, 1.80), (1.010, 2.52), (0.965, 2.68), (0.86, 2.79), (0.68, 2.86), (0.40, 2.905), (0.0, 2.915)]
     arch = [(-y, z) for y, z in half] + [(y, z) for y, z in half[-2::-1]]
     folds = 10
-    for k in range(folds):
+    for k in range(folds if plain else 0):
         x0, x1 = -w / 2 + k * w / folds, -w / 2 + (k + 1) * w / folds
         a, b = (1.0, 0.955) if k % 2 else (0.955, 1.0)
         for (y0, z0), (y1, z1) in zip(arch[:-1], arch[1:], strict=True):
@@ -619,8 +665,9 @@ def pantograph() -> Part:
     return p
 
 
-def cab() -> Part:
-    """What the driver sees, on the front section's origin: the desk, its screens and handle, the pillars, the seat."""
+def cab(plain: bool = True) -> Part:
+    """What the driver sees, on the front section's origin: the desk, its screens and handle, the pillars, the seat.
+    plain: with a seat and a bulkhead, which the closer model has its own of."""
     p, xb = Part("cab"), END / 2 - NOSE
     nose(p, xb, 1, False, liner=True)
     # The desk top runs from the driver to the glass, following the face's own curve.
@@ -639,19 +686,21 @@ def cab() -> Part:
         p.box(c, (0.020, w + 0.03, 0.19), "rubber", 0.005, tilt)
         n = tilt @ Vector((-0.0125, 0, 0))
         q = [c + n + tilt @ Vector((0, s * w / 2, z)) for s, z in ((1, -0.08), (-1, -0.08), (-1, 0.08), (1, 0.08))]
-        p.face([tuple(v) for v in q], "sign" if y == 0 else "screen", uvs=[(0, 0), (1, 0), (1, 1), (0, 1)])
-    for k in range(8):                                        # two rows of buttons on the right
+        u0, u1 = (0, 1) if plain else (0.25, 0.75) if y == 0 else (0, 0.25) if y > 0 else (0.75, 1)      # web/tram-panels.js makeDesk
+        p.face([tuple(v) for v in q], "desk" if not plain else "sign" if y == 0 else "screen", uvs=[(u0, 0), (u1, 0), (u1, 1), (u0, 1)])
+    for k in range(8 if plain else 0):                        # two rows of buttons on the right
         p.cyl((xb + 0.28 - 0.055 * (k // 4), -0.62 - 0.06 * (k % 4), 1.045 - 0.022 * (k // 4)), 0.016, 0.02,
               ("pole", "button", "white", "steel")[k % 4], seg=8)
     p.box((xb + 0.30, 0.66, 1.05), (0.24, 0.16, 0.05), "rubber", 0.015)
     # the seat behind, the bulkhead and its window line
-    p.box((xb - 0.62, 0, 0.92), (0.50, 0.52, 0.12), "dash", 0.04)
-    p.box((xb - 0.88, 0, 1.36), (0.12, 0.50, 0.80), "dash", 0.04)
-    p.box((xb - 0.62, 0, 0.62), (0.20, 0.20, 0.52), "under")
+    if plain:
+        p.box((xb - 0.62, 0, 0.92), (0.50, 0.52, 0.12), "dash", 0.04)
+        p.box((xb - 0.88, 0, 1.36), (0.12, 0.50, 0.80), "dash", 0.04)
+        p.box((xb - 0.62, 0, 0.62), (0.20, 0.20, 0.52), "under")
     x = xb - 1.00
     # Glass from the desk's height up, as the real one has: the front seats look past the driver down the line.
     for y0, y1, z0, z1 in ((-1.08, 1.08, FLOOR, 1.12), (-1.04, 1.04, 2.42, 2.92), (-1.07, -0.99, 1.12, 2.42),
-                           (0.99, 1.07, 1.12, 2.42), (-0.20, -0.14, 1.12, 2.42)):
+                           (0.99, 1.07, 1.12, 2.42), (-0.20, -0.14, 1.12, 2.42)) if plain else ():
         p.box((x, (y0 + y1) / 2, (z0 + z1) / 2), (0.03, y1 - y0, z1 - z0), "lining", 0.004)
     for y0, y1 in ((-0.99, -0.20), (-0.14, 0.99)):
         p.face([(x, y0, 1.12), (x, y1, 1.12), (x, y1, 2.42), (x, y0, 2.42)], "glass")
@@ -717,7 +766,7 @@ def final_material(name: str, ao=None):
     m.use_nodes = True
     nt = m.node_tree
     p = nt.nodes["Principled BSDF"]
-    rough = {"gloss": 0.28, "matte": 0.72, "glass": 0.06, "wind": 0.05, "lamp": 0.4, "sign": 0.5}[name]
+    rough = {"gloss": 0.28, "matte": 0.72, "glass": 0.06, "wind": 0.05, "lamp": 0.4, "sign": 0.5, "panel": 0.5}[name]
     p.inputs["Roughness"].default_value = rough
     p.inputs["Metallic"].default_value = 0.0
     vc = nt.nodes.new("ShaderNodeVertexColor")
@@ -727,7 +776,7 @@ def final_material(name: str, ao=None):
         p.inputs["Alpha"].default_value = 0.62 if name == "glass" else 0.26
         m.surface_render_method = "BLENDED"
     m.use_backface_culling = name not in ("wind",)
-    if ao and name in ("gloss", "matte"):
+    if ao and name in ("gloss", "matte", "panel"):
         img = nt.nodes.new("ShaderNodeTexImage")
         img.image = ao
         uv = nt.nodes.new("ShaderNodeUVMap")
@@ -764,13 +813,9 @@ def to_vertex_colours(ob, mats) -> None:
     me.polygons.foreach_set("material_index", finals)
 
 
-def bake_ao(obs, size: int, samples: int):
-    sc = bpy.context.scene
-    sc.render.engine = "CYCLES"
-    sc.cycles.samples = samples
-    sc.cycles.use_denoising = False
-    sc.world = sc.world or bpy.data.worlds.new("w")
-    sc.world.light_settings.distance = 1.6
+def unwrap(obs, size: int, weigh=None):
+    """All of the objects laid out on one picture, which is answered and ready to be baked to.
+    weigh: for an object, how many times its usual share of the picture each face gets, along a side."""
     img = bpy.data.images.new("tmk_ao", size, size, alpha=False, float_buffer=False)
     img.colorspace_settings.name = "Non-Color"
     img.generated_color = (1, 1, 1, 1)
@@ -790,8 +835,31 @@ def bake_ao(obs, size: int, samples: int):
     bpy.ops.object.mode_set(mode="EDIT")
     bpy.ops.mesh.select_all(action="SELECT")
     bpy.ops.uv.smart_project(angle_limit=math.radians(60), island_margin=0.0015, area_weight=0.0)
+    if weigh:
+        bpy.ops.object.mode_set(mode="OBJECT")
+        for ob in obs:
+            uv = ob.data.uv_layers["ao"].uv
+            a = np.empty(len(uv) * 2, np.float32)
+            uv.foreach_get("vector", a)
+            n = np.empty(len(ob.data.polygons), int)
+            ob.data.polygons.foreach_get("loop_total", n)
+            uv.foreach_set("vector", (a.reshape(-1, 2) * np.repeat(weigh(ob), n)[:, None]).ravel().astype(np.float32))
+        bpy.ops.object.mode_set(mode="EDIT")
+        bpy.ops.mesh.select_all(action="SELECT")
+        bpy.ops.uv.select_all(action="SELECT")
     bpy.ops.uv.pack_islands(margin=0.0018, rotate=True)
     bpy.ops.object.mode_set(mode="OBJECT")
+    return img
+
+
+def bake_ao(obs, size: int, samples: int, weigh=None):
+    sc = bpy.context.scene
+    sc.render.engine = "CYCLES"
+    sc.cycles.samples = samples
+    sc.cycles.use_denoising = False
+    sc.world = sc.world or bpy.data.worlds.new("w")
+    sc.world.light_settings.distance = 1.6
+    img = unwrap(obs, size, weigh)
     bpy.ops.object.bake(type="AO", margin=5, use_clear=False)
     # The sampler's grain, off: a median over each texel's neighbours keeps the corners, a mean smooths what is left.
     a = np.empty(size * size * 4, np.float32)
@@ -858,7 +926,8 @@ def street() -> None:
     p.done()
 
 
-def export(path: Path, obs) -> None:
+def export(path: Path, obs, image: tuple[str, bytes] | None = None) -> None:
+    """image: (type, bytes) of the picture to pack in place of the exporter's own."""
     for o in bpy.context.selected_objects:
         o.select_set(False)
     for o in obs:
@@ -869,7 +938,7 @@ def export(path: Path, obs) -> None:
                               export_yup=True, export_apply=True, export_image_format="WEBP", export_image_quality=72,
                               export_texcoords=True, export_normals=True, export_vertex_color="MATERIAL",
                               export_animations=False, export_cameras=False, export_lights=False)
-    data = gzip.compress(pack(raw.read_bytes()), 9, mtime=0)
+    data = gzip.compress(pack(raw.read_bytes(), image), 9, mtime=0)
     before = raw.stat().st_size
     raw.unlink()
     path.with_suffix(".glb.gz").write_bytes(data)
@@ -902,7 +971,7 @@ def fittings(pos: np.ndarray, tri: np.ndarray) -> np.ndarray:
     return (inside & ((hi - lo).max(1) < 1.2))[piece[tri[:, 0]]]
 
 
-def pack(glb: bytes) -> bytes:
+def pack(glb: bytes, image: tuple[str, bytes] | None = None) -> bytes:
     """The exporter's floats as small integers (KHR_mesh_quantization): positions in 1/2000 m, normals in a byte, the
     two texture coordinates and the colour normalised. A third of the bytes, and nothing to decode in the browser
     but a typed array."""
@@ -945,10 +1014,10 @@ def pack(glb: bytes) -> bytes:
             attrs["POSITION"] = add(np.c_[np.round(pos * 2000), np.zeros(len(pos))], "VEC4", 5122)
             nor, _ = read(at["NORMAL"])
             attrs["NORMAL"] = add(np.c_[np.round(nor * 127), np.zeros(len(nor))], "VEC4", 5120, True)
-            uv, _ = read(at["TEXCOORD_0"]) if name == "sign" else (None, None)
-            if name == "sign":
+            uv, _ = read(at["TEXCOORD_0"]) if name in ("sign", "panel") else (None, None)
+            if name in ("sign", "panel"):
                 attrs["TEXCOORD_0"] = add(np.round(np.clip(uv, 0, 1) * 65535), "VEC2", 5123, True)
-            if name in ("gloss", "matte") and "TEXCOORD_1" in at:
+            if name in ("gloss", "matte", "panel") and "TEXCOORD_1" in at:
                 uv, _ = read(at["TEXCOORD_1"])
                 attrs["TEXCOORD_1"] = add(np.round(np.clip(uv, 0, 1) * 65535), "VEC2", 5123, True)
             col, a = read(at["COLOR_0"])
@@ -964,13 +1033,13 @@ def pack(glb: bytes) -> bytes:
                 small = fittings(pos, tri)
                 idx = np.r_[tri[~small], tri[small]].reshape(-1, 1)
                 prim["extras"] = {"fittings": int(small.sum()) * 3}
-            prims.append({**prim, "indices": add(idx, "SCALAR", 5123)})
+            prims.append({**prim, "indices": add(idx, "SCALAR", 5123 if len(pos) < 65536 else 5125)})
         meshes.append({"name": m["name"], "primitives": prims})
     images = []
     for im in doc.get("images", []):
         v = doc["bufferViews"][im["bufferView"]]
-        images.append({"mimeType": im["mimeType"], "name": im.get("name", ""),
-                       "bufferView": put(binary[v.get("byteOffset", 0):v.get("byteOffset", 0) + v["byteLength"]])})
+        kind, data = image or (im["mimeType"], binary[v.get("byteOffset", 0):v.get("byteOffset", 0) + v["byteLength"]])
+        images.append({"mimeType": kind, "name": im.get("name", ""), "bufferView": put(data)})
     out = {"asset": {"version": "2.0", "generator": "blender/tmk2200.py"},
            "extensionsUsed": ["KHR_mesh_quantization"], "extensionsRequired": ["KHR_mesh_quantization"],
            "scene": 0, "scenes": [{"nodes": list(range(len(meshes)))}],

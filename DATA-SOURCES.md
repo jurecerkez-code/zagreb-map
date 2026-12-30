@@ -53,6 +53,10 @@ Which business stands where (`signs.json.gz` in the streets' version, made by `p
 
 The records date 3,891 buildings well enough to say when each came, and the cadastre says of 3,824 others only "before 1968" or "1968 to 2007". The film of the city's growth lets the rest come with their neighbours (`growth.bin.gz`, `pipeline/s36_growth.py`). That order is a guess, made for the film alone. The film says so while it plays, and the guess is in no card, no count and no filter. That the estates over the Sava were begun in 1957, with Savski Gaj and Zapruđe first, is from [a paper on their planning](https://hrcak.srce.hr/file/327988); that most of the others came from 1968 on is from [the City's own study](https://www.zagreb.hr/UserDocsImages/gu%20za%20strategijsko%20planiranje/07%20Novi%20Zagreb%20zapad.pdf); both were read only as a search engine quotes them. The land before the houses (`fields.avif`, `pipeline/s37_fields.py`) is laid from pieces of the City's orthophoto where fields, orchards and woods still lie today: a drawing, not a survey.
 
+## The tram's inside
+
+The numbers in `web/tram-plan.js` come from what is written about the TMK 2200, read in search results, for the pages themselves were not reachable from where the map was built: 32 m long and 2.3 m wide, five sections, a floor at 350 mm and 300 mm at the doors, two series of seventy, of which the later (from car 2271 on) has 41 seats and room for 161 to stand, with the seats over the wheels turned to the aisle ([Wikipedia](https://en.wikipedia.org/wiki/TMK_2200), [the maker's leaflet of 2010](https://www.trampicturebook.de/tram/europ_ne/kroatien/zagreb/pics-zet2200/1Letak_TMK_2200_eng_07_10.pdf), [ZET](https://www.zgh.hr/aktualnosti-10/novosti-170/636)). Where each seat, pole and button is, and what the desk and the sounds are like, is by eye. No sign, logo, photograph or recording of the operator or the maker is used.
+
 ## Coordinate systems
 
 The City's data uses SWEREF 99 18 00 (EPSG:3011), which the pipeline works in. Lantmäteriet and RAÄ publish in SWEREF 99 TM (EPSG:3006); the pipeline reprojects them.

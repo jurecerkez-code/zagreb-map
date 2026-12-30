@@ -4984,6 +4984,7 @@ function sitAt(place) {
   if (!ride || !PLACES[place]) return;
   ride.place = place;
   ride.free = freeFor(place);
+  trams?.eyeIn(PLACES[place].s, PLACES[place].x);
   rideLook.start(PLACES[place].yaw, PLACES[place].pitch);
   if (ride.inside && !calm.matches) blink();
   hud.seat(place);
@@ -5082,7 +5083,9 @@ function stepRide(dt, now = performance.now()) {
     next: s?.stop ? { name: s.stop, sec: s.standing ? s.leaves : s.arrives } : null, standing: !!s?.standing,
     speedKmh: v * 3.6, live: !!o.live, staleSec: trams.liveAt ? (Date.now() / 1000 - trams.liveAt) : null, fetchedAt: trams.liveAt || null,
   });
+  const [first, second] = o.pose.sections;      // how sharply the car bends where its first joint is: their headings, 7 m apart
   rideSound.step({ v, along: o.d, notch: o.notch || 0, wet: weather.kind === 'rain' ? 1 : 0, outside: !!place.out, leaves: s?.standing ? s.leaves : null,
+    arrives: s && !s.standing ? s.arrives : null, door: o.door || 0, bend: Math.atan2(first.fx * second.fz - first.fz * second.fx, first.fx * second.fx + first.fz * second.fz) / 7,
     stop: s?.stop ? { id: `${s.stop}${Math.round(s.at)}`, words: s.standing ? null : T('ui.ride.say', { stop: s.stop }) } : null, low: radio.state === 'playing' });
   lookOut(now);
 }
@@ -5731,7 +5734,7 @@ const offerRide = () => boarding.show(!ride && (trams ? tramsShown() : !tramsFai
 offerRide();
 async function loadTrams() {
   try {
-    trams = await makeTrams({ THREE, base: TRAMS_DATA, scene, camera, surfaceAt, uniforms, on: tramsOn, compiled });
+    trams = await makeTrams({ THREE, renderer, base: TRAMS_DATA, scene, camera, surfaceAt, uniforms, on: tramsOn, small: coarse.matches, compiled });
     window.__trams = () => trams;      // a dev hook: what the layer drew and what is under a point, for probes
     trams.setNight(!!uniforms.uNight.value);   // unlit materials glow in the Night mode without this
     trams.step(tramsShown());

@@ -90,4 +90,14 @@
   .ride-tools button { flex: 1 1 0; min-width: 0; }
   .ride-live { font-size: 10px; }
 }
+/* A phone held upright: where the tram goes and the next stop each have a line of their own, whole. */
+@media (max-width: 520px) {
+  .ride-facts { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 3px 10px; }
+  .ride-head { display: contents; }
+  .ride-line { grid-area: 1 / 1 / 3 / 2; }
+  .ride-dest { grid-area: 1 / 2; }
+  .ride-speed { grid-area: 1 / 3; min-width: 0; }
+  .ride-live { grid-area: 1 / 4; }
+  .ride-next { grid-area: 2 / 2 / 3 / 5; }
+}
 @media (prefers-reduced-motion: reduce) { .ride-frame.blink::after { animation: none; } .board-open { transition: none; } }
