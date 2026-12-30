@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import * as THREE from '../vendor/three.module.js';
-import { readRows, courtsOn, furnishings, groundsAt, gridOf, partMesh, PARTS, makeSport, PLAIN, FOOTBALL, BASKETBALL, HANDBALL, TENNIS, VOLLEYBALL, TRACK } from '../sport.js';
+import { readRows, courtsOn, furnishings, groundsAt, gridOf, layersOf, partMesh, PARTS, makeSport, PLAIN, FOOTBALL, BASKETBALL, HANDBALL, TENNIS, VOLLEYBALL, TRACK } from '../sport.js';
 
 const file = readFileSync(new URL('../models/sport.json.gz', import.meta.url)), rows = readRows(JSON.parse(gunzipSync(file)));
 const near = (x, z, r, kind) => rows.filter(p => p.kind === kind && Math.hypot(p.x - x, p.z - z) < r);
@@ -70,4 +70,12 @@ test('they lie on the ground, and only what is near stands', async () => {
     uniforms.uReal.value = 0; s.step(camera);
     assert.equal(s.group.visible, false);
   } finally { globalThis.fetch = was; }
+});
+
+test('a court marked out on a larger ground lies over it, and no bare ground lies under a pitch', () => {
+  const at = (x, l, w, kind = 1) => ({ kind, x, z: 0, c: 1, s: 0, l, w, rgb: [0, 0, 0], lanes: 0 });
+  assert.deepEqual([...layersOf([at(5, 28, 15, 2), at(0, 100, 60), at(6, 9, 9, 5), at(200, 100, 60)])], [1, 0, 2, 0]);
+  const layers = layersOf(rows);
+  assert.ok(layers.some(n => n > 0));
+  for (const p of rows.filter(p => p.kind === 0)) assert.ok(!rows.some(q => q.kind && q.l * q.w < p.l * p.w && Math.hypot(q.x - p.x, q.z - p.z) < p.w / 4), `${p.x},${p.z}`);
 });
