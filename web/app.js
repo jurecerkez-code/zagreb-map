@@ -79,7 +79,7 @@ import { ahead, steady } from './net.js';
 import { curtain, shareOf } from './curtain.js';
 import { makeHand } from './hand.js';
 import { comeBack, cameBackTo } from './comeback.js';
-import { holdsPicture, makeQuality, makeStopwatch, REST_MS } from './quality.js';
+import { holdsPicture, makeQuality, makeStopwatch, REST_MS, cityFirst, restOf } from './quality.js';
 import { funicularMesh } from './funicular.js';
 import { mountSearch } from './searchbox.js';
 import { makeHighlight } from './highlight.js';
@@ -6004,22 +6004,13 @@ renderer.setAnimationLoop(now => {
   const moving = cameraMoves(now) || playing || !!ride;
   const fast = moving || now < dirtyUntil || (typeof flight !== 'undefined' && !!flight) ||
     (typeof reliefTween !== 'undefined' && !!reliefTween) || !!ride || postcard.on || uniforms.uReal.value !== realWant;
-  // While the city loads, a slow device draws a quarter of the time and loads for the rest; a fast one never notices.
   const loading = !settled || loaded < config.tiles.length;
-  // Before the map opens, and while its picture still covers it, nobody waits for a frame, only for the city: a tenth of the time then.
-  const steady = drawnMs < 40 ? 0 : Math.min(20000, (mapRevealed && !curtain.up ? 4 : 10) * drawnMs);
+  const steady = cityFirst(drawnMs, mapRevealed && !curtain.up);
   if (!loading && pace) frameDue = -1;   // the last of it is in: what waited for its turn is drawn now
   pace = loading ? steady : 0;
-  // What moves of its own accord never takes all of a slow device: two thirds of it stay for the cards and the buttons.
-  const ambient = ms => (drawnMs < 60 ? ms : Math.max(ms, Math.min(3000, 3 * drawnMs)));
-  let tier;
-  if (fast || (!loading && now < arrivedUntil)) tier = 0;
-  else if (loading && now < arrivedUntil) tier = steady;
-  else if (loading && (weatherMoved || life?.busy)) tier = mapRevealed ? Math.max(33, steady) : Infinity;   // the city first
-  else if (weatherMoved) tier = ambient(33);     // snow falls, rain runs, the water shimmers: 30 fps
-  else if (life?.busy && !calm.matches) tier = ambient(33);   // people walk past: 30 fps
-  else if (trams && tramsShown() && trams.inView(camera)) tier = ambient(50);   // a tram in frame keeps 20 fps
-  else tier = Infinity;                          // a still map changes nothing: 0 fps, the GPU idles
+  // Snow falls, rain runs, the water shimmers, people walk past: 30 fps; a tram in the picture keeps 20.
+  const tier = restOf({ fast, loading, arriving: now < arrivedUntil, open: mapRevealed, cost: drawnMs, steady, weather: weatherMoved, people: life?.busy && !calm.matches,
+    trams: () => trams && tramsShown() && trams.inView(camera) });
   if (now < frameDue - 4) {   // a rest (a beat of the screen comes a millisecond early or late): nothing drawn changes until the next due frame, unless a tram has come into the view
     stepHoverTips();
     if (frameDue === Infinity && frame % 60 === 0 && trams && tramsShown()) { trams.step(true); if (trams.inView(camera)) frameDue = -1; }

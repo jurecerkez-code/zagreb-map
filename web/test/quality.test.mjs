@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { HOPELESS_MS, BARE, holdsPicture, ladder, median, refreshOf, verdict, makeQuality, crawlStep, makeStopwatch, CRAWL_MS, REST_MS, RETRY_MS, STEPS } from '../quality.js';
+import { cityFirst, restOf, HOPELESS_MS, BARE, holdsPicture, ladder, median, refreshOf, verdict, makeQuality, crawlStep, makeStopwatch, CRAWL_MS, REST_MS, RETRY_MS, STEPS } from '../quality.js';
 
 // A device and the page's loop over it (web/app.js), without the page: the screen beats every `hz`; a frame takes `base` ms
 // plus `perMpx` for every million pixels, and is on screen at the first beat after that. `scene(t)` says what the visitor
@@ -186,4 +186,22 @@ test('where the processor draws, the coarsest plain picture gives a third more, 
   const fine = makeQuality({ renderer: { setPixelRatio() {} }, dpr: 1, say() {} });
   for (let i = 0; i < 40; i++) { fine.cost(HOPELESS_MS - 100, i * 340); fine.frame(i * 340, { moving: true }); }
   assert.equal(fine.ratio, 0.75, 'a slow graphics chip keeps its three quarters');
+});
+
+test('the city comes first: while it loads, nothing that moves by itself keeps a slow machine at its pictures', () => {
+  const at = over => restOf({ fast: false, loading: true, arriving: false, open: true, cost: 5000, steady: cityFirst(5000, true), weather: false, people: false, trams: () => false, ...over });
+  assert.equal(cityFirst(5000, true), 20000, 'a frame of five seconds, then twenty for the city');
+  assert.equal(cityFirst(5000, false), 50000, 'and a tenth of the time behind the loading picture');
+  assert.equal(cityFirst(16, true), 0, 'a fast one never notices');
+  for (const mover of [{ weather: true }, { people: true }, { trams: () => true }, { arriving: true }]) assert.equal(at(mover), 20000, JSON.stringify(Object.keys(mover)));
+  assert.equal(at({ trams: () => true, open: false }), Infinity, 'nobody sees them yet');
+  assert.equal(at({ fast: true, trams: () => true }), 0, 'a hand on the map is answered at once');
+  assert.equal(at({}), Infinity);
+});
+
+test('once the city is in, trams keep 20 frames a second and people 30, and a slow machine keeps two thirds of itself', () => {
+  const at = over => restOf({ fast: false, loading: false, arriving: false, open: true, cost: 16, steady: 0, weather: false, people: false, trams: () => false, ...over });
+  assert.deepEqual([at({ people: true }), at({ weather: true }), at({ trams: () => true }), at({ arriving: true }), at({})], [33, 33, 50, 0, Infinity]);
+  assert.equal(at({ trams: () => true, cost: 300 }), 900);
+  assert.equal(at({ people: true, cost: 9000 }), 3000);
 });
