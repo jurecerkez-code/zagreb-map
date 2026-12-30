@@ -171,5 +171,5 @@ test('while the page opens, the picture waits where it would cost the visitor ti
   assert.equal(at({ opened: 0, cost: 200 }), true, 'the page first');
   assert.equal(at({ opened: 3, cost: 200, ready: false }), false, 'then the city, whatever it costs');
   assert.equal(at({ opened: 9, cost: 900, covered: true }), true, 'but not behind the loading picture, unless a frame is asked for');
-  assert.equal(at({ opened: 9, cost: 16, covered: true }), false);
+  assert.equal(at({ opened: 9, cost: 16, covered: true }), true, 'nor on a quick machine: nobody sees it');
 });

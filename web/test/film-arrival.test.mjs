@@ -35,12 +35,13 @@ function unknownDrawLifecycle({ playing = true, pref = 'auto', shown = 0, settle
     realWant: 0, life: null, mapRevealed: true, loaded: 1, frameMs: [16],
     draws: [], curtain: { up: false },
   };
+  const coveredSource = app.match(/covered: (.+?) \}\)\) return;/)[1];
   const factory = new Function('env', `
     const { uniforms, config, maskTarget, calm, easeShown, prefAfterClick, unknownShown, UNKNOWN_IN_S, WAVE_S, controls, filmNote, T, store, writePref,
       syncUnknownSwitch, drawHist, clearTimeout, setTimeout, postcard, camera, trams, ride, quality, cameraMoves,
       stepHoverTips, realWant, life, mapRevealed, loaded, frameMs, draws, curtain } = env;
     let playing = ${playing}, unknownPref = ${JSON.stringify(pref)}, unknownSolo = false, unknownWas = null;
-    let arrivalTimer = null, dirtyUntil = 0, frameDue = -1, weatherMoved = false, lastDueAt = 0, due = 0;
+    let arrivalTimer = null, dirtyUntil = 0, frameDue = -1, weatherMoved = false, lastDueAt = 0, due = 0, peeking = 0;
     let arrivedUntil = 0, settled = ${settled}, drew = false, drewAt = -Infinity, drawnMs = ${cost}, pace = 0;
     let now = 0, lastFrameAt = null;
     const performance = { now: () => now };
@@ -62,12 +63,13 @@ function unknownDrawLifecycle({ playing = true, pref = 'auto', shown = 0, settle
         if (now >= 1000) { playing = false; showFilmArrival(); }
         else invalidate(150); // the final film orbit's normal controls-change wake-up
       }
+      if (${coveredSource}) return;   // web/quality.js holds the picture then: its own test
       ${rateSource}
       renderer.render();
     }
     let elapsed = 0;
     frame(elapsed);
-    return { uniforms, draws, flipUnknown, invalidate, arrive, all() { settled = true; },
+    return { uniforms, draws, flipUnknown, invalidate, arrive, all() { settled = true; }, peek(n) { peeking = n; invalidate(400); }, curtain,
       run(ms) {
         const end = elapsed + ms;
         while (elapsed < end - 1e-9) { elapsed = Math.min(end, elapsed + 1000 / 60); frame(elapsed); }
@@ -122,6 +124,19 @@ test('while the city loads on a slow device what arrives waits its turn for a fr
   slow.map.arrive(100); slow.map.all(); slow.map.run(50);
   assert.ok(slow.map.draws.length > before, 'the last layer is drawn at once');
   assert.ok(load({ cost: 16 }).drawn(1000) > 25, 'a fast device never notices');
+});
+
+test('behind the loading bar just the pictures asked for are drawn, and the map is drawn when it goes', () => {
+  const map = unknownDrawLifecycle({ playing: false, pref: 'show', shown: 1, settled: false });
+  map.curtain.up = true;
+  map.run(100);
+  const before = map.draws.length;
+  for (let t = 0; t < 2000; t += 200) { map.arrive(100); map.run(200); }
+  assert.equal(map.draws.length, before, 'nobody sees them');
+  map.peek(1); map.run(400);
+  assert.equal(map.draws.length, before + 1, 'one was asked for');
+  map.curtain.up = false; map.invalidate(400); map.run(200);
+  assert.ok(map.draws.length > before + 5);
 });
 
 test('unknown switches wake an idle map through both the sink and the rise', () => {

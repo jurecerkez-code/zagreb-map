@@ -1928,19 +1928,20 @@ function liftCurtain(whole) {
   whole.then(async () => {
     await compiled.idle?.();
     if (!curtain.up) return;
-    // The first pictures ask for the last of it (the squares' paving), and what they asked for comes in before anyone looks.
-    const drawn = async n => { peeking = true; for (const from = due; due < from + n;) { invalidate(400); await new Promise(requestAnimationFrame); } peeking = false; };
-    await drawn(2);
+    // The first picture asks for the last of it (the squares' paving), and what it asked for comes in before anyone looks.
+    // Two are all that is drawn behind the bar: where the processor draws, each costs seconds.
+    const drawn = async n => { for (peeking = n; peeking > 0;) { invalidate(400); await new Promise(requestAnimationFrame); } };
+    await drawn(1);
     await Promise.all(alsoFirst);
     // And the photograph of the ground it stands on, or it would sharpen square by square under the visitor's eyes.
     for (const from = performance.now(); clipmap?.busy && performance.now() - from < TILES_WAIT_MS;) { stepClipmap(); await new Promise(requestAnimationFrame); }
     await compiled.idle?.();
-    await drawn(2);
+    await drawn(1);
     curtain.lift();
   });
 }
 const TILES_WAIT_MS = 10000;
-let peeking = false;    // a frame is wanted although the loading picture covers it
+let peeking = 0;    // so many frames are wanted although the loading picture covers them
 const alsoFirst = [];   // what the first view needs besides the layers of the queue
 // What the wait costs, and what it does not: until the map opens, a lane takes only the reveal packs' tiles, so the
 // periphery's packs are not on the wire before the first frame. The rest of the city starts at the reveal (below).
@@ -5827,7 +5828,7 @@ renderer.setAnimationLoop(now => {
     }
   }
 
-  if (holdsPicture({ opened: mapRevealed ? frame - openedAt : -1, houses: meshes.length, ready: housesReady, cost: drawnMs, covered: curtain.up && !peeking })) return;
+  if (holdsPicture({ opened: mapRevealed ? frame - openedAt : -1, houses: meshes.length, ready: housesReady, cost: drawnMs, covered: curtain.up && peeking <= 0 })) return;
 
   // The rate decision (#23): how often what is drawn actually changes.
   const moving = cameraMoves(now) || playing || !!ride;
@@ -5858,6 +5859,7 @@ renderer.setAnimationLoop(now => {
   drew = true;
   drewAt = now;
   due++;
+  if (peeking > 0) peeking--;
   const last = tier === Infinity;   // the map comes to rest with this frame: what is stepped only now and then is stepped now
   quality.frame(now, { moving, free: moving && tier === 0 && !loading });
   const dueDt = lastDueAt ? (now - lastDueAt) / 1000 : dt;   // the dt a due-frame step actually spans

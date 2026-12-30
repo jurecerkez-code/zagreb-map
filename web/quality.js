@@ -58,7 +58,7 @@ export function crawlStep(i, costs, last = STEPS.length - 1) {
 // first, its buttons with it: the first picture of the city can hold a slow machine for seconds.
 // opened: frames since the page opened, -1 before; houses: tiles in; ready: their shader is; cost: ms per drawn frame;
 // covered: the loading picture still stands in front of it, and nobody asked for a frame behind it.
-export const holdsPicture = ({ opened, houses, ready, cost, covered = false }) => (opened < 0 ? houses > 0 && (!ready || cost >= 25) : opened < 3 || (covered && cost > 200));
+export const holdsPicture = ({ opened, houses, ready, cost, covered = false }) => covered || (opened < 0 ? houses > 0 && (!ready || cost >= 25) : opened < 3);
 
 // Asks the GPU when it is done with a frame, without ever waiting for the answer: `sent` right after the frame's
 // draws (true if this is the frame that is timed), `back` at the start of every later one, which gives the frame's cost once and null otherwise.
