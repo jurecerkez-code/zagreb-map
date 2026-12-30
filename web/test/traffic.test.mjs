@@ -110,6 +110,21 @@ test('a footway drawn straight through a fountain is walked round it, and on', (
   assert.ok(round > 50 && over.size >= 3, `${over.size} got past`);
 });
 
+test('in a street they share, people let a car by at their side and nobody walks through it', () => {
+  // the park's path goes on down the middle of the street
+  const life = lifeIn(drawn([{ rule: 1, w: 5.6, at: [[0, -420], [0, 420]] }, { cls: 'footway', w: 2, at: [[90, -30], [1.2, -7], [0.8, 7], [90, 30]] }]), () => null, 3);
+  let together = 0, through = 0;
+  for (let t = 0; t < 200; t += 0.05) {
+    life.step({ x: 0, z: 0 }, 0.05);
+    for (const m of life.people) if (m.kind === 'ped' && m.x !== undefined && Math.abs(m.x) < 2.8 && Math.abs(m.z) < 12) for (const c of life.cars) {
+      if (inside(c, m.x, m.z, 1)) together++;
+      if (inside(c, m.x, m.z, -0.1)) through++;
+    }
+  }
+  assert.ok(together > 40, `${life.cars.length} cars, ${life.people.length} people: they met ${together} times`);
+  assert.equal(through, 0, `${through} of ${together} times in a car`);
+});
+
 test('when something comes: the soonest it could, by place', () => {
   assert.equal(soonest(0, 5, 1, 14), 0);
   assert.ok(soonest(30, 0, 1.1, 14) > 6 && soonest(30, 10, 1.1, 14) < 3);

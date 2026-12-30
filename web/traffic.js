@@ -809,8 +809,8 @@ export function makeLife({ ways, pts, cells, rules = null, solid, surfaceAt, gar
       // Rails: over them at one go, or not at all.
       c.over = !!track?.on;
       if (track && !track.on) {
-        const stop = track.from - front - 0.9, need = track.to + front + 0.7;
-        if (c.v * c.v < 7 * Math.max(0.02, stop) || c.v < 1) {          // it can still stop
+        const stop = track.from - front - 1.6, need = track.to + front + 0.7;
+        if (c.v * c.v < 11 * Math.max(0.02, stop) || c.v < 1) {         // it can still stop, if need be hard
           const time = soonest(need, c.v, 1.3, Math.max(4, v0)) + 1.6;
           let due = Infinity;
           for (let d = track.from; d <= track.to; d += 1.5) { sample(c, c.s + d, Q); due = Math.min(due, tramDue.at(Q.x, Q.z, 2.7)); }
@@ -886,15 +886,25 @@ export function makeLife({ ways, pts, cells, rules = null, solid, surfaceAt, gar
     return { way, wait: 0, go: false, zebra: !p.e.road || !!m.path[2] && !m.path[2].e.road || (n?.roads ?? 0) >= 3 };
   }
   const freeToCross = (m, late = 0) => m.cross.way.every(c => { const t = c.d / m.pace; return c.rail ? tramDue.at(c.x, c.z, 2.4) > t + 1.8 - late : carDue.at(c.x, c.z, 1.6) > t + 1.1 - late; });
-  // Round the nose or the tail of a car that stands where someone crosses: how far aside to be, a step or two before it.
+  // Round the nose or the tail of a car that stands where someone crosses, or by the side of one in a street they share: how
+  // far aside to be, a step or two before it.
   function pastCar(m, aside) {
-    for (let k = 0; k <= 2; k++) {
+    smooth(m, m.s + 1.2, 1.8, S2);
+    const way = Math.atan2(S2.z - Q.z, S2.x - Q.x);
+    for (let k = 0; k <= 4; k++) {
       if (k) smooth(m, m.s + k * 1.2, 1.8, S2); else { S2.x = Q.x; S2.z = Q.z; }
       for (const c of cars) {
         const dx = S2.x - c.x, dz = S2.z - c.z;
         if (Math.abs(dx) > 4 || Math.abs(dz) > 4 || c.x === undefined) continue;
         const fx = Math.cos(c.heading), fz = Math.sin(c.heading), a = dx * fx + dz * fz, long = c.len / 2 + 0.45;
         if (Math.abs(a) > long || Math.abs(dz * fx - dx * fz) > 1.3) continue;
+        const along = Math.abs(Math.cos(way - c.heading)) > 0.7;
+        if (k > 2 && !along) continue;
+        if (along) {            // along the street, as the car: by its side, the nearer one
+          const off = (m.z - c.z) * fx - (m.x - c.x) * fz, by = (off < 0 ? -1.45 : 1.45) - (dz * fx - dx * fz);
+          aside.x -= fz * by; aside.z += fx * by;
+          return true;
+        }
         const push = (a + (c.v > 0.2 ? -1 : 0.3) < 0 ? -long : long) - a;       // behind one that moves
         aside.x += fx * push; aside.z += fz * push;
         return true;
@@ -919,10 +929,11 @@ export function makeLife({ ways, pts, cells, rules = null, solid, surfaceAt, gar
   }
   function stepWalker(m, dt, aside) {
     if (m.boss && m.boss.kind !== 'ped') m.boss = null;
-    if (m.boss) { m.path = m.boss.path; m.s = m.boss.s - 0.12; m.v = m.boss.v; m.cross = m.boss.cross; } else {
+    if (m.boss) { m.path = m.boss.path; m.s = m.boss.s - 0.12; m.v = m.boss.v; m.cross = m.boss.cross; m.among = m.boss.among; } else {
       let stop = false;
       if (m.x !== undefined) {
         const here = danger(m.x, m.z);
+        m.among = !!here;
         if (here) { if (m.cross) m.cross.go = true; } else {
           if (m.cross?.go && (m.cross.wait += dt) > 0.6) m.cross = null;       // over, or not yet stepped down
           if (!m.cross) m.cross = crossing(m);
@@ -940,9 +951,9 @@ export function makeLife({ ways, pts, cells, rules = null, solid, surfaceAt, gar
       advance(m);
     }
     smooth(m, m.s, 1.8, Q);
-    if (boxes.length || m.ax || m.az || m.cross?.go) {
+    if (boxes.length || m.ax || m.az || m.cross?.go || m.among) {
       stepAside(boxes, Q.x, Q.z, m.heading ?? 0, m.v, aside);
-      if (m.cross?.go && !aside.x && !aside.z) pastCar(m, aside);
+      if (!aside.x && !aside.z) pastCar(m, aside);
       const ex = aside.x - (m.ax ??= 0), ez = aside.z - (m.az ??= 0), far = Math.hypot(ex, ez), go = Math.min(1, 1.9 * dt / Math.max(far, 1e-6));
       m.ax += ex * go; m.az += ez * go;
       Q.x += m.ax; Q.z += m.az;
