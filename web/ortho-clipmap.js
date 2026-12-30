@@ -1,8 +1,9 @@
 // The orthophoto clipmap (issue #36): the City's photograph in tiles (pipeline/s18_zagreb_ortho_tiles.py), laid into the layers
 // of one texture that the ground and the roofs sample. No three.js here, so node --test can drive the maths.
 //
-// Each layer is a square window of the city, twice as wide as the one before (the last four times), at half its detail:
-// 25 cm a texel round the point the map looks at, 4 m out to four kilometres. What lies further keeps the mean colours.
+// Each layer is a square window of the city, twice as wide as the one before (the last two four times), at half its detail:
+// 25 cm a texel round the point the map looks at, 4 m out to four kilometres, and 16 m out to sixteen: the whole city and
+// the country round it. What lies further keeps the mean colours.
 //
 // A layer wraps: the tile at (tx, tz) always lands in the slot (tx mod SIDE, tz mod SIDE), so following the camera never
 // moves a pixel — a window that steps on by a tile only writes the row that came in. `w / span` is all the shader needs
@@ -12,6 +13,7 @@ export const LEVELS = Object.freeze([
   { span: 1024, res: 0.5 },
   { span: 2048, res: 1 },
   { span: 8192, res: 4 },
+  { span: 32768, res: 16 },
 ]);
 export const TILE_PX = 512;
 export const SIDE = 4;                 // tiles across a layer
@@ -54,11 +56,12 @@ export class Clipmap {
   }
 
   // Stand the levels round a point; `finest` is the texel in metres the view can tell, so a finer level is not fetched.
+  // The two widest always are: together a few hundred kilobytes.
   update(x, z, finest = 0) {
     if (!Number.isFinite(x) || !Number.isFinite(z)) return false;
     let moved = false;
     for (const level of this.levels) {
-      const w = windowAt(level, x, z), on = level.res * 2 > finest || level.at === this.levels.length - 1;
+      const w = windowAt(level, x, z), on = level.res * 2 > finest || level.at >= this.levels.length - 2;
       if (level.tx === w.tx && level.tz === w.tz && level.on === on) continue;
       Object.assign(level, w, { on });
       moved = true;

@@ -8,7 +8,7 @@ import { AT_ONCE, Clipmap, LEVELS, SIDE, TILE_PX, fadeLand, parseIndex, slotOf, 
 
 const square = (a, b) => { const t = []; for (let z = a; z < b; z++) for (let x = a; x < b; x++) t.push([x, z]); return t; };
 const doc = (tiles = square(-8, 8)) => ({ format: 'zagreb-ortho-tiles', tilePx: TILE_PX, ext: 'avif', true: [-2048, -2048, 3072, 2048],
-  levels: LEVELS.map((l, i) => ({ dir: 'qh14'[i], res: l.res, tiles })) });
+  levels: LEVELS.map((l, i) => ({ dir: 'qh14s'[i], res: l.res, tiles })) });
 const settle = async map => { for (let i = 0; i < 400 && map.busy; i++) { map.step(99); await new Promise(r => setImmediate(r)); } };
 function made(tiles, load = async url => ({ bmp: { url, close() {} }, bytes: 10 })) {
   const card = LEVELS.map(() => new Array(SIDE * SIDE).fill(null)), asked = [];
@@ -70,7 +70,7 @@ test('the coarse layers come first, the nearest tiles before the others, and onl
   const { map, asked } = made(square(-8, 8), () => new Promise(() => {}));
   map.update(10, 10);
   assert.equal(asked.length, AT_ONCE);
-  assert.ok(asked.every(u => u.includes('/4/')));
+  assert.ok(asked.every(u => u.includes('/s/')));
   assert.ok(['0_0', '-1_0', '0_-1', '-1_-1'].every(k => asked.slice(0, 4).some(u => u.endsWith(`/${k}.avif`))));
 });
 
@@ -78,10 +78,10 @@ test('from high up the finest layers are not fetched, and coming down brings the
   const { map, asked } = made();
   map.update(0, 0, 1.2);
   await settle(map);
-  assert.deepEqual([...new Set(asked.map(u => u.split('/')[3]))].sort(), ['1', '4']);
+  assert.deepEqual([...new Set(asked.map(u => u.split('/')[3]))].sort(), ['1', '4', 's']);
   map.update(0, 0, 0.2);
   await settle(map);
-  assert.deepEqual([...new Set(asked.map(u => u.split('/')[3]))].sort(), ['1', '4', 'h', 'q']);
+  assert.deepEqual([...new Set(asked.map(u => u.split('/')[3]))].sort(), ['1', '4', 'h', 'q', 's']);
 });
 
 test('a tile that was never cut is not asked for, and one that fails is asked for once', async () => {

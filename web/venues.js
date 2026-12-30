@@ -1,9 +1,9 @@
 // Great buildings the city's 3D model leaves out or flattens, built here in three.js to their real size, each where the
-// City's photograph shows it: so far the Arena Zagreb. The real look only. Nothing to download: a building is made the
+// City's photograph shows it: the Arena Zagreb, the airport's terminal and the BIOcentar. The real look only. Nothing to download: a building is made the
 // first time somebody comes within sight of it. Kinds of surface, one shader for them all: see KIND.
 import { SHADOWMAP_GLSL, REAL_GLSL, STILL_LAYER } from './real.js';
 
-export const KIND = { CONCRETE: 0, SKIN: 1, GLASS: 2, MEMBRANE: 3, METAL: 4, SKYLIGHT: 5, PAINT: 6, LAMP: 7 };
+export const KIND = { CONCRETE: 0, SKIN: 1, GLASS: 2, MEMBRANE: 3, METAL: 4, SKYLIGHT: 5, PAINT: 6, LAMP: 7, ROOF: 8 };
 const FAR = 12000;                                                     // metres: drawn until, and made within
 
 // Geometry in metres from the building's own middle, y over its ground.
@@ -90,7 +90,107 @@ export function arenaMesh(ribs = RIBS) {
   return m.out();
 }
 
-export const VENUES = [{ name: 'arena', at: ARENA, since: 2008, build: () => arenaMesh() }];
+// ---------- The airport's terminal (2017) ----------
+// Read off the photograph, in the building's own frame: a runs north-east along the apron, b south-east to the car park.
+// The heights are typical ones, judged by the length of its shadow: 21 m at the crown of the hall, 9 m at the pier's ends.
+// Its runway, taxiways and aprons, roughly: no tree grows there.
+export const AIRFIELD = [[5650, 9000], [8060, 6770], [8350, 6880], [8110, 7650], [8010, 7830], [7600, 8280], [6850, 8650], [6300, 9260], [5950, 9260]];
+export const TERMINAL = { x: 7948, z: 7998, a: [0.72, -0.694], b: [0.694, 0.72] };
+const FROM = -72, TO = 78, SEAMS = [-6, 23, 50, 78, 94], PIER = [-157, 125], INNER = -42;
+export const apronEdge = a => -62 + 4.96e-4 * (a + 13) ** 2;                  // the pier's long bow
+const ends = a => 1 - 0.26 * Math.min(1, Math.abs((a - 3) / 75)) ** 2.2;      // the hall's roof comes down towards its ends
+export function roofHeight(a, b) {
+  const edge = apronEdge(a), sway = 0.7 * Math.sin(a / 17 + b / 31);
+  if (a < FROM || a > TO) { const t = (b - edge) / (INNER - edge), far = a < FROM ? (FROM - a) / (FROM - PIER[0]) : (a - TO) / (PIER[1] - TO); return (11.5 - 3 * far) * (0.62 + 0.38 * Math.sin(Math.PI * Math.min(1, Math.max(0, t)))); }
+  if (b <= SEAMS[0]) { const t = (b - edge) / (SEAMS[0] - edge); return ends(a) * (8.6 + 11.8 * Math.sin(Math.PI * 0.5 * Math.min(1, t / 0.62)) - 3.8 * smooth(0.62, 1, t)) + sway * t; }
+  const k = SEAMS.findIndex(e => b <= e + 1e-6), from = SEAMS[k - 1], t = (b - from) / (SEAMS[k] - from);
+  if (k === SEAMS.length - 1) return ends(a) * (16.6 - 3.0 * t) + sway * (1 - t);
+  return ends(a) * (16.6 + 4.6 * Math.sin(Math.PI * t) ** 0.85) + sway;
+}
+const SKYLIGHTS = [[7937, 7984, 11, 5], [7957, 8004, 11, 5], [7976, 8025, 11, 5], ...[[7948, 7954], [7964, 7949], [7948, 7964], [7945, 7976], [7920, 7985], [7932, 7992], [7917, 7997], [7895, 8003], [7910, 8008], [7976, 7981], [7988, 7975], [7959, 7992], [7974, 7994], [7930, 8018], [7943, 8017], [7953, 8017], [7985, 8008], [7996, 8002], [8009, 7996], [7984, 8019], [7925, 8035], [7956, 8028], [7970, 8037], [7958, 8043], [7949, 8046], [7945, 8055]].map(p => [...p, 3.6, 1.9])];
+// The bridges to the aircraft: where each leaves the pier.
+export const BRIDGES = [[7990, 7866], [7958, 7900], [7925, 7930], [7888, 7965], [7857, 7995], [7825, 8025], [7793, 8052]];
+export function terminalMesh() {
+  const m = mason(), { a: A, b: B } = TERMINAL, at = (a, y, b) => [A[0] * a + B[0] * b, y, A[1] * a + B[1] * b], own = (x, z) => { const dx = x - TERMINAL.x, dz = z - TERMINAL.z; return [dx * A[0] + dz * A[1], dx * B[0] + dz * B[1]]; };
+  const roof = (a0, a1, columns, b0, b1, rows) => { const p = (i, j) => { const a = a0 + (a1 - a0) * i / columns, f = typeof b0 === 'function' ? b0(a) : b0; return [a, f + (b1 - f) * j / rows]; };
+    m.sheet(rows, columns, (i, j) => { const [a, b] = p(i, j); return at(a, roofHeight(a, b), b); }, KIND.ROOF, (i, j) => p(i, j), [226, 229, 232]); };
+  // Two walls' worth of glass along a line of points, from the ground to the roof.
+  const glass = pts => { let run = 0; for (let i = 0; i + 1 < pts.length; i++) { const [p, q] = [pts[i], pts[i + 1]], l = Math.hypot(p[0] - q[0], p[1] - q[1]), hp = roofHeight(...p) - 0.3, hq = roofHeight(...q) - 0.3; m.quad(at(p[0], -2, p[1]), at(q[0], -2, q[1]), at(q[0], hq, q[1]), at(p[0], hp, p[1]), KIND.GLASS, [[run, -2], [run + l, -2], [run + l, hq], [run, hp]]); run += l; } };
+  const line = (f, t0, t1, n) => Array.from({ length: n + 1 }, (_, i) => f(t0 + (t1 - t0) * i / n));
+  roof(FROM, TO, 40, apronEdge, SEAMS[0], 16);
+  for (let k = 1; k < SEAMS.length; k++) { roof(FROM, TO, 40, SEAMS[k - 1], SEAMS[k], k === SEAMS.length - 1 ? 3 : 10); }
+  roof(PIER[0], FROM, 20, apronEdge, INNER, 8); roof(TO, PIER[1], 14, apronEdge, INNER, 8);
+  glass(line(a => [a, apronEdge(a) + 1.2], PIER[0] + 0.5, PIER[1] - 0.5, 60));
+  glass(line(a => [a, INNER - 0.8], PIER[0] + 0.5, FROM - 0.01, 16)); glass(line(a => [a, INNER - 0.8], TO + 0.01, PIER[1] - 0.5, 10));
+  for (const [e, s] of [[PIER[0], 0.5], [PIER[1], -0.5]]) glass(line(b => [e + s, b], apronEdge(e) + 1.2, INNER - 0.8, 6));
+  glass(line(b => [FROM + 0.8, b], INNER - 1, 84, 60)); glass(line(b => [TO - 0.8, b], INNER - 1, 84, 60));
+  glass(line(a => [a, 84], FROM + 0.8, TO - 0.8, 30));
+  for (let a = FROM + 6; a < TO; a += 15) m.box(at(a, 6.5, 91), [0.35, 6.6, 0.35], A, KIND.CONCRETE);         // the canopy's posts
+  for (const [x, z, l, w] of SKYLIGHTS) { const [a, b] = own(x, z), p = (da, db) => at(a + da, roofHeight(a + da, b + db) + 0.22, b + db); const n = l > 5 ? 8 : 3;
+    m.sheet(n, 2, (i, j) => { const t = 2 * j / n - 1; return p((i - 1) * w * (1 - Math.abs(t)), t * l); }, KIND.SKYLIGHT, (i, j) => [i, j * 2.75]); }
+  // The gutters between the waves.
+  for (const b of SEAMS.slice(0, -1)) m.sheet(1, 40, (i, j) => { const a = FROM + (TO - FROM) * i / 40; return at(a, roofHeight(a, b) + 0.12, b + (j - 0.5) * 0.9); }, KIND.PAINT, () => [0, 0], [134, 124, 104]);
+  BRIDGES.forEach(([x, z], i) => {
+    const [a, b] = own(x, z), mid = b - 12, wall = Math.max(apronEdge(a) + 1.5, b);
+    m.box(at(a, 6.0, (wall + b) / 2), [1.6, 1.5, (wall - b) / 2 + 1], A, KIND.GLASS);
+    m.box(at(a, 5.4, b), [2.5, 2.2, 2.5], A, KIND.PAINT, [205, 208, 210]);
+    m.box(at(a, 5.2, mid), [1.55, 1.45, 12], A, KIND.PAINT, [196, 200, 204]);
+    m.box(at(a, 4.9, b - 25.5), [2.1, 1.75, 2.0], A, KIND.PAINT, [120, 126, 132]);
+    m.box(at(a, 1.8, b), [0.5, 1.9, 0.5], A, KIND.METAL); m.box(at(a, 1.8, b - 20), [1.4, 1.9, 0.3], A, KIND.METAL);
+    if (i % 2 === 1) aircraft(m, at(a - 5.8, 0, b - 27), [-B[0], -B[1]], i === 3 ? [180, 34, 40] : [28, 58, 128]);
+  });
+  return m.out();
+}
+// A short-haul airliner of the usual size (37.6 m long, 34 m across), nose at `nose`, its tail towards `back`. Typical: which
+// aircraft stand there changes by the hour.
+export function aircraft(m, [x, y, z], back, tone) {
+  const side_ = [-back[1], back[0]], at = (s, h, o) => [x + back[0] * s + side_[0] * o, y + h, z + back[1] * s + side_[1] * o], white = [236, 238, 240], grey = [176, 181, 187], R = 1.98, L = 37.6;
+  const girth = s => (s < 5 ? R * Math.sqrt(1 - ((5 - s) / 5) ** 2) : s > 25 ? R * (1 - 0.86 * ((s - 25) / (L - 25)) ** 1.5) : R), axis = s => 3.5 + (s > 25 ? 1.35 * ((s - 25) / (L - 25)) ** 1.5 : 0) - (s < 5 ? 0.35 * ((5 - s) / 5) ** 2 : 0);
+  m.sheet(26, 16, (i, j) => { const s = Math.max(0.01, L * (j / 26) ** 1.12), g = girth(s), w = i / 16 * 2 * Math.PI; return at(s, axis(s) + g * Math.cos(w) * 1.04, g * Math.sin(w)); }, KIND.PAINT, (i, j) => [i, j], white);
+  // A wing: root and tip, each { from, to } along the body, with its height and how far out.
+  const wing = (r, t, thick, c) => { const p = (e, back_, up) => at(back_ ? e.to : e.from, e.h + up * thick, e.o); for (const up of [1, -1]) m.quad(p(r, 0, up * 0.3), p(t, 0, up * 0.1), p(t, 1, 0), p(r, 1, 0), KIND.PAINT, null, c); };
+  for (const e of [-1, 1]) {
+    wing({ from: 11.6, to: 18.6, h: 2.75, o: e * 1.4 }, { from: 19.4, to: 21.0, h: 4.1, o: e * 17 }, 0.9, grey);
+    wing({ from: 32.0, to: 35.4, h: 4.7, o: e * 0.7 }, { from: 35.0, to: 36.5, h: 5.2, o: e * 6.2 }, 0.5, grey);
+    m.quad(at(19.5, 4.1, e * 17), at(21.0, 4.1, e * 17), at(21.6, 5.9, e * 17.3), at(20.8, 5.9, e * 17.3), KIND.PAINT, null, tone);
+    m.sheet(4, 12, (i, j) => { const s = 11.2 + j * 1.05, g = [0.98, 1.08, 1.04, 0.85, 0.55][j], w = i / 12 * 2 * Math.PI; return at(s, 1.85 + g * Math.cos(w), e * 5.75 + g * Math.sin(w)); }, KIND.PAINT, () => [0, 0], white);
+    m.quad(at(11.3, 0.95, e * 5.75 - 0.9), at(11.3, 0.95, e * 5.75 + 0.9), at(11.3, 2.75, e * 5.75 + 0.9), at(11.3, 2.75, e * 5.75 - 0.9), KIND.PAINT, null, [38, 40, 44]);
+    m.box(at(13.2, 2.9, e * 5.6), [2.0, 0.4, 0.15], back, KIND.PAINT, white);
+    // The windows' row and the flight deck's panes.
+    for (let s = 6.4; s < 30; s += 0.8) m.quad(at(s, axis(s) + 0.42, e * (girth(s) + 0.012)), at(s + 0.32, axis(s) + 0.42, e * (girth(s) + 0.012)), at(s + 0.32, axis(s) + 0.88, e * (girth(s) * 0.93 + 0.012)), at(s, axis(s) + 0.88, e * (girth(s) * 0.93 + 0.012)), KIND.PAINT, null, [44, 50, 58]);
+    m.quad(at(1.5, 4.05, e * 0.1), at(2.2, 4.05, e * 1.36), at(2.75, 4.75, e * 1.25), at(2.3, 4.85, e * 0.1), KIND.PAINT, null, [30, 34, 40]);
+    m.box(at(17.6, 0.6, e * 3.7), [0.55, 0.6, 0.25], back, KIND.PAINT, [34, 34, 36]); m.box(at(17.4, 1.8, e * 3.6), [0.14, 1.0, 0.14], back, KIND.METAL);
+  }
+  for (const e of [0.16, -0.16]) m.quad(at(29.6, 5.5, e), at(35.4, 5.4, e), at(37.4, 11.8, e * 0.4), at(34.9, 11.8, e * 0.4), KIND.PAINT, null, tone);
+  m.box(at(5.0, 0.4, 0), [0.4, 0.4, 0.25], back, KIND.PAINT, [34, 34, 36]); m.box(at(5.0, 1.3, 0), [0.1, 0.9, 0.1], back, KIND.METAL);
+}
+
+// ---------- BIOcentar at the Borongaj campus ----------
+// A ring of three floors, white parapets and bands of glass, with a round court in its middle: its radii and what stands on
+// its roof are read off the photograph, its height off the length of its shadow there.
+export const RING = { x: 4857, z: 281, out: 33.4, in: 16, high: 12.4 };
+export function ringMesh() {
+  const m = mason(), N = 72, { high, out: R, in: r } = RING, at = (q, y, i) => { const w = i / N * 2 * Math.PI; return [q * Math.sin(w), y, -q * Math.cos(w)]; };
+  // A band of wall from y0 to y1; the court's faces look the other way.
+  const band = (q, y0, y1, kind, tone, inner = false) => m.sheet(1, N, (i, j) => at(q, inner === !j ? y0 : y1, i), kind, (i, j) => [i / N * 2 * Math.PI * q, inner === !j ? y0 : y1], tone);
+  const flat = (q0, q1, y, tone) => m.sheet(1, N, (i, j) => at(j ? q0 : q1, y, i), KIND.PAINT, () => [0, 0], tone);
+  for (const [q, inner] of [[R, false], [r, true]]) {
+    const back = inner ? q + 0.35 : q - 0.35;
+    band(back, -2, high, KIND.GLASS, undefined, inner);
+    for (const [y0, y1] of [[3.0, 4.5], [6.9, 8.4], [10.8, high + 0.6]]) { band(q, y0, y1, KIND.PAINT, [226, 226, 222], inner); flat(Math.min(q, back), Math.max(q, back), y1, [214, 214, 210]); }
+  }
+  flat(R - 1.1, R, high + 0.6, [224, 223, 217]); band(R - 1.1, high, high + 0.6, KIND.PAINT, [214, 212, 205], true);
+  flat(r, r + 1.0, high + 0.6, [224, 223, 217]); band(r + 1.0, high, high + 0.6, KIND.PAINT, [214, 212, 205]);
+  flat(r, R, high, [196, 192, 182]);
+  band(10.3, -1, 0.9, KIND.PAINT, [214, 212, 205]);                   // the low wall round the court's paving
+  // The machines on the roof: metres east and south of the middle, half sizes, the way they lie.
+  for (const [x, z, l, w, h, a] of [[-14.4, 24.2, 6, 2.2, 1.3, 0.62], [-11, 21.5, 7, 1.0, 0.9, 0.62], [14.2, 25.2, 4.2, 1.6, 1.5, -0.52], [27.6, 2.6, 5.2, 1.1, 1.4, -1.27], [20.4, 4.0, 4.6, 0.8, 1.0, -1.38], [16.3, -13.8, 1.5, 1.3, 1.0, 0.4], [20.2, -8.8, 1.0, 0.9, 1.1, 0],
+    [-8.2, -21.5, 1.4, 0.9, 1.0, 0.2], [-14.4, -18.4, 1.0, 1.2, 1.0, 0.6], [-11.8, -24.5, 1.6, 0.6, 0.8, 0.9], [-22, 6.6, 0.9, 1.0, 0.9, 0], [-26, -2, 0.4, 3.4, 0.6, 0.05], [-1.7, 19, 1.7, 2.8, 1.1, 0]])
+    m.box([x, high + h, z], [l, h, w], [Math.cos(a), Math.sin(a)], KIND.PAINT, [186, 190, 192]);
+  return m.out();
+}
+
+export const VENUES = [{ name: 'arena', at: ARENA, since: 2008, build: () => arenaMesh() }, { name: 'terminal', at: TERMINAL, since: 2017, build: terminalMesh }, { name: 'biocentar', at: RING, since: 2015, build: ringMesh }];
 
 const VERT = /* glsl */`
   in vec4 aNor, aTint;
@@ -153,9 +253,15 @@ const FRAG = /* glsl */`
       float hatch = step(abs(g.x), 1.3) * step(abs(g.y), 1.0) * step(q.x, 42.0) * step(q.y, 44.0);
       c = mix(c, vec3(0.40, 0.41, 0.41), hatch * 0.7);
     } else if (vKind < 4.5) { c *= vec3(0.50, 0.51, 0.52); gloss = 0.22; }
-    else if (vKind < 5.5) { c = vec3(0.05, 0.06, 0.07); gloss = 0.5; glow = vec3(1.0, 0.86, 0.62) * uNight * 0.5; }
+    else if (vKind < 5.5) { c = mix(vec3(0.05, 0.06, 0.07), vec3(0.30), max(every(p.x + p.y, 1.4, 0.10), every(p.x - p.y, 1.4, 0.10))); gloss = 0.5; glow = vec3(1.0, 0.86, 0.62) * uNight * 0.5; }
     else if (vKind < 6.5) { gloss = 0.07; }
-    else glow = vec3(1.0, 0.95, 0.85) * uNight * 5.0;
+    else if (vKind < 7.5) glow = vec3(1.0, 0.95, 0.85) * uNight * 5.0;
+    else {
+      // Aluminium in standing seams, brushed by the weather.
+      c *= vec3(0.47, 0.475, 0.48) * (0.86 + 0.20 * n2(vec2(p.x * 0.05, p.y * 1.3)));
+      c *= 1.0 - 0.30 * every(p.y, 0.62, 0.05) * near - 0.12 * every(p.x, 12.0, 0.08);
+      gloss = 0.34;
+    }
     c *= 1.0 - 0.25 * uWet;
     if (uSnow > 0.0) c = mix(c, vec3(0.84, 0.87, 0.92), uSnow * smoothstep(0.4, 0.8, n.y) * 0.9);
     vec3 lit = c * realLight(n, mapShadow(vW, n).x, 1.0), m = reflect(normalize(eye), n);
