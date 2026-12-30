@@ -45,7 +45,7 @@ AIRPORT, ROUND = (5, 6, 8, 10), (3, 7, 10, 12)                              # it
 # Half as sharp as the centre: every block a tram runs through, by rows from north to south, and the landmarks away from the rails.
 SHARP = [(x, z) for z, xs in {-6: (-1, 0), -5: (-1,), -4: (-1,), -3: (-1, 0, 5), -2: (3, 4, 5, 6), -1: (-4, -3, 3, 4), 0: (-9, -3, 3, 4),
                               1: (-8, -7, -5, -4, -3, 3, 5), 2: (-7, -6, -5, -4, -3, -2, -1, 0, 1, 2, 4), 3: (-5, -4, -2, -1, 0, 1),
-                              4: (-3, -2, -1, 0, 1, 2), 5: (2,)}.items() for x in xs]
+                              4: (-3, -2, -1, 0, 1, 2), 5: (2,), 6: (5, 6, 7)}.items() for x in xs]          # the last: the airport's north
 LEVELS = {"q": (0.25, 50), "h": (0.5, 46), "1": (1, 38), "4": (4, 40), "s": (16, 44)}     # name: metres a pixel, AVIF quality
 
 
