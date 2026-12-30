@@ -1,13 +1,11 @@
 """pipeline/true_ortho.py and the way its tiles travel: a made-up town photographed from one side."""
-import io
 import json
-from urllib.error import HTTPError
 
 import numpy as np
 import pytest
 
 from pipeline import true_ortho as true
-from scripts import fetch_ortho
+from scripts import ortho_on
 
 N = true.SIDE // 8                 # a small square of the same scale: the maths do not care
 
@@ -119,35 +117,20 @@ def test_what_is_not_known_takes_the_colours_round_it():
     assert out == pytest.approx(np.full_like(out, 0.4), abs=1e-4)
 
 
-def test_a_site_goes_out_without_the_photograph_while_its_release_is_missing_but_never_with_the_wrong_one(tmp_path, monkeypatch, capsys):
-    (tmp_path / "current.json").write_text('{"version":"v1"}')
-    (tmp_path / "ortho.json").write_text(json.dumps({"url": "https://example.org/a.tar", "sha256": "0" * 64, "bytes": 1}))
-
-    def missing(url, timeout):
-        raise HTTPError(url, 404, "Not Found", None, None)
-    monkeypatch.setattr(fetch_ortho.urllib.request, "urlopen", missing)
-    assert fetch_ortho.main(["--data", str(tmp_path)]) == 0
-    assert "::warning::" in capsys.readouterr().out
-    assert (tmp_path / "current.json").read_text() == '{"version":"v1"}'
-    monkeypatch.setattr(fetch_ortho.urllib.request, "urlopen", lambda url, timeout: io.BytesIO(b"another file"))
-    with pytest.raises(SystemExit, match="sha256"):
-        fetch_ortho.main(["--data", str(tmp_path)])
-
-
-def test_the_archive_of_the_tiles_goes_round_and_only_then_is_the_photograph_switched_on(tmp_path):
-    a, b = tmp_path / "a", tmp_path / "b"
-    (a / "ortho" / "q").mkdir(parents=True)
-    (a / "ortho" / "q" / "-1_0.avif").write_bytes(b"tile")
-    (a / "ortho" / "index.json").write_text(json.dumps({"ext": "avif", "levels": [{"dir": "q", "tiles": [[-1, 0]]}]}))
-    fetch_ortho.pack(a, tmp_path / "1.tar")
-    fetch_ortho.pack(a, tmp_path / "2.tar")
-    body = (tmp_path / "1.tar").read_bytes()
-    assert body == (tmp_path / "2.tar").read_bytes()
-    b.mkdir()
-    (b / "current.json").write_text('{"version":"v1"}\n')
-    assert fetch_ortho.unpack(body, b) == 2
-    fetch_ortho.switch_on(b)
-    assert json.loads((b / "current.json").read_text()) == {"version": "v1", "ortho": {"base": "data/ortho/"}}
-    (b / "ortho" / "q" / "-1_0.avif").unlink()
-    with pytest.raises(SystemExit, match="not there"):
-        fetch_ortho.switch_on(b)
+def test_the_photograph_is_switched_on_only_with_every_tile_there_and_none_unnamed(tmp_path):
+    (tmp_path / "current.json").write_text('{"version":"v1"}\n')
+    with pytest.raises(SystemExit, match="no tiles"):
+        ortho_on.main(["--data", str(tmp_path)])
+    tiles = tmp_path / "ortho" / "q"
+    tiles.mkdir(parents=True)
+    (tmp_path / "ortho" / "index.json").write_text(json.dumps({"ext": "avif", "levels": [{"dir": "q", "tiles": [[-1, 0]]}]}))
+    with pytest.raises(SystemExit, match="not there: q/-1_0.avif"):
+        ortho_on.switch_on(tmp_path)
+    (tiles / "-1_0.avif").write_bytes(b"tile")
+    (tiles / "5_5.avif").write_bytes(b"left over")
+    with pytest.raises(SystemExit, match="no index names: q/5_5.avif"):
+        ortho_on.switch_on(tmp_path)
+    assert json.loads((tmp_path / "current.json").read_text()) == {"version": "v1"}
+    (tiles / "5_5.avif").unlink()
+    assert ortho_on.switch_on(tmp_path) == 1
+    assert json.loads((tmp_path / "current.json").read_text()) == {"version": "v1", "ortho": {"base": "data/ortho/"}}

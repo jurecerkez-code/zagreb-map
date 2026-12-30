@@ -67,3 +67,18 @@ test('a rest ends when the phone is back on line', async t => {
     assert.equal(await (await answer).text(), 'the city!');
   } finally { delete globalThis.addEventListener; delete globalThis.removeEventListener; }
 });
+
+test('what is sent for ahead comes once, and a broken answer is asked for again', async t => {
+  const { ahead, steady } = await import('../net.js'), asked = [], far = [];
+  let broken = true;
+  t.mock.method(globalThis, 'fetch', async url => { asked.push(url); return url === 'b' && broken ? new Response('', { status: 404 }) : new Response(`body of ${url}`); });
+  ahead(['a', 'b'], (url, n) => far.push([url, n]));
+  ahead(['a']);
+  assert.equal(await (await steady('a')).text(), 'body of a');
+  broken = false;
+  assert.equal(await (await steady('b')).text(), 'body of b');
+  assert.deepEqual(asked, ['a', 'b', 'b']);
+  assert.equal(await (await steady('a')).text(), 'body of a', 'the next time it is fetched as ever');
+  assert.deepEqual(asked, ['a', 'b', 'b', 'a']);
+  assert.ok(far.some(([url, n]) => url === 'a' && n === 9));
+});

@@ -72,6 +72,7 @@ try {
   phase = 'second reveal';
   await page.waitForFunction(() => document.getElementById('loading')?.hidden, null, { timeout: 180_000 });
   result.phases.cachedRevealMs = Date.now() - reloadAt;
+  result.phases.cachedCityMs = await page.evaluate(() => Math.round(performance.getEntriesByName('city-in')[0]?.startTime ?? NaN));
   result.phases.cachedRequests = await page.evaluate(() => window.__loadAudit.requests);
   result.phases.cachedCriticalBytes = result.phases.cachedRequests.reduce((n, row) => n + row.bytes, 0);
   phase = 'service worker';

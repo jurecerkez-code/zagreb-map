@@ -201,7 +201,7 @@ test('a pan moves the camera level at any frame rate; the hills being raised car
   assert.match(src, lines('const dist = camera.position.distanceTo(controls.target);', 'followGround(dist, dt);'));
   assert.match(src, /camera\.position\.y = Math\.max\(under \+ clear \* 0\.6, /, 'never into the ground, whatever the pace');
   // the far plane follows the distance only once the terrain (and its fog) is in
-  assert.match(src, lines("const far = ride ? 6500 : terrainState === 'ready' ? Math.max(4000, dist * 4.5) : 60000;"));
+  assert.match(src, lines("const far = ride ? 20000 : terrainState === 'ready' ? THREE.MathUtils.clamp(dist * WEATHER.none.fog[1], 26000, 60000) : 60000;"));
 });
 
 test('?fade= and the terrain worker go through web/terrain.js\'s checked helpers; the flat land only when needed', () => {

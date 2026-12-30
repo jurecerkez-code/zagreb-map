@@ -1,8 +1,7 @@
-// How sharp the picture is, on any machine. The visitor looks at a picture that stands still and steers one that moves, so
-// the two are kept apart:
-//   still     the camera rests: as sharp as the screen shows it, whatever the machine. People and trams may go on moving in
-//             it; if that is too much, they move at fewer frames, and only then does the picture give a little.
-//   moving    the camera moves: as sharp as the machine can at a steady rate, and never so coarse that the points show.
+// How sharp the picture is, on any machine: as sharp while the map moves as while it stands. An earlier version drew the still
+// picture finer than the moving one, and every touch of the mouse was seen as the picture falling apart and coming back
+// (reported 2026-12-30). So there is one sharpness. It changes when a machine turns out to be slower or faster than thought,
+// once, and not because somebody zooms; edges are smoothed at every one of its steps.
 //
 // What a machine can do is read from the frames it was asked for one after another while the camera moved, and from those
 // only. The page draws people at 30 frames a second and trams at 20 on purpose, and a phone that saves its battery shows 30
@@ -16,14 +15,14 @@ export const SLOW_MS = 42;       // a frame that takes longer reads as lag while
 export const QUICK_MS = 22;      // and one that takes less leaves room for a finer picture
 export const WINDOW_MS = 1200;   // of movement, before a verdict
 export const COOLDOWN_MS = 3000; // of movement, before the next step up
-export const RETRY_MS = 30000;   // a finer step that proved too much is left alone this long, then twice as long
-export const REST_MS = 160;      // the camera has stood this long: the picture sharpens
-export const REST_SLOW_MS = 75;  // a still picture that takes longer leaves too little time for what moves in it
+export const RETRY_MS = 120000;  // a finer step that proved too much is left alone this long, then twice as long
+export const REST_MS = 160;      // the camera has stood this long: it rests
+export const FINE = 1.2;         // pixels a point above which a coarser picture is the smaller loss; below it, drawing less is
 
 // The pixel ratios this screen may be drawn at, finest first. On a screen of fine points never under one pixel a point; on
-// a plain one, not under 0.6 of it.
+// a plain one, not under three quarters of it: coarser, a house is a heap of squares.
 export function ladder(dpr) {
-  const top = Math.min(dpr > 0 ? dpr : 1, SHARP), floor = top >= 1.5 ? 1 : 0.6 * top;
+  const top = Math.min(dpr > 0 ? dpr : 1, SHARP), floor = top >= 1.5 ? 1 : 0.75 * top;
   return STEPS.map(s => Math.round(s * top * 1000) / 1000).filter(r => r >= floor);
 }
 
@@ -85,18 +84,17 @@ export function makeStopwatch(gl) {
 // is (`frame`); it sets the pixel ratio itself and says so on the console. `start` is the step the moving picture opens at
 // (one down on integrated chips); `locked` holds that step for good, for captures and posters.
 export function makeQuality({ renderer, dpr = globalThis.devicePixelRatio || 1, start = 0, locked = false, onLite = () => {}, say = (...a) => console.info(...a) } = {}) {
-  const steps = ladder(dpr), last = steps.length - 1, clamp = n => Math.max(0, Math.min(last, n)), soft = Math.min(2, last);
+  const steps = ladder(dpr), last = steps.length - 1, clamp = n => Math.max(0, Math.min(last, n));
   let step = clamp(start), ratio = -1, gaps = [], idle = [], costs = [];
   let movedFor = 0, before = 0;                                          // movement since the last change; the gap before the last step down
   let ceiling = 0, tryAt = 0, wait = RETRY_MS, climbedAt = -1e9;         // the finest step that held, and when to try beyond it
   let stuckUntil = 0, stuckFor = RETRY_MS;                               // steps down brought nothing: leave the pixels alone
-  let rest = 0, restCosts = [], restAt = -1e9, restWait = 1500;          // the still picture's own step, when it gave way and for how long
-  let fell = -1;                                                         // the step it crawled down from
+  let fell = -1, fellAt = 0, fellFor = 1500;                             // the step it crawled down from, when, and how long at least
   let lite = '', lastAt = 0, wasFree = false;
 
   function set(r, why) {
     if (r !== ratio) renderer.setPixelRatio(ratio = r);
-    if (why) say(`quality: ${steps[step].toFixed(2)} pixels a point while moving, ${why}`);
+    if (why) say(`quality: ${steps[step].toFixed(2)} pixels a point, ${why}`);
   }
   function plain(cause) {
     if (lite) return;
@@ -105,6 +103,13 @@ export function makeQuality({ renderer, dpr = globalThis.devicePixelRatio || 1, 
     onLite(true);
   }
   function move(to) { step = clamp(to); gaps = []; costs = []; movedFor = 0; }
+
+  function recover() {
+    const to = fell;
+    fell = -1;
+    if (lite === 'crawl') { lite = ''; onLite(false); }
+    move(to);
+  }
 
   function judge(now, refresh) {
     const gap = median(gaps), v = verdict(gaps, refresh);
@@ -118,6 +123,7 @@ export function makeQuality({ renderer, dpr = globalThis.devicePixelRatio || 1, 
       move(step - 1);
       return 'for fewer brought nothing';
     }
+    if (v > 0 && steps[step] <= FINE && !lite) { plain('slow'); gaps = []; costs = []; movedFor = 0; return ''; }
     if (v > 0 && step < last && now >= stuckUntil) {
       if (now - climbedAt < 8000) { ceiling = step + 1; tryAt = now + wait; wait = Math.min(wait * 2, 480000); }
       before = gap;
@@ -125,10 +131,7 @@ export function makeQuality({ renderer, dpr = globalThis.devicePixelRatio || 1, 
       return `at ${(1000 / gap).toFixed(0)} frames a second`;
     }
     if (v < 0 && fell >= 0) {                                            // it crawled for a moment, over a new shader, and does not any more
-      const to = fell;
-      fell = -1;
-      if (lite === 'crawl') { lite = ''; onLite(false); }
-      move(to);
+      recover();
       return 'the crawl is over';
     }
     if (v < 0 && movedFor >= COOLDOWN_MS) {
@@ -145,8 +148,8 @@ export function makeQuality({ renderer, dpr = globalThis.devicePixelRatio || 1, 
       if (idle.length > 40) idle.shift();
     },
     // Right before a frame is drawn. moving: the camera is; free: it follows the last one as soon as the device can, so the
-    // time between them says what the device can do; still: nothing moves, this is the picture that stays.
-    frame(now, { moving = true, free = moving, still = false } = {}) {
+    // time between them says what the device can do.
+    frame(now, { moving = true, free = moving } = {}) {
       const gap = now - lastAt, counts = wasFree && free && moving && gap < 1000;
       lastAt = now; wasFree = free && moving;
       if (locked) { set(steps[step]); return; }
@@ -157,32 +160,23 @@ export function makeQuality({ renderer, dpr = globalThis.devicePixelRatio || 1, 
         while (gaps.length > 12 && gaps.reduce((a, b) => a + b, 0) > WINDOW_MS) gaps.shift();
         if (movedFor >= WINDOW_MS) why = judge(now, refreshOf(idle));
       }
-      set(moving ? steps[step] : still ? steps[0] : steps[Math.min(rest, step)], why);
+      set(steps[step], why);
     },
     // What a drawn frame took (ms), from its start to the GPU's word that it is done.
-    cost(ms, now, moving = true) {
+    cost(ms, now) {
       if (locked) return;
-      const list = moving ? costs : restCosts;
-      list.push(ms);
-      if (list.length > CRAWL_RUN) list.shift();
-      if (moving) {
-        const v = crawlStep(step, list, last);
-        if (v.lite) plain('crawl');
-        if (fell < 0 && (v.lite || v.step !== step)) fell = step;
+      costs.push(ms);
+      if (costs.length > CRAWL_RUN) costs.shift();
+      const v = crawlStep(step, costs, last);
+      if (v.lite) plain('crawl');
+      if (v.lite || v.step !== step) {
+        if (fell < 0) { fell = step; fellFor = now - fellAt < 20000 ? fellFor * 2 : 1500; }      // soon again: it came back too early
+        fellAt = now;
         if (v.step !== step) { move(v.step); before = 0; }
-        return;
-      }
-      // At rest the picture gives way by two steps at most, unless the device is at its very end; and it comes back.
-      const v = crawlStep(rest, list, last), hard = v.lite && median(list) > 440;
-      if (hard) { plain('crawl'); if (fell < 0) fell = step; move(last); before = 0; }
-      const slow = list.length === CRAWL_RUN && Math.min(...list) >= REST_SLOW_MS ? rest + 1 : rest;
-      const to = Math.max(rest, Math.min(Math.max(v.step, slow), hard ? last : soft));
-      if (to > rest) { restWait = now - restAt < 20000 ? restWait * 2 : 1500; rest = to; restAt = now; restCosts = []; }      // soon again: it came back too early
-      else if (rest > 0 && list.length === CRAWL_RUN && Math.max(...list) < REST_SLOW_MS * 0.7 && now - restAt > restWait) { rest--; restAt = now; restCosts = []; }
+      } else if (fell >= 0 && costs.length === CRAWL_RUN && Math.max(...costs) < SLOW_MS && now - fellAt > fellFor) recover();
     },
     get lite() { return !!lite; },
     get step() { return step; },
-    get rest() { return Math.min(rest, step); },
     get steps() { return steps; },
     get ratio() { return ratio; },
     get locked() { return locked; },

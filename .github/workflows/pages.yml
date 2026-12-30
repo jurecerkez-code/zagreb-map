@@ -32,9 +32,9 @@ jobs:
             fi
           done
           du -sh web
-      # The photographed ground and roofs are too many files for git: a release holds them (issue #36).
-      - name: Bring in the orthophoto's tiles
-        run: python3 scripts/fetch_ortho.py
+      # The photographed ground and roofs (issue #36): every tile the index names is there, and the page is told of them.
+      - name: Switch the orthophoto on
+        run: python3 scripts/ortho_on.py
 
       # Which commit the site is: the page shows it in the console and via __dbg.__build, so a stale tab stops
       # impersonating the latest deploy and "is it live?" stops needing a human answer.

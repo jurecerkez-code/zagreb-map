@@ -511,6 +511,7 @@ export async function makeVeg({ THREE, renderer = null, base, scene, uniforms, o
     },
     get cable() { return cable; },
     gardens(from) { canopy?.gardens(from); },
+    bare(on) { canopy?.bare(on); },
     // A cell of the mask is 16 m wide: a flower bed on a paved square paints a lawn over it. paved(x, z) says where not.
     pave(paved, { x, z, r }) {
       const cells_ = v => Math.round(v / m.cell);

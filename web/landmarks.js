@@ -29,6 +29,7 @@ export function makeLandmarks({ THREE, uniforms, surfaceAt, ready = async () => 
   group.name = 'landmarks';
   let asked = false, laid = NaN, made = null;
   async function load() {
+    asked = true;
     const res = await steady(`${base}landmarks.bin.gz`);
     if (!res.ok) throw new Error(`landmarks.bin.gz: ${res.status}`);
     const parts = parseMeshes(await gunzip(await res.arrayBuffer())), material = cast({ THREE, uniforms });

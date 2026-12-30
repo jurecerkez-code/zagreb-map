@@ -65,5 +65,7 @@ test('local module paths and every Pages bundle entry are explicit', async () =>
   }
   for (const name of ['web/app.js', 'web/worker.js', 'web/terrain-worker.js', 'web/roads-worker.js', 'web/ortho-worker.js']) assert.ok(workflow.includes(name), `${name} is not bundled by Pages`);
   assert.ok(workflow.includes('node scripts/pages-dist.mjs'));
-  assert.ok(workflow.includes('python3 scripts/fetch_ortho.py'), 'the photograph is switched on where its tiles are brought in');
+  assert.ok(workflow.includes('python3 scripts/ortho_on.py'), 'the photograph is switched on, and every tile accounted for, before the site goes out');
+  const current = JSON.parse(await readFile(new URL('../data/current.json', import.meta.url), 'utf8'));
+  assert.deepEqual(current.ortho, { base: 'data/ortho/' }, 'and it is on in the tree too');
 });

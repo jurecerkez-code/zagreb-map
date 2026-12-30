@@ -22,7 +22,7 @@ export const WEATHER_KEY = 'hfh-weather';
 // down to a winter blue-grey, and the dark look's sky goes to a dark one, so it stays dark. Fog starts at 0.7 of the
 // distance, so the building the camera looks at stays clear (about a tenth fogged), and is whole at 2.2.
 export const WEATHER = {
-  none: { fog: [1.6, 4] },
+  none: { fog: [6, 22] },     // a clear day: the town is seen to the hills behind it, and only what lies beyond them pales
   snow: { light: '#8c98a7', dark: '#2b3749', mix: 0.6, fog: [1.1, 3.2], falls: 'snow' },
   rain: { light: '#6f7984', dark: '#0b1018', deep: '#060713', mix: 0.7, fog: [1.0, 3.0], falls: 'rain' },
   fog: { light: '#c3c8cc', dark: '#353e4a', mix: 0.85, fog: [0.7, 2.2] },
@@ -70,7 +70,7 @@ export function fogAt(levels = {}) {
   const f = [...WEATHER.none.fog];
   for (const k of KINDS) {
     const l = Math.min(1, Math.max(0, levels[k] || 0));
-    if (l > 0) for (const i of [0, 1]) f[i] += (WEATHER[k].fog[i] - f[i]) * l;
+    if (l > 0) for (const i of [0, 1]) f[i] = l === 1 ? WEATHER[k].fog[i] : f[i] + (WEATHER[k].fog[i] - f[i]) * l;
   }
   return f;
 }
