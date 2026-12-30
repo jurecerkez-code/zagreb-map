@@ -1,5 +1,8 @@
-// The report form ("Something wrong?" on a card, "Suggest something" in About): what it shows and what it sends to
-// POST /api/report (src/worker.js). Pure, tested by node --test (web/test/report.test.mjs); report-form.js runs it.
+// The report dialog ("Something wrong?" on a card, "Suggest something" in About). With config.features.reports on it is
+// a form that sends POST /api/report. GitHub Pages has no server to answer that, so the switch is off and the dialog is
+// noticeHtml: where to write instead, with no field to fill in and nothing to send. Pure, tested by node --test
+// (web/test/report.test.mjs); report-form.js runs it.
+import { contactLink } from './about.js';
 
 export const API = '/api/report';
 export const MAX_PX = 2048;               // the longest side of a photo after the page re-encodes it
@@ -29,9 +32,33 @@ export function refRows(ref, T) {
     .filter(([, v]) => v).map(([k, v]) => [T(`report.ref.${k}`), v]);
 }
 
+const closeHtml = T => `<button type="button" class="about-close report-close" aria-label="${esc(T('report.close'))}">×</button>`;
+const titleHtml = (ref, T) => `<h2 id="report-title">${esc(T(ref ? 'report.title.card' : 'report.title.general'))}</h2>`;
+function refHtml(ref, T) {
+  const rows = refRows(ref, T);
+  return rows.length ? `<section class="report-ref" aria-labelledby="report-ref-title"><h3 id="report-ref-title">${esc(T('report.building'))}</h3>
+        <dl>${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl></section>` : '';
+}
+
+// The dialog while no server takes reports: the building as its card shows it, and the contact to write to. A contact
+// on GitHub is a public place, so the notice says so; an email address is not.
+export function noticeHtml(ref, T, contact = '') {
+  const to = contactLink(contact);
+  const isPublic = /^https:\/\/github\.com\//.test(String(contact ?? '').trim());
+  return `
+    ${closeHtml(T)}
+    <div class="report-notice">
+      ${titleHtml(ref, T)}
+      <p>${to ? T(ref ? 'report.off.card' : 'report.off.general', { contact: to }) : esc(T('report.off.nocontact'))}</p>
+      ${to && isPublic ? `<p>${esc(T('report.off.public'))}</p>` : ''}
+      ${refHtml(ref, T)}
+      ${to && ref ? `<p class="report-note">${esc(T('report.off.ref'))}</p>` : ''}
+      <p class="report-actions"><button type="button" class="report-done">${esc(T('report.close'))}</button></p>
+    </div>`;
+}
+
 export function formHtml(ref, T) {
   const kinds = kindsFor(ref);
-  const rows = refRows(ref, T);
   const kindInputs = kinds.map((k, i) => `<label class="report-kind"><input type="radio" name="kind" value="${k}"${i ? '' : ' checked'}>
     ${esc(T(`report.kind.${k}`))}</label>`).join('');
   const photo = kinds.includes('photo') ? `
@@ -47,11 +74,10 @@ export function formHtml(ref, T) {
         ${T('report.consent.licence', { name: '<span class="report-credit-name"></span>' })}</label>
     </fieldset>` : '';
   return `
-    <button type="button" class="about-close report-close" aria-label="${esc(T('report.close'))}">×</button>
+    ${closeHtml(T)}
     <form class="report-form" novalidate>
-      <h2 id="report-title">${esc(T(ref ? 'report.title.card' : 'report.title.general'))}</h2>
-      ${rows.length ? `<section class="report-ref" aria-labelledby="report-ref-title"><h3 id="report-ref-title">${esc(T('report.building'))}</h3>
-        <dl>${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl></section>` : ''}
+      ${titleHtml(ref, T)}
+      ${refHtml(ref, T)}
       ${kinds.length > 1 ? `<fieldset class="report-kinds"><legend>${esc(T('report.kind'))}</legend>${kindInputs}</fieldset>`
         : `<input type="hidden" name="kind" value="${kinds[0]}">`}
       ${photo}

@@ -38,7 +38,7 @@ test('"Why?" on a building without a year opens About where the years are explai
   await expect(page.locator('#about-years')).toBeInViewport();
 });
 
-test('every pinned card has "Something wrong?", which opens the report form for that building', async ({ page }) => {
+test('every pinned card has "Something wrong?", which names the building and the contact, and has no form', async ({ page }) => {
   await open(page);
   await page.evaluate(() => window.__dbg.pinCard(0, 300, 300));
   const b = page.locator('#card.pinned .wrong button');
@@ -47,6 +47,9 @@ test('every pinned card has "Something wrong?", which opens the report form for 
   const dialog = page.getByRole('dialog', { name: 'Something wrong?' });
   await expect(dialog).toBeVisible();
   await expect(dialog.locator('.report-ref')).toContainText('building 0, data v');
+  // no server takes reports (features.reports is off): nothing to fill in, so nothing is sent
+  await expect(dialog.locator('form, input, textarea')).toHaveCount(0);
+  await expect(dialog.locator('.report-notice a')).toHaveCount(1);
 });
 
 test('a pinned card has a Google Maps pin, but never a private house\'s', async ({ page }) => {

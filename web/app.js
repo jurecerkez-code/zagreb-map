@@ -3172,8 +3172,10 @@ function pinMonument(m, x, y) {
   close.focus({ preventScroll: true });
 }
 // "Share": a phone opens the system share sheet; elsewhere the link is copied and the button says so for 2 s.
-// "Something wrong?": the report form (web/report-form.js) with the building as its card shows it, read-only.
-const openReport = reportDialog(document.getElementById('report'), () => T);
+// "Something wrong?": the report dialog (web/report-form.js) with the building as its card shows it, read-only. A form
+// only when a server takes reports (features.reports); otherwise it names the contact and sends nothing.
+const openReport = reportDialog(document.getElementById('report'), () => T,
+  () => ({ on: FEATURES.reports === true, contact: config.about?.contact }));
 function reportRefOf(gid) {
   const b = building(gid), more = cardOf(gid) || {}, p = periods[b.period] || periods[0];
   return buildingRef({ gid, b, card: more, district: districtOf(gid), version: config.version,

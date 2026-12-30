@@ -1,6 +1,8 @@
-// The report dialog in the page: opens the form (web/report.js formHtml) for a card's building or for a suggestion,
-// re-encodes a photo to a JPEG of at most 2048 px (a canvas keeps no EXIF or GPS), and sends it to this origin only.
-import { API, MAX_BYTES, TYPES, formHtml, payload, fitSize, errorText } from './report.js';
+// The report dialog in the page, for a card's building or for a suggestion. While no server takes reports it opens a
+// notice (web/report.js noticeHtml) that says where to write, and collects and sends nothing. With one, it opens the form
+// (formHtml), re-encodes a photo to a JPEG of at most 2048 px (a canvas keeps no EXIF or GPS), and sends it to this
+// origin only.
+import { API, MAX_BYTES, TYPES, formHtml, noticeHtml, payload, fitSize, errorText } from './report.js';
 
 const FIELD = { message: 'message', email: 'email', photo: 'photo', photo_type: 'photo', exif: 'photo', photo_size: 'photo',
   photo_credit: 'photo_credit', consent: 'consent_own' };
@@ -16,16 +18,25 @@ async function reencode(file) {
 }
 
 // openReport(ref): ref is buildingRef() for a card, null for a general suggestion. getT() gives the page's T.
-export function reportDialog(dialog, getT) {
+// getService() says whether a server takes reports (`on`) and the contact to name while none does; without it, none does.
+export function reportDialog(dialog, getT, getService = () => ({})) {
   let opener = null;
   dialog.addEventListener('click', e => { if (e.target === dialog) dialog.close(); });
   dialog.addEventListener('close', () => { if (opener?.isConnected) opener.focus(); });
 
   return function openReport(ref) {
     const T = getT();
+    const { on = false, contact = '' } = getService();
     opener = document.activeElement;
-    dialog.innerHTML = formHtml(ref, T);
     dialog.lang = T.lang;
+    if (on !== true) {
+      dialog.innerHTML = noticeHtml(ref, T, contact);
+      for (const c of ['.report-close', '.report-done']) dialog.querySelector(c).onclick = () => dialog.close();
+      dialog.showModal();
+      dialog.querySelector('.report-done').focus();
+      return;
+    }
+    dialog.innerHTML = formHtml(ref, T);
     const form = dialog.querySelector('form'), status = form.querySelector('.report-status');
     const send = form.querySelector('.report-send'), photoBox = form.querySelector('.report-photo');
     const opened = performance.now();

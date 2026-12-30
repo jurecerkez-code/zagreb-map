@@ -49,8 +49,10 @@ TIER1: list[str] = ["Ilica", "Vukovarska ulica", "Savska cesta", "Sava"]
 SALTSJON = (0.0, 0.0, 0.0)                   # Stockholm's hand-placed water label; unused (no Stadskarta in Zagreb)
 # The language switch is on: the second table (web/i18n/sv.json) carries Croatian, so a Zagreb reader can
 # read the interface and the About panel in Croatian. ?lang=sv picks it; the choice is remembered.
+# "reports" opens the report form, which posts to /api/report (web/report.js). GitHub Pages has no server there, so it
+# stays off until one exists; about.privacy.form (both languages) and PRIVACY.md must then say what that server keeps.
 FEATURES = {"quests": False, "layers": False, "energy": False, "lang": True, "search": True, "scenes": True,
-            "plaques": False, "metro": False, "walks": False, "ferries": False}
+            "plaques": False, "metro": False, "walks": False, "ferries": False, "reports": False}
 STARTS = [("Trg bana Jelačića", "Trg bana Jelačića", 0.0, 0.0)]
 # HFH_FIXTURE=1: a small box round Zrinjevac (unused by s01_zagreb, kept for the engine's tests)
 FIXTURE_BBOX = (459100.0, 5074300.0, 459700.0, 5074800.0)
