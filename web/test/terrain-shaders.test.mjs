@@ -35,7 +35,7 @@ test('buildings stand on their ground: the lift, skirts down the slope, a base-r
     'vRel = p.y * 0.1;',
     'vWallS = wall * 0.1;',
     'vWall = vec4(abs(wall) * 0.1, position.y * 0.1, styleOf(yflag == 7 ? 0.0 : year, position.y * 0.1,',
-    'length((modelMatrix * vec4(position, 1.0)).xz), fract(seed * 3.77)), texelFetch(uAttr, tc + ivec2(2, 0), 0).z);',
+    'length((modelMatrix * vec4(position, 1.0)).xz), share(uint(a.w + 0.5), ${DRAW.style}u)), texelFetch(uAttr, tc + ivec2(2, 0), 0).z);',
     'vPaint = texelFetch(uAttr, tc + ivec2(2, 0), 0).w;',
     // the real wall is told how far below its base the ground lies, before the skirt: its plinth starts at the pavement
     'vFoot = uReal > 0.0 && wall != 0.0 && uRelief > 0.0 ? hEff((modelMatrix * vec4(position, 1.0)).xz) - lift * 0.1 : 0.0;',

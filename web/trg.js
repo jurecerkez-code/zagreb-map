@@ -12,7 +12,7 @@ export const FRONT = [-0.213, 0.977];
 // The houses' own origin, on the seam between Nos. 6 and 7: x, z and the height the city's model gives their foot.
 export const SEAM = { x: 23.9, z: -22.6, up: 24 };
 // The paved square, metres in the map's frame: where people stroll and no lawn grows.
-export const SQUARE = [[-66, -20], [-41, -27], [-27, -20.5], [-1, -14.5], [24, -20], [50, -13.5], [87, -5.5], [83.5, 38], [58, 27.5], [5, 14.5], [-52, 1], [-70, -7]];
+export const SQUARE = [[-66, -20], [-41, -27], [-27, -20.5], [-1, -14.5], [22.5, -13], [58.4, -5], [87, 1], [83.5, 38], [58, 27.5], [5, 14.5], [-52, 1], [-70, -7]];
 export function onSquare(x, z, grow = 0) {
   let inside = false, near = Infinity;
   for (let i = 0, j = SQUARE.length - 1; i < SQUARE.length; j = i++) {

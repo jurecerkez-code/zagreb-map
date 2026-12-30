@@ -90,12 +90,45 @@ export function readLooks({ church = [], seen = [], copper = [], hall = [] }) {
   return m;
 }
 
+// A number from 0 to 1 out of two whole ones, the same to the last bit on every graphics card and here: what is drawn on a
+// wall can be told without drawing it. The shaders' own older noise is not so (a sine of a large number is each card's own).
+export function chance(a, b) {
+  let h = Math.imul(a, 0x9E3779B1) ^ Math.imul(b, 0x85EBCA77);
+  h ^= h >>> 15; h = Math.imul(h, 0x2C1B3C6D); h ^= h >>> 12; h = Math.imul(h, 0x297A2D39); h ^= h >>> 15;
+  return h >>> 0;
+}
+export const share = (a, b) => (chance(a, b) >>> 8) / 16777216;
+const CHANCE_GLSL = /* glsl */`
+  uint chance(uint a, uint b) {
+    uint h = (a * 0x9E3779B1u) ^ (b * 0x85EBCA77u);
+    h ^= h >> 15; h *= 0x2C1B3C6Du; h ^= h >> 12; h *= 0x297A2D39u; h ^= h >> 15;
+    return h;
+  }
+  float share(uint a, uint b) { return float(chance(a, b) >> 8) / 16777216.0; }
+`;
+// The uses of it, by their second number.
+export const DRAW = { style: 1, door: 2 };
+
+// The board over a shop's window in its bay, of the three old types: left, foot, right, top as shares of the bay and of the
+// ground floor (blender/facades.py). The newer ones and a house have none: what hangs there, hangs on the lintel.
+export const BOARDS = [[0.100, 0.689, 0.900, 0.838], [0.075, 0.741, 0.925, 0.868], [0.084, 0.674, 0.916, 0.826]];
+const LINTELS = { 3: [0.12, 0.835, 0.88, 0.965], 4: [0.06, 0.868, 0.94, 0.985], 5: [0.18, 0.80, 0.82, 0.93], 6: [0.06, 0.868, 0.94, 0.985] };
+// How the shader (realWall) shares out a wall `len` metres long and `top` high: which type it wears, how many bays, how wide
+// they are, how high the ground floor is, which bay is the door (-1: none), where a shop's name goes in a bay, and the kind.
+export function baysOf({ len, top, style, look = 0, gid }) {
+  const l = look % COPPER, storey = Math.floor(l / 100) * 0.5, type = l % 100, kind = type % 10, st = type > 9.5 ? Math.floor(type / 10) - 1 : style;
+  const S = STYLES[st], k = storey > 0 ? Math.min(1.9, Math.max(0.72, storey / S.floor)) : 1;
+  const n = Math.max(1, Math.floor(len / (S.bay * k) + 0.5)), low = Math.min(S.ground * k, top), g = Math.floor((top - low) / (S.floor * k) + 0.4) < 1 ? top : low;
+  return { st, kind, n, wide: len / n, g, door: kind !== 3 && len > 7 ? Math.floor(share(gid, DRAW.door) * n) : kind === 3 ? Math.floor(n / 2) : -1, board: BOARDS[st] ?? LINTELS[st] };
+}
+
 const f = n => (Number.isFinite(n) ? n : 1e9).toFixed(4);
 const linear = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255)
   .map(v => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
 const vec = a => `vec3(${a.map(f).join(', ')})`;
 
 export const STYLE_GLSL = /* glsl */`
+  ${CHANCE_GLSL}
   float styleOf(float year, float top, float r, float seed) {
     if (top < ${f(HOUSE_TOP)} && r >= ${f(CORE_R)} && !(year > 0.0 && year < 1919.0 && r < ${f(CENTRE_R)})) return ${f(HOUSE)};
     if (year > 0.0) return year < 1895.0 ? 0.0 : year < 1919.0 ? 1.0 : year < 1948.0 ? 2.0 : year < 1990.0 ? 3.0 : 4.0;
@@ -104,18 +137,42 @@ export const STYLE_GLSL = /* glsl */`
   }
 `;
 
-// What the boards over the shops say: trades, never a firm, and never a claim that this one stands in this house.
-export const WORDS = ['KAVA', 'MODA', 'SALON', 'KNJIGE', 'CVIJEĆE', 'ATELIER', 'PEKARA', 'OBUĆA', 'PAPIR', 'DAROVI', 'STUDIO', 'BISTRO', 'GALERIJA', 'NAKIT', 'OPTIKA', 'SATOVI', 'IGRAČKE', 'DOM', 'VINO', 'GLAZBA'];
-// The rooms of blender/shops.py in its order, and the one behind each word.
+// The rooms behind the shop windows, those of blender/shops.py in its order, and how often each is drawn where nobody
+// knows who is there. Where the map does know (web/signs.js), the room is that trade's.
 export const SHOPS = ['cafe', 'bakery', 'boutique', 'shoes', 'books', 'gifts', 'jewels', 'wine', 'florist', 'gallery'];
-export const SHOP_OF = { KAVA: 'cafe', MODA: 'boutique', SALON: 'boutique', KNJIGE: 'books', 'CVIJEĆE': 'florist', ATELIER: 'gallery', PEKARA: 'bakery', 'OBUĆA': 'shoes', PAPIR: 'books', DAROVI: 'gifts',
-  STUDIO: 'gallery', BISTRO: 'cafe', GALERIJA: 'gallery', NAKIT: 'jewels', OPTIKA: 'jewels', SATOVI: 'jewels', 'IGRAČKE': 'gifts', DOM: 'gifts', VINO: 'wine', GLAZBA: 'books' };
-const WORDS_ROOM = WORDS.map(w => SHOPS.indexOf(SHOP_OF[w]));
+const ROOMS = [0, 2, 2, 4, 8, 9, 1, 3, 4, 5, 0, 0, 9, 6, 2, 1, 5, 3, 7, 4];
+// Whose shop is in a bay, for the shader: a small table of the ones near the eye. A key is made of the building, the
+// wall's length in decimetres and the bay; three bytes of it say which it is, the fourth byte is the room, plus one.
+export const SHOP_TABLE = [64, 16];
+export const shopKey = (gid, dm, bay) => chance(gid, dm * 64 + bay);
+export function putShop(table, key, room) {
+  const n = SHOP_TABLE[0] * SHOP_TABLE[1];
+  for (let j = 0; j < 4; j++) {
+    const o = ((key + j) & (n - 1)) * 4;
+    if (table[o + 3]) continue;
+    table.set([key >>> 24, (key >>> 16) & 255, (key >>> 8) & 255, room + 1], o);
+    return true;
+  }
+  return false;
+}
 
 // Needs REAL_GLSL (web/real.js), uSun and uNight.
 export const WALLS_GLSL = /* glsl */`
   uniform highp sampler2DArray uFacC, uFacN, uShop;   // colour + tint; normal x, normal up, depth, glass; the shops' rooms
-  uniform sampler2D uSign;                     // the lettering over the shops: two columns of ten words
+  uniform sampler2D uShopAt;                   // whose shop is where, near the eye (putShop)
+  ${CHANCE_GLSL}
+  // The room of the shop that is known to be in this bay, or -1.
+  int shopAt(uint gid, uint dm, uint bay) {
+    uint key = chance(gid, dm * 64u + bay);
+    ivec3 is = ivec3(key >> 24, (key >> 16) & 255u, (key >> 8) & 255u);
+    for (uint j = 0u; j < 4u; j++) {
+      uint o = (key + j) & ${SHOP_TABLE[0] * SHOP_TABLE[1] - 1}u;
+      ivec4 t = ivec4(texelFetch(uShopAt, ivec2(o % ${SHOP_TABLE[0]}u, o / ${SHOP_TABLE[0]}u), 0) * 255.0 + 0.5);
+      if (t.w == 0) return -1;
+      if (t.xyz == is) return t.w - 1;
+    }
+    return -1;
+  }
   uniform float uFacOn, uSkyT2;
   const vec4 STYLE_SIZE[7] = vec4[7](${STYLES.map(s => `vec4(${f(s.bay)}, ${f(s.floor)}, ${f(s.ground)}, ${f(s.share)})`).join(', ')});
   const ivec4 STYLE_LAYER[7] = ivec4[7](${STYLES.map(s => `ivec4(${s.a}, ${s.b}, ${s.shop}, ${s.door})`).join(', ')});
@@ -149,7 +206,7 @@ export const WALLS_GLSL = /* glsl */`
   // o: metres from the bay's left foot; size: the bay; l: the ray, z into the house; px: metres a pixel covers there.
   const vec3 SHOP_BOX = vec3(3.4, 3.6, 5.2);
   const float SHOP_EYE = 4.2;
-  const int ROOMS[20] = int[20](${WORDS_ROOM.join(', ')});
+  const int ROOMS[20] = int[20](${ROOMS.join(', ')});
   vec4 shopSeen(vec3 p, int layer, bool flip, vec2 px) {
     float k = SHOP_EYE / (SHOP_EYE + p.z);
     vec2 uv = 0.5 + (p.xy / SHOP_BOX.xy - 0.5) * k;
@@ -262,7 +319,7 @@ export const WALLS_GLSL = /* glsl */`
     if (st == 4) layer = seed2 < 0.42 ? L.y : L.x;           // a curtain wall is the whole house or none of it
     if (ground) {
       // A palace is entered in the middle of a wall or two, a house wherever its passage falls.
-      float door = palace ? floor(nB * 0.5) : floor(seed2 * nB);
+      float door = palace ? floor(nB * 0.5) : floor(share(uint(gid + 0.5), ${DRAW.door}u) * nB);
       bool opens = !palace || h11(floor(len * 10.0 + 0.5) * 0.731 + mod(gid, 997.0)) < 0.45;
       layer = abs(cell.x - door) < 0.5 && len > 7.0 && opens ? L.w : palace ? L.x : L.z;
     }
@@ -286,9 +343,12 @@ export const WALLS_GLSL = /* glsl */`
         C = textureLod(uFacC, vec3(uv, float(layer)), lod); N = textureLod(uFacN, vec3(uv, float(layer)), lod);
       }
       vec3 own = C.rgb;
-      // A shop is two bays wide or three, one colour, with its trade lettered over one of them: a type, as the facade is.
+      // A shop is two bays wide or three, one colour, with a bare board over it: a type, as the facade is. The names on them
+      // are real ones and hang there on their own (web/signs.js).
+      int known_ = ground && d < 60.0 ? shopAt(uint(gid + 0.5), uint(len * 10.0 + 0.5), uint(cell.x)) : -1;
       if (ground && st < 3) {
-        vec4 board = st == 0 ? vec4(0.100, 0.689, 0.900, 0.838) : st == 1 ? vec4(0.075, 0.741, 0.925, 0.868) : vec4(0.084, 0.674, 0.916, 0.826);
+        const vec4 BOARDS[3] = vec4[3](${BOARDS.map(b => `vec4(${b.map(f).join(', ')})`).join(', ')});
+        vec4 board = BOARDS[st];
         // A front is often several short walls in a row: the wall's own length tells one from the next.
         float own1 = h11(floor(len * 10.0 + 0.5) * 0.731 + mod(gid, 997.0)), from = floor(own1 * 7.0);
         float shop = floor((cell.x + from) / 2.0) + floor(own1 * 500.0), sr = h21(vec2(shop, gid * 0.913)), sq = h21(vec2(shop + 31.0, gid * 0.377));
@@ -298,15 +358,9 @@ export const WALLS_GLSL = /* glsl */`
         vec2 b = (uv - board.xy) / (board.zw - board.xy);
         if (layer == L.z && b.x > 0.0 && b.x < 1.0 && b.y > 0.0 && b.y < 1.0) {
           own = paint * (0.9 + 0.1 * b.y);
-          vec2 w = vec2((b.x - 0.5) * 1.28 + 0.5, (b.y - 0.5) * 1.55 + 0.5);
-          if ((nB < 1.5 ? own1 < 0.6 : mod(cell.x + from, 2.0) < 0.5) && sq > 0.12 && w.x > 0.0 && w.x < 1.0 && w.y > 0.0 && w.y < 1.0) {
-            float word = floor(sq * 19.99);
-            vec2 a = vec2((floor(word / 10.0) + w.x) * 0.5, (mod(word, 10.0) + w.y) * 0.1), k = vec2(0.5, 0.1) * vec2(1.28, 1.55) / (board.zw - board.xy);
-            own = mix(own, dot(paint, vec3(1.0)) < 0.7 ? mix(vec3(0.80, 0.76, 0.68), vec3(0.66, 0.44, 0.13), step(0.6, sq)) : vec3(0.05, 0.04, 0.04),
-              textureGrad(uSign, a, vec2(gx.x * k.x, 0.0), vec2(0.0, gy.y * k.y)).r);
-          }
         } else if (C.a < 0.2 && layer == L.z && uv.y < board.y + 0.01 && uv.x > board.x - 0.02 && uv.x < board.z + 0.02) own = mix(own, paint * 1.15 + 0.01, 0.8);
       }
+      if (known_ >= 0) room_ = known_;
       col = mix(own, C.rgb * plaster, C.a);
       lime = C.a;
       if (palace && ground) col *= mix(1.0, 0.80 - 0.32 * (1.0 - smoothstep(20.0, 70.0, d)) * step(fract(rel / 0.46), 0.07), C.a);   // laid in courses
@@ -496,27 +550,7 @@ export const WALLS_GLSL = /* glsl */`
   }
 `;
 
-export const wallUniforms = () => ({ uFacC: { value: null }, uFacN: { value: null }, uShop: { value: null }, uSign: { value: null }, uFacOn: { value: 0 }, uSkyT2: { value: 0 } });
-
-function signs(THREE) {
-  const c = document.createElement('canvas');
-  c.width = 1024; c.height = 640;
-  const g = c.getContext('2d');
-  g.fillStyle = '#000'; g.fillRect(0, 0, 1024, 640);
-  g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle';
-  const faces = ['700 {}px Georgia, "Times New Roman", serif', '700 {}px Arial, sans-serif', '600 {}px "Trebuchet MS", Verdana, sans-serif', 'italic 700 {}px Georgia, serif'];
-  WORDS.forEach((w, i) => {
-    let size = 50;
-    const face = n => faces[i % faces.length].replace('{}', n);
-    do g.font = face(size); while (g.measureText(w).width > 440 && --size > 20);
-    // the texture's first row is its foot: word 0 stands lowest
-    g.fillText(w, Math.floor(i / 10) * 512 + 256, 640 - (i % 10) * 64 - 30);
-  });
-  const t = new THREE.CanvasTexture(c);   // #24: data texture, not display colour: the letters' coverage
-  t.minFilter = THREE.LinearMipmapLinearFilter;
-  t.anisotropy = 4;
-  return t;
-}
+export const wallUniforms = () => ({ uFacC: { value: null }, uFacN: { value: null }, uShop: { value: null }, uShopAt: { value: null }, uFacOn: { value: 0 }, uSkyT2: { value: 0 } });
 
 // The three atlases (blender/facades.py) as two texture arrays: colour with the plaster's tint in alpha, and normal,
 // depth and glass together. A small screen takes them at half size.
@@ -561,7 +595,6 @@ export async function loadFacades(THREE, base, uniforms, { size = 512, anisotrop
   };
   uniforms.uFacC.value = array(a, true);
   uniforms.uFacN.value = array(b, false);
-  uniforms.uSign.value = signs(THREE);
   uniforms.uFacOn.value = 1;
 }
 

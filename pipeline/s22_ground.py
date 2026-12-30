@@ -22,7 +22,7 @@ from pathlib import Path
 import numpy as np
 import shapely
 from scipy import sparse
-from scipy.ndimage import binary_dilation, map_coordinates, minimum_filter, uniform_filter
+from scipy.ndimage import binary_dilation, gaussian_filter, map_coordinates, minimum_filter, uniform_filter
 from scipy.sparse.linalg import LinearOperator, cg
 from scipy.spatial import cKDTree
 
@@ -35,6 +35,7 @@ DEM = Path("data/raw/dem")
 STIFF, TIE = 0.005, 2e-4                 # how much the shape between the houses counts against a foot; a pull to it far from any
 SHARP = 0.8                             # metres: a foot further off than this weighs less and less
 STOREY = 3.0                            # metres: a foot this far over the one below it may be on that one's roof
+CROWNS = 6.0                            # metres: how far over the ground the radar saw a wood
 REACH = 200                             # metres round such a foot in which --mend draws the ground anew
 LEVELS = (4, 2, 1)                      # the grid, coarse to fine
 
@@ -129,6 +130,27 @@ def fit(grid, base, houses, keep=None, rounds=4, stiff=STIFF):
     return h.astype(np.float32), off
 
 
+def woods(version: Path, x, z) -> np.ndarray:
+    """The share of wood round each node, 0 to 1, by the map's mask of green (pipeline/s07_zagreb_veg.py)."""
+    green = json.loads((version / "veg.json").read_text(encoding="utf-8"))["green"]
+    m, classes = green["mask"], green["classes"]
+    of = np.frombuffer(gzip.decompress((version / "veg_mask.bin.gz").read_bytes()), "u1").reshape(m["h"], m["w"])
+    share = uniform_filter(np.isin(of, [1 + classes.index(c) for c in ("forest", "wood")]).astype(float), size=3)
+    i, j = np.rint((x - m["x0"]) / m["cell"]).astype(int), np.rint((z - m["z0"]) / m["cell"]).astype(int)
+    here = (i >= 0) & (j >= 0) & (i < m["w"]) & (j < m["h"])
+    return np.where(here, share[np.clip(j, 0, m["h"] - 1), np.clip(i, 0, m["w"] - 1)], 0.0)
+
+
+def bare(land, wood):
+    """The ground under what a radar saw from above: in the town the lowest of the neighbours. Under a wood the height of its
+    trees lower, and the lowest against the slope they lie on, so that a ridge keeps its height."""
+    town = uniform_filter(minimum_filter(land, size=3), size=3)
+    slope = gaussian_filter(land, 1.0)
+    hill = slope + uniform_filter(minimum_filter(land - slope, size=3), size=3) - CROWNS * wood
+    share = np.clip(1.5 * gaussian_filter(wood, 1.5), 0, 1)
+    return town + (hill - town) * share
+
+
 def wet_nodes(cls: np.ndarray) -> np.ndarray:
     """The nodes a water's cell touches, and one ring round them."""
     wet = (cls == terrain.EDGE) | (cls == terrain.WATER)
@@ -149,7 +171,9 @@ def main(argv=None):
     ap.add_argument("--mend", action="store_true", help="only where a storey on a roof was taken for a house on the ground: the rest of dst's terrain stays")
     args = ap.parse_args(argv)
     src, dst = DATA / args.src, DATA / args.dst
-    old = terrain.unpack(gzip.decompress(((dst if args.mend else src) / "terrain.bin.gz").read_bytes()))
+    # The version's own terrain knows the land past the city's border (pipeline/s30_around.py); the border is no shore there.
+    own = (dst / "terrain.bin.gz").exists() and not args.check
+    old = terrain.unpack(gzip.decompress(((dst if own else src) / "terrain.bin.gz").read_bytes()))
     grid, before = old["grid"], old["h"].astype(np.float32)
     if args.check and args.cell:
         whole = terrain.Grid(grid.x0, grid.z0, args.cell, int((grid.nx - 1) * grid.cell / args.cell) + 1, int((grid.nz - 1) * grid.cell / args.cell) + 1)
@@ -160,7 +184,7 @@ def main(argv=None):
     sample = dem_sampler(sorted(DEM.glob("glo30_*.tif")))
     land = sample(nx.ravel() + city.ORIGIN[0], city.ORIGIN[1] - nz.ravel()).reshape(grid.nz, grid.nx) - city.DATUM_M
     land = np.where(np.isfinite(land), land, before)
-    base = uniform_filter(minimum_filter(land, size=3), size=3)
+    base = bare(land, woods(src, nx, nz))
     foot = np.array([f for _, f, *_ in houses])
 
     def report(name, h, which=slice(None)):

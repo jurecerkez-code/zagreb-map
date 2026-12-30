@@ -15,10 +15,10 @@ import { DISPLAY_FOG_GLSL } from './display-fog.js';
 import { SUN_LIGHT } from './themes.js';
 import { REAL_GLSL, SHADOWMAP_GLSL } from './real.js';
 import { MEADOW_GLSL } from './fall.js';
-import { UNDER_CARPET_GLSL } from './carpet.js';
+import { UNDER_CARPET_GLSL, indexWays, CELL } from './carpet.js';
 import { CLIPMAP_GLSL, FAR_GROUND_GLSL } from './ortho-clipmap.js';
 import { chooseDataFile, decodeRoads2, decodeRoads3, joinRoads, ROADS2_FORMAT } from './compact-data.js';
-import { allLamps } from './lamps.js';
+import { lampsBy, streetAt, lampAt, HEAD, LAMP } from './lamps.js';
 
 async function dataJson(url) {
   const response = await steady(url);
@@ -235,10 +235,10 @@ export async function makeRoads({ THREE, base, baseGrid = null, scene, surfaceAt
   lamps.visible = false;
   const glowTex = radialTexture(THREE, [[0, 0.95], [0.35, 0.45], [1, 0]]);
   const glowGeo = new THREE.BufferGeometry();
-  const lampPos = new Float32Array((lampPts.length / 2) * 3);
+  const lampPos = new Float32Array((lampPts.length / 2) * 3), lampUp = new Float32Array(lampPts.length / 2).fill(LAMP_H);
   const seatLamp = i => {
     const x = lampPts[i * 2], z = lampPts[i * 2 + 1];
-    lampPos[i * 3] = x; lampPos[i * 3 + 1] = surfaceAt(x, z) + LAMP_H; lampPos[i * 3 + 2] = z;
+    lampPos[i * 3] = x; lampPos[i * 3 + 1] = surfaceAt(x, z) + lampUp[i]; lampPos[i * 3 + 2] = z;
   };
   for (let i = 0; i < lampPts.length / 2; i++) seatLamp(i);
   glowGeo.setAttribute('position', new THREE.BufferAttribute(lampPos, 3));
@@ -249,9 +249,25 @@ export async function makeRoads({ THREE, base, baseGrid = null, scene, surfaceAt
   glow.frustumCulled = false;
   lamps.add(glow);
   // The real look lights the streets whose lamps nobody has mapped as well (web/lamps.js), from its first night on.
-  let litPts = null, more = null;
+  let litPts = null, more = null, counting = null, cells = null;
+  // Every lamp the real look has, the mapped ones first: counted for `ms` milliseconds at a time, null until it is done.
+  function everyLamp(ms = Infinity) {
+    if (litPts) return litPts;
+    counting ??= lampsBy(lampPts, ways, nearestPts);
+    const from = performance.now();
+    let step;
+    do step = counting.next(); while (!step.done && performance.now() - from < ms);
+    if (step.done) { litPts = step.value; counting = null; }
+    return litPts;
+  }
+  const nextStreet = (x, z) => streetAt(ways, nearestPts, cells ??= indexWays(ways, nearestPts), CELL, x, z);
+  // How high a lamp's light hangs (web/lamps.js), where web/posts.js stands it: of those along a street the tall ones are known.
+  const headAt = (x, z, way) => { const w = lampAt(x, z, way); return w ? HEAD[w.kind] * w.size : HEAD[LAMP.mast]; };
+  const SIDE = { cls: 'residential', w: 5, d: 3 }, MAIN = { cls: 'primary', w: 12, d: 7 };
   function lightStreets() {
-    litPts = allLamps(lampPts, ways, nearestPts);
+    everyLamp();
+    for (let i = 0; i < lampPts.length / 2; i++) { const x = lampPts[2 * i], z = lampPts[2 * i + 1]; lampUp[i] = headAt(x, z, nextStreet(x, z)); seatLamp(i); }
+    glowGeo.attributes.position.needsUpdate = true;
     const from = lampPts.length / 2, n = litPts.length / 2 - from, geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
     more = new THREE.Points(geo, glow.material);
@@ -261,7 +277,7 @@ export async function makeRoads({ THREE, base, baseGrid = null, scene, surfaceAt
   }
   function seatMore() {
     const a = more.geometry.attributes.position, from = lampPts.length;
-    for (let i = 0; i < a.count; i++) { const x = litPts[from + i * 2], z = litPts[from + i * 2 + 1]; a.array[i * 3] = x; a.array[i * 3 + 1] = surfaceAt(x, z) + LAMP_H; a.array[i * 3 + 2] = z; }
+    for (let i = 0; i < a.count; i++) { const x = litPts[from + i * 2], z = litPts[from + i * 2 + 1]; a.array[i * 3] = x; a.array[i * 3 + 1] = surfaceAt(x, z) + headAt(x, z, litPts.tall[from / 2 + i] ? MAIN : SIDE); a.array[i * 3 + 2] = z; }
     a.needsUpdate = true;
   }
 
@@ -327,6 +343,7 @@ export async function makeRoads({ THREE, base, baseGrid = null, scene, surfaceAt
     get drawn() { return { tiles: meshes.length, triangles: drawnTris, lamps: lampPts.length / 2 }; },
     relift,   // the streets ride uRelief like the buildings; only the lamps' seats are one breath of CPU
     nearestStreet: (x, z) => nearestStreetDirection(x, z, ways, nearestPts),
+    everyLamp, nextStreet, lampsKnown: lampPts.length,       // for web/posts.js; the known ones come first, two numbers each
     setNight(night) { lamps.visible = !!night && on; },
     // Under the real look the ground's own shader holds the lamps' light (web/real.js makeSkyMap), and a lamp is as big
     // as a lamp from the pavement, a spark from the air. dist: from the eye to what it looks at.
@@ -336,7 +353,7 @@ export async function makeRoads({ THREE, base, baseGrid = null, scene, surfaceAt
       if (more) more.visible = real;
       pools.visible = !real;
       glow.material.size = real ? Math.min(11, Math.max(1.5, dist * 0.011)) : 11;
-      return litPts ?? lampPts;
+      return real && litPts || lampPts;
     },
     setVisible(v) { group.visible = !!v && on; },
   };
@@ -364,7 +381,8 @@ export async function makeRoads({ THREE, base, baseGrid = null, scene, surfaceAt
     const { far, all } = await rest(), answer = await lay(far.ways, far.pts);
     for (const t of Object.values(answer.tiles)) { addTile(t); await new Promise(resolve => setTimeout(resolve, 0)); }
     ways = api.ways = all.ways; nearestPts = api.points = all.pts;
-    if (more) { lamps.remove(more); more.geometry.dispose(); more = litPts = null; }       // the lamps along the mapped ways, anew
+    if (more) { lamps.remove(more); more.geometry.dispose(); more = null; }
+    litPts = counting = cells = null;                      // the lamps along the mapped ways, anew
   };
 
   performance.mark('roads-worker-start');

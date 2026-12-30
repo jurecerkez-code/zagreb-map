@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, statSync } from 'node:fs';
-import { WORDS, SHOPS, SHOP_OF, WALLS_GLSL } from '../walls.js';
+import { SHOPS, WALLS_GLSL } from '../walls.js';
 import { GRANITE_R, SLAB, STREET_GLSL } from '../carpet.js';
 import { SHADOWMAP_GLSL, REAL_GLSL } from '../real.js';
 import { onSquare, inPit, banStands, parseTrg, BAN, WELL, SEAM } from '../trg.js';
@@ -11,14 +11,15 @@ import { gunzipSync } from './unpack.mjs';
 
 const root = new URL('../../', import.meta.url), read = f => readFileSync(new URL(f, root), 'utf8');
 
-test('every word over a shop has a room, and the rooms are blender/shops.py\'s in its order', () => {
-  for (const w of WORDS) assert.ok(SHOPS.includes(SHOP_OF[w]), w);
+test('the rooms behind the windows are blender/shops.py\'s in its order, and each of them is somewhere', () => {
   const py = read('blender/shops.py').match(/^ROOMS = \[(.*)\]$/m)[1];
   assert.deepEqual([...py.matchAll(/\("(\w+)", \w+\)/g)].map(m => m[1]), SHOPS);
   const [, w, h, d, eye] = read('blender/shops.py').match(/^W, H, D, EYE = ([\d.]+), ([\d.]+), ([\d.]+), ([\d.]+)/m).map(Number);
   assert.ok(WALLS_GLSL.includes(`SHOP_BOX = vec3(${w.toFixed(1)}, ${h.toFixed(1)}, ${d.toFixed(1)})`));
   assert.ok(WALLS_GLSL.includes(`SHOP_EYE = ${eye.toFixed(1)}`));
-  assert.ok(WALLS_GLSL.includes(`ROOMS[20] = int[20](${WORDS.map(x => SHOPS.indexOf(SHOP_OF[x])).join(', ')})`));
+  const drawn = WALLS_GLSL.match(/ROOMS\[20\] = int\[20\]\(([\d, ]+)\)/)[1].split(', ').map(Number);
+  assert.equal(drawn.length, 20);
+  assert.deepEqual([...new Set(drawn)].sort((a, b) => a - b), SHOPS.map((_, i) => i));
 });
 
 test('the new pictures stay light: they are fetched by every visitor who looks at a street', () => {

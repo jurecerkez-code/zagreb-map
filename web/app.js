@@ -21,6 +21,8 @@ import { OPEN_GLSL } from './openings.js';
 import { makeCafes } from './cafe.js';
 import { makeDolac } from './dolac.js';
 import { makeFurniture, parseFurniture } from './furniture.js';
+import { makePosts } from './posts.js';
+import { makeSigns } from './signs.js';
 import { makeTrg, onSquare, BAN, WELL, PIT_GLSL } from './trg.js';
 import { makeParks, boxesUnder, FOUNTAINS } from './parks.js';
 import { makeStatues, PLOTS, benchesRight } from './statues.js';
@@ -99,7 +101,7 @@ import { makePosterPass, posterInks, posterColours, posterYear, nearestIndex } f
 import { DISPLAY_FOG_GLSL, syncDisplaySky } from './display-fog.js';
 import { REAL_GLSL, SHADOWMAP_GLSL, realUniforms, setDaylight, daylight, makeSunShadows, makeSkyMap, STILL_LAYER, HOUSE_LAYER, MOVER_LAYER } from './real.js';
 import { STREET_GLSL, UNDER_CARPET_GLSL, carpetUniforms, makeCarpet, parseSquares, loadStreet, withRails } from './carpet.js';
-import { STYLE_GLSL, WALLS_GLSL, wallUniforms, loadFacades, loadShops, markLooks, markStoreys, readLooks } from './walls.js';
+import { DRAW, STYLE_GLSL, WALLS_GLSL, wallUniforms, loadFacades, loadShops, markLooks, markStoreys, readLooks } from './walls.js';
 import { makeStartupQueue, buildInfoAllowed } from './startup-load.js';
 import { makeMapUpdateMonitor, makeMapUpdateChip } from './cache-update.js';
 import { loadOrthoData, loadRoofs } from './ortho-img.js';
@@ -273,7 +275,7 @@ function startMapUpdates() { mapUpdates.start().catch(e => console.warn('Map upd
 const [config, I18N_EN, I18N_HR, NEWS] = await Promise.all([getJson(`${DATA}${CITY}.json`, undefined, needed),
   getJson('i18n/en.json', undefined, needed), getJson('i18n/hr.json', undefined, needed),
   getJson('news.json').catch(() => [])]).catch(halt);
-streetsIn.then(doc => { if (doc?.credit) config.attribution = [...config.attribution || [], doc.credit]; });   // the streets' own source, in About's list
+streetsIn.then(doc => { if (doc?.credit) config.attribution = [...config.attribution || [], ...[doc.credit].flat()]; });   // the streets' own sources, in About's list
 // Two languages, the city's and the world's: Croatian and English. Swedish, the language of the engine this map was
 // built on, is gone from the page; its texts survive only in web/test/fixtures/sv.json, for the engine's own tests.
 const I18N = { en: I18N_EN, hr: I18N_HR };
@@ -1161,7 +1163,7 @@ const VERT = /* glsl */`
     vRel = p.y * 0.1;
     vWallS = wall * 0.1;
     vWall = vec4(abs(wall) * 0.1, position.y * 0.1, styleOf(yflag == 7 ? 0.0 : year, position.y * 0.1,
-      length((modelMatrix * vec4(position, 1.0)).xz), fract(seed * 3.77)), texelFetch(uAttr, tc + ivec2(2, 0), 0).z);
+      length((modelMatrix * vec4(position, 1.0)).xz), share(uint(a.w + 0.5), ${DRAW.style}u)), texelFetch(uAttr, tc + ivec2(2, 0), 0).z);
     vPaint = texelFetch(uAttr, tc + ivec2(2, 0), 0).w;
     vFoot = uReal > 0.0 && wall != 0.0 && uRelief > 0.0 ? hEff((modelMatrix * vec4(position, 1.0)).xz) - lift * 0.1 : 0.0;
     if (position.y == 0.0 && uRelief > 0.0) {
@@ -5520,7 +5522,15 @@ function stepLife(now) {
 }
 // What stands in them (web/furniture.js): stops, benches, hedges and the rest, fetched when the real look first comes
 // near enough to the ground to see a bench.
-let furniture = null, furnitureAsked = false;
+// The lamps, masts and flags (web/posts.js) stand with them, and the shops' names hang on the walls (web/signs.js).
+let furniture = null, furnitureAsked = false, posts = null, postsKnow = 0, shopSigns = null;
+async function loadPosts() {
+  const p = makePosts({ THREE, uniforms, surfaceAt, small: phone.matches, known: roads.lampsKnown, lamps: () => roads.everyLamp(5), street: roads.nextStreet,
+    taken: (x, z) => (life?.solid.over(x, z) ?? 0) > 0.6 || !!roads.nextStreet(x, z)?.on, raised: (x, z) => furniture?.raised(x, z) ?? 0,
+    hour: () => shownHour(sunMode, sunMode === 'live' ? sunState.when : new Date()), wind: () => (QUERY.get('wind') === '0' || calm.matches ? 0 : 0.6) });
+  await compiled(p.group, 'both');
+  scene.add(p.group); posts = p; arrive(300);
+}
 function stepFurniture() {
   if (!STREETS || uniforms.uReal.value < 1 || terrainState === 'loading') return;
   if (!furnitureAsked && (ride || camera.position.distanceTo(controls.target) < 620)) {
@@ -5530,9 +5540,18 @@ function stepFurniture() {
       const f = makeFurniture({ THREE, uniforms, data, surfaceAt, small: phone.matches });
       await Promise.all([compiled(f.group, 'both'), compiled(stageOf(f.alone), 'both')]);
       scene.add(f.group); furniture = f; arrive(300);
-    }).catch(optional('What stands in the streets'));
+      await loadPosts();
+    }).catch(optional('What stands in the streets')).then(() => fetchGz(`${STREETS}signs.json.gz`)).then(async b => {
+      const s = makeSigns({ THREE, uniforms, surfaceAt, small: phone.matches, doc: JSON.parse(new TextDecoder().decode(b)) });
+      await compiled(s.group);
+      scene.add(s.group); shopSigns = s; arrive(300);
+    }).catch(optional('The names over the shops'));
   }
   if (furniture?.step(camera)) arrive(200);
+  if (posts && !roads.everyLamp(5)) arrive(200);
+  if (posts && life && life.pictures !== postsKnow) { postsKnow = life.pictures; posts.again(); }
+  posts?.step(camera);
+  shopSigns?.step(camera);
 }
 function castShadows() {
   const dist = ride ? 0 : camera.position.distanceTo(controls.target);
@@ -6041,7 +6060,7 @@ const scenePlayer = mountScenePlayer({ THREE, scene: storyGroup, faint: setFaint
 window.__dbg = { get settled() { return settled; }, valuesOf,
   filmAt(year) { playT0 = playTime(year); playStart = performance.now(); frameDue = -1; }, get veg() { return veg; }, get facts() { return facts; }, pinFact, setFacts, setSun,
   get sun() { return sunState; }, applySunMode, get sunMode() { return sunMode; },
-  get monuments() { return monuments; }, pinMonument, setMonuments, scenePlayer, renderer, setReal, sunShadows, skyMap, get life() { return life; }, stepLife, get furniture() { return furniture; }, stepFurniture, stats, goHome, viewAt, pick, uniforms, camera, controls, setLayer, layers, pinCard, showCard, building, get attrTally() { return attrTally; }, setHideEst, setPhotoOnly, setPlaques, get plaquesOn() { return plaquesOn; }, setMetro, get metroOn() { return metroOn; }, get storyLayers() { return [...storyLayers]; }, metroLayer,
+  get monuments() { return monuments; }, pinMonument, setMonuments, scenePlayer, renderer, setReal, sunShadows, skyMap, get life() { return life; }, stepLife, get furniture() { return furniture; }, get posts() { return posts; }, get shopSigns() { return shopSigns; }, stepFurniture, stats, goHome, viewAt, pick, uniforms, camera, controls, setLayer, layers, pinCard, showCard, building, get attrTally() { return attrTally; }, setHideEst, setPhotoOnly, setPlaques, get plaquesOn() { return plaquesOn; }, setMetro, get metroOn() { return metroOn; }, get storyLayers() { return [...storyLayers]; }, metroLayer,
   get ferries() { return ferries; }, setBoats, get boatTip() { return boatTip.shown; }, get boatsOn() { return boatsOn; }, pinStation, plaqueGroup, get photoGids() { return photoGids; }, meshes, labelGroup, get labels() { return labels; }, flyTo, faceNorth, startPlay, questClick, startQuest, get quests() { return quests; },
   get trams() { return trams; }, get roads() { return roads; }, get tramTip() { return tramTip.shown; }, tramOver,
   get riding() { return ride ? ride.trip : null; }, startRide, endRide, sitAt, get ride() { return ride; }, rideLook, stepRide, stepEye, boarding, radio,

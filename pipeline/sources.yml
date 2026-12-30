@@ -53,6 +53,20 @@
   modified: true
   status: confirmed
 
+# Who keeps shop where, for the names over the shop windows (pipeline/s35_signs.py). Overture's attribution page gives the
+# places theme CDLA-Permissive-2.0 for what comes from Meta and Microsoft and CC0 for AllThePlaces (read 2026-12-30); what
+# comes from Foursquare alone is not used. streets.json carries this credit too.
+- id: overture_places
+  url: https://docs.overturemaps.org/guides/places/
+  publisher: Overture Maps Foundation, Meta, Microsoft, AllThePlaces
+  product: Overture Maps 2026-12-16.0 places
+  dataset: Overture Maps places
+  licence: CDLA-Permissive-2.0
+  licence_url: https://cdla.dev/permissive-2-0/
+  attribution: Overture Maps 2026-12-16.0 places, © Overture Maps Foundation, Meta, Microsoft, AllThePlaces, CDLA-Permissive 2.0 (modified; the names over the shops)
+  modified: true
+  status: confirmed
+
 # Zagreb's trams (pipeline/s16_zagreb_trams.py): ZET's own GTFS, 19 lines, 105 shapes and 3,838 trips on 2026-11-03,
 # plus the live vehicle positions the page polls through scripts/serve.py. ZET's page
 # (preuzimanja/odredbe/datoteke-u-gtfs-formatu/669) states that both the static and the realtime feed, authored by

@@ -38,7 +38,7 @@ export function parseFurniture(buf) {
 // 4 glass, 5 a container in the colour of what it takes, 6 a lamp, 12 a kiosk's window full of papers.
 const STEEL = [0.050, 0.055, 0.060], ZINC = [0.42, 0.44, 0.45], WOOD = [0.27, 0.135, 0.062], BLUE = [0.010, 0.085, 0.36], WHITE = [0.80, 0.81, 0.80], GREEN = [0.030, 0.075, 0.050],
   YELLOW = [0.86, 0.52, 0.015], IRON = [0.035, 0.037, 0.040];
-function builder() {
+export function builder() {
   const pos = [], nor = [], col = [], what = [], uv = [];
   const quad = (p, n, c, w, t = [[0, 0], [1, 0], [1, 1], [0, 1]]) => { for (const k of [0, 1, 2, 0, 2, 3]) { pos.push(...p[k]); nor.push(...n); col.push(...c); what.push(w); uv.push(...t[k]); } };
   const box = ([x, y, z], [a, b, c], colour, w = 0, faces = 'xXyYzZ') => {
@@ -57,7 +57,33 @@ function builder() {
       if (cap) quad([P(a, r1, y1), P(a, 0, y1), P(b, 0, y1), P(b, r1, y1)], [0, 1, 0], colour, w);
     }
   };
-  return { pos, nor, col, what, uv, quad, box, tube };
+  // What a lathe turns: rows of [radius, height] from the foot up, smooth but where a height comes twice.
+  const turned = (x, y, z, rows, colour, w = 0, seg = 10, turn = 0) => {
+    const slope = rows.map((r, i) => {
+      const lean = (a, b) => { const dr = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dr, dy) || 1; return [dy / l, -dr / l]; };
+      const hard = (a, b) => !a || !b || Math.abs(a[1] - b[1]) < 1e-6;
+      const below = i ? lean(rows[i - 1], r) : null, above = i + 1 < rows.length ? lean(r, rows[i + 1]) : null, both = below && above && !hard(rows[i - 1], r) && !hard(r, rows[i + 1]) ? [below[0] + above[0], below[1] + above[1]] : null;
+      return [both ?? below ?? above, both ?? above ?? below];             // the normal of the band under it, of the one over it
+    });
+    for (let i = 0; i + 1 < rows.length; i++) for (let k = 0; k < seg; k++) {
+      const [r0, y0] = rows[i], [r1, y1] = rows[i + 1], n0 = slope[i][1], n1 = slope[i + 1][0];
+      const at = (t, r, h, n) => { const l = Math.hypot(...n) || 1; pos.push(x + r * Math.cos(t), y + h, z + r * Math.sin(t)); nor.push(Math.cos(t) * n[0] / l, n[1] / l, Math.sin(t) * n[0] / l); col.push(...colour); what.push(w); uv.push(0, 0); };
+      const a = turn + k / seg * 2 * Math.PI, b = turn + (k + 1) / seg * 2 * Math.PI;
+      at(b, r0, y0, n0); at(a, r0, y0, n0); at(a, r1, y1, n1); at(b, r0, y0, n0); at(a, r1, y1, n1); at(b, r1, y1, n1);
+    }
+  };
+  const ball = (x, y, z, r, colour, w = 0, seg = 12, rings = 8, flat = 1) => turned(x, y, z, Array.from({ length: rings + 1 }, (_, i) => { const a = (i / rings - 0.5) * Math.PI; return [Math.max(1e-3, r * Math.cos(a)), r * flat * Math.sin(a)]; }), colour, w, seg);
+  // A bar from one point to another, square or round.
+  const bar = (p, q, r, colour, w = 0, seg = 6) => {
+    const d = [q[0] - p[0], q[1] - p[1], q[2] - p[2]], l = Math.hypot(...d) || 1, u = d.map(v => v / l), e = Math.abs(u[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+    let a = [u[1] * e[2] - u[2] * e[1], u[2] * e[0] - u[0] * e[2], u[0] * e[1] - u[1] * e[0]]; const m = Math.hypot(...a); a = a.map(v => v / m);
+    const b = [u[1] * a[2] - u[2] * a[1], u[2] * a[0] - u[0] * a[2], u[0] * a[1] - u[1] * a[0]];
+    for (let k = 0; k < seg; k++) {
+      const s = k / seg * 2 * Math.PI, t = (k + 1) / seg * 2 * Math.PI, m_ = (s + t) / 2, off = v => a.map((c, i) => c * Math.cos(v) + b[i] * Math.sin(v)), P = (o, v) => o.map((c, i) => c + off(v)[i] * r);
+      quad([P(p, s), P(p, t), P(q, t), P(q, s)], off(m_), colour, w);
+    }
+  };
+  return { pos, nor, col, what, uv, quad, box, tube, turned, ball, bar };
 }
 function slats(b, L, back, y = 0.45) {
   for (const x of [-0.16, 0, 0.16]) b.box([x, y, 0], [0.13, 0.04, L], WOOD, 1);
@@ -111,6 +137,9 @@ const MODELS = {
   },
 };
 
+// The main square's two kiosks have a flat roof on posts before their window, six metres by four, as the photograph of 2022
+// has it: x, z of the kiosk.
+const PORCHES = [[-32.0, 26.2], [3.6, 35.1]];
 // A kiosk as long and deep as the map has it, its window to the way it faces (turn), on the lowest ground under it.
 export function kioskInto(b, [x, z], turn, number, ground) {
   const [L, W] = kioskSize(number), c = Math.cos(turn), s = Math.sin(turn), own = builder(), H = 2.62;
@@ -129,6 +158,12 @@ export function kioskInto(b, [x, z], turn, number, ground) {
   own.box([-W * 0.18, H + 0.24, L * 0.2], [0.62, 0.30, 0.9], ZINC, 2, 'xXYzZ');                    // what cools it
   for (const e of [-1, 1]) own.quad(e > 0 ? [[-0.42, 0.62, L / 2 + 0.006], [0.42, 0.62, L / 2 + 0.006], [0.42, 1.86, L / 2 + 0.006], [-0.42, 1.86, L / 2 + 0.006]]
     : [[0.42, 0.62, -L / 2 - 0.006], [-0.42, 0.62, -L / 2 - 0.006], [-0.42, 1.86, -L / 2 - 0.006], [0.42, 1.86, -L / 2 - 0.006]], [0, 0, e], WHITE, 3);
+  if (PORCHES.some(([px, pz]) => Math.hypot(px - x, pz - z) < 2)) {
+    const m = f + 1.9, slab = [0.30, 0.32, 0.335];
+    own.box([m, 2.91, 0], [4.3, 0.18, 6.1], slab); own.box([m, 2.812, 0], [3.9, 0.016, 5.7], WHITE, 0, 'y');
+    for (const u of [-0.9, 0.9]) own.box([m + u, 2.80, 0], [0.16, 0.012, 4.8], WHITE, 6, 'y');
+    for (const [u, v] of [[-1.55, -2.8], [-1.55, 2.8], [1.95, -2.8], [1.95, 2.8]]) own.tube(m + u, v, 0, 2.82, 0.055, ZINC, 2, 0.055, 10, false);
+  }
   for (let i = 0; i < own.pos.length; i += 3) {
     const [px, pz] = at(own.pos[i], own.pos[i + 2]), nx = own.nor[i], nz = own.nor[i + 2];
     b.pos.push(px, g + own.pos[i + 1], pz); b.nor.push(nx * c - nz * s, own.nor[i + 1], nx * s + nz * c);
@@ -270,7 +305,9 @@ const FRAG = /* glsl */`
     vec3 n = normalize(vN), eye = vW - cameraPosition, c = vC;
     float d = length(eye), a = 1.0, glow = 0.0, sheen = 0.02, ao = 0.92;
     vec3 dir = eye / max(d, 1e-3);
-    if (dot(n, eye) > 0.0) n = -n;
+    // Seen from behind; a turned shape's own edge only bends round.
+    float away = dot(n, dir);
+    if (away > 0.35) n = -n; else if (away > 0.0) n = normalize(n - dir * away);
     #ifdef CLEAR
     if (vWhat < 5.0) {                                            // a pane: the sky in it, more at a slant, and dust
       a = 0.10 + 0.75 * pow(1.0 - abs(dot(n, dir)), 4.0) + 0.05 * n2(vW.xy * 3.0 + vW.z);
@@ -317,6 +354,26 @@ const FRAG = /* glsl */`
       n = normalize(n + (vec3(h2(floor(vW.xy * 34.0)), h2(floor(vW.yz * 34.0) + 7.0), h2(floor(vW.zx * 34.0) + 3.0)) - 0.5) * 1.1 * f);
       c = mix(vec3(0.030, 0.056, 0.018), vec3(0.075, 0.115, 0.034), k * 0.7 + big * 0.3);
       ao = 0.42 + 0.5 * k; sheen = 0.0;
+    } else if (vWhat > 12.5 && vWhat < 13.5) {                    // a globe of milk glass, or a lantern's pane
+      c = mix(vec3(0.72, 0.715, 0.69), vec3(1.0, 0.74, 0.42), uNight); glow = 2.4 * uNight; sheen = 0.10; ao = 1.0;
+    } else if (vWhat > 13.5 && vWhat < 14.5) {                    // a hanging basket: leaves, and geraniums over them
+      float leaf = h2(floor(vW.xz * 26.0) + floor(vW.y * 26.0) * 7.0), f = 1.0 - smoothstep(12.0, 60.0, d);
+      n = normalize(n + (vec3(leaf, h2(floor(vW.yz * 26.0)), h2(floor(vW.zx * 26.0) + 5.0)) - 0.5) * 1.2 * f);
+      c = mix(vec3(0.045, 0.085, 0.022), vec3(0.34, 0.018, 0.020), smoothstep(0.42, 0.52, mix(0.52, n2(vec2(vW.x + vW.z, vW.y) * 13.0), f)));
+      c *= 0.6 + 0.7 * mix(0.5, leaf, f); ao = 0.75; sheen = 0.0;
+    } else if (vWhat > 14.5) {                                    // a clock's face: vHow.x the minutes since midnight
+      vec2 q = vUv * 2.0 - 1.0;
+      float r = length(q), w = fwidth(r) + 1e-4, a12 = atan(q.x, q.y) / 6.2831853 * 12.0, a60 = a12 * 5.0;
+      float hour = max(step(0.74, r) * step(r, 0.92) * (1.0 - smoothstep(0.035 - w, 0.035 + w, abs(fract(a12 + 0.5) - 0.5) * r * 0.5236)),
+        step(0.85, r) * step(r, 0.92) * (1.0 - smoothstep(0.010 - w, 0.010 + w, abs(fract(a60 + 0.5) - 0.5) * r * 0.10472)) * (1.0 - smoothstep(0.010, 0.03, w)));
+      for (int k = 0; k < 2; k++) {
+        float t = 6.2831853 * (k == 0 ? vHow.x / 720.0 : fract(vHow.x / 60.0));
+        vec2 u = vec2(sin(t), cos(t)); float s = dot(q, u), reach = k == 0 ? 0.50 : 0.78, thick = (k == 0 ? 0.045 : 0.030) * (1.15 - 0.5 * s / reach);
+        hour = max(hour, step(-0.12, s) * step(s, reach) * (1.0 - smoothstep(thick - w, thick + w, abs(q.x * u.y - q.y * u.x))));
+      }
+      hour = max(hour, 1.0 - smoothstep(0.06 - w, 0.06 + w, r));
+      c = mix(vec3(0.80, 0.80, 0.77), vec3(0.012), hour) * (1.0 - 0.85 * smoothstep(0.955 - w, 0.955 + w, r));
+      glow = 0.75 * uNight * (1.0 - step(0.95, r)); sheen = 0.06; ao = 1.0;
     } else if (vWhat > 11.5) {                                    // papers and magazines on their shelves, behind the glass
       vec2 q = vUv / vec2(0.21, 0.28), i = floor(q), e = fract(q), w = fwidth(q);
       float id = h2(i + floor(vW.xz * 0.05)), far = smoothstep(0.3, 0.9, max(w.x, w.y));
@@ -339,22 +396,25 @@ const FRAG = /* glsl */`
   }
 `;
 
+// What they all wear. many: as instances, each with its number and a chance of its own; clear: panes and railings.
+export const paintOf = (THREE, uniforms, many, clear = false) => new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, uniforms, vertexShader: VERT, fragmentShader: FRAG, side: THREE.DoubleSide,
+  defines: { ...(many && { MANY: 1 }), ...(clear && { CLEAR: 1 }) }, transparent: clear, depthWrite: !clear });
+export function geometryOf(THREE, b) {
+  const g = new THREE.BufferGeometry(), n = b.what.length, col = new Uint8Array(4 * n);
+  for (let i = 0; i < n; i++) { for (let k = 0; k < 3; k++) col[4 * i + k] = Math.round(255 * b.col[3 * i + k]); col[4 * i + 3] = b.what[i]; }
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(b.pos), 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(new Int8Array(b.nor.map(v => Math.round(127 * Math.max(-1, Math.min(1, v))))), 3, true));
+  g.setAttribute('aCol', new THREE.BufferAttribute(col, 4, true));
+  g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(b.uv), 2));
+  return g;
+}
+
 export function makeFurniture({ THREE, uniforms, data, surfaceAt, small = false }) {
   const group = new THREE.Group(), near = small ? 130 : NEAR;
   group.name = 'furniture';
   group.visible = false;
-  const make = (many, clear) => new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, uniforms, vertexShader: VERT, fragmentShader: FRAG, side: THREE.DoubleSide,
-    defines: { ...(many && { MANY: 1 }), ...(clear && { CLEAR: 1 }) }, transparent: clear, depthWrite: !clear });
+  const make = (many, clear) => paintOf(THREE, uniforms, many, clear);
   const things = make(true, false), panes = make(true, true), ground = make(false, false), wires = make(false, true);
-  const geometryOf = b => {
-    const g = new THREE.BufferGeometry(), n = b.what.length, col = new Uint8Array(4 * n);
-    for (let i = 0; i < n; i++) { for (let k = 0; k < 3; k++) col[4 * i + k] = Math.round(255 * b.col[3 * i + k]); col[4 * i + 3] = b.what[i]; }
-    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(b.pos), 3));
-    g.setAttribute('normal', new THREE.BufferAttribute(new Int8Array(b.nor.map(v => Math.round(127 * Math.max(-1, Math.min(1, v))))), 3, true));
-    g.setAttribute('aCol', new THREE.BufferAttribute(col, 4, true));
-    g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(b.uv), 2));
-    return g;
-  };
   // ---- the things
   const lists = MOST.map(() => []), stalls = [];
   for (let i = 0; i < data.n; i++) (data.kind[i] === KIND.kiosk ? stalls : lists[data.kind[i]])?.push(i);
@@ -362,7 +422,7 @@ export function makeFurniture({ THREE, uniforms, data, surfaceAt, small = false 
     const one = (model, material, order) => {
       const b = builder();
       MODELS[model](b);
-      const cap = Math.round(MOST[k] * (small ? 0.6 : 1)), mesh = new THREE.InstancedMesh(geometryOf(b), material, cap), how = new THREE.InstancedBufferAttribute(new Float32Array(2 * cap), 2);
+      const cap = Math.round(MOST[k] * (small ? 0.6 : 1)), mesh = new THREE.InstancedMesh(geometryOf(THREE, b), material, cap), how = new THREE.InstancedBufferAttribute(new Float32Array(2 * cap), 2);
       mesh.geometry.setAttribute('aHow', how);
       mesh.name = `furniture-${model}`; mesh.frustumCulled = false; mesh.count = 0; mesh.renderOrder = order;
       if (!order) mesh.layers.enable(STILL_LAYER);
@@ -417,7 +477,7 @@ export function makeFurniture({ THREE, uniforms, data, surfaceAt, small = false 
     for (const i of lineAt.get(key(a, b)) ?? []) (data.lineKind[i] ? fenceInto : hedgeInto)(data.lineKind[i] ? sheer : solid, data.lines[i], surfaceAt);
     for (const i of stalls) if (Math.floor(data.at[2 * i] / TILE) === a && Math.floor(data.at[2 * i + 1] / TILE) === b) kioskInto(solid, [data.at[2 * i], data.at[2 * i + 1]], data.turn[i], data.number[i], place);
     for (const [g, material, order] of [[solid, ground, 0], [sheer, wires, 38]]) if (g.what.length) {
-      const mesh = new THREE.Mesh(geometryOf(g), material);
+      const mesh = new THREE.Mesh(geometryOf(THREE, g), material);
       mesh.renderOrder = order; mesh.name = `street-${order ? 'fences' : 'kerbs'}`;
       if (!order) mesh.layers.enable(STILL_LAYER);
       group.add(mesh); out.push(mesh);

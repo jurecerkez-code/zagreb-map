@@ -17,7 +17,8 @@ const LINED = new Set(['trunk', 'primary', 'secondary', 'tertiary']);
 const WALKS = new Set(['footway', 'pedestrian', 'cycleway', 'path', 'steps']);
 export const GAUGE = 1.0;         // Zagreb's trams run on metre gauge
 export const RANGE = { road: 4, walk: 12, rail: 2, paint: 1 };   // metres one channel spans
-const CELL = 200, FLOATS = 8;
+export const CELL = 200;
+const FLOATS = 8;
 const KIND = { road: 0, walk: 1, rail: 2, dash: 3, zebra: 4 };
 const LAWN = 0.25, WOODS = 0.12;  // the paint channel's value on a lawn and in a wood: any paint is over it
 const DRIVE = 3;                  // metres: a way in to a yard or a garage lies level with the pavement it crosses, with no kerbs of its own

@@ -27,6 +27,7 @@ import shapely
 from shapely import STRtree
 
 from . import compact
+from .dense import read
 from .s21_streets import CARS, DATA, OVERTURE, houses, local
 
 SHELTER, TRAM_SIGN, BUS_SIGN, BENCH, SEAT, BIN, BOLLARD, CYCLES, POST_BOX, RECYCLING, KIOSK = range(11)
@@ -57,6 +58,17 @@ def kiosk(shape, look):
     out = b / deep if np.dot(b, np.asarray(look) - mid) > 0 else -b / deep
     step = [int(np.clip(round((v - s0) / s), 0, 15)) for v, (s0, s) in ((long, LONG), (deep, DEEP))]
     return mid, float(np.arctan2(out[1], out[0])), step[0] * 16 + step[1]
+
+
+def kiosks_in(path: Path):
+    """(x, z, turn in 1/256 of a circle, length, depth) of every kiosk in a furniture.bin.gz."""
+    raw = read(path)
+    n = struct.unpack_from("<I", raw, 4)[0]
+    x, z = (np.cumsum(np.frombuffer(raw, "<i4", n, 24 + 4 * n * k)) * STEP for k in (0, 1))
+    pad = -(-n // 4) * 4
+    turn, kind, number = (np.frombuffer(raw, "u1", n, 24 + 8 * n + pad * k) for k in range(3))
+    for i in np.flatnonzero(kind == KIOSK):
+        yield float(x[i]), float(z[i]), int(turn[i]), LONG[0] + LONG[1] * (number[i] >> 4), DEEP[0] + DEEP[1] * (number[i] & 15)
 
 
 def tags(row: dict) -> dict:
