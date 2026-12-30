@@ -7,10 +7,14 @@ The names come from the map's own building cards (OpenStreetMap, Wikidata and th
 building counts only when its name says it is a church or a chapel. A complex named after its church is left out, but for
 the cathedral, whose tall parts are the church itself. Nothing here is a year or a claim: it picks a colour and a kind of window.
 
-    uv run python -m pipeline.s19_wall_kinds
+Halls (works, warehouses, shopping centres, sports halls) are no blocks of flats either: `--buildings` reads which they are
+from OpenStreetMap's footprints (through Overture); without it the last list stays.
+
+    uv run python -m pipeline.s19_wall_kinds [--buildings data/raw/overture/building.parquet]
 """
 from __future__ import annotations
 
+import argparse
 import gzip
 import json
 import re
@@ -24,7 +28,7 @@ OUT = Path("web/models/wall-kinds.json")
 OF = r"župna|stara|nova|zavjetna|grkokatolička|pravoslavna|evangelička|baptistička|adventistička|kršćanska|mala|grobljanska|samostanska"
 CHURCH = re.compile(rf"^(?:(?:{OF})\s+)*(?:crkva|kapela|kapelica|katedrala|bazilika|prvostolnica)\b", re.IGNORECASE)
 HISTORIC, SECESSION, INTERWAR, SLAB, MODERN, HOUSE, GLASS = range(7)   # web/walls.js STYLES
-HOME, PLAIN, CHURCH_WALL, PALACE = 0, 1, 2, 3   # web/walls.js KIND
+HOME, PLAIN, CHURCH_WALL, PALACE, HALL = 0, 1, 2, 3, 7   # web/walls.js KIND
 # The photograph's key: the colour of the walls in it, the type of facade (None: the one its year gives), the kind of wall.
 SEEN: dict[str, tuple[str, int | None, int]] = {
     "a9ecb5af87aabdc3": ("b89a80", INTERWAR, HOME),        # Hotel Dubrovnik
@@ -88,7 +92,7 @@ SEEN: dict[str, tuple[str, int | None, int]] = {
     "e7e7bf0fdca1fe14": ("dfe2e2", MODERN, CHURCH_WALL),
     "6a569969c5048bcf": ("dcd6c6", HISTORIC, PALACE),
     "62d4433edd84b537": ("b9c6c4", GLASS, HOME),           # Zagrepčanka
-    "d8bbb89b18ad6cc6": ("dcdcd4", SLAB, HOME),
+    "d8bbb89b18ad6cc6": ("dcdcd4", SLAB, HALL),            # Dom sportova
     "3151a769b5ecc86a": ("e6d68f", HISTORIC, CHURCH_WALL),
     "2e7ef0edf8597c8f": ("b58d62", INTERWAR, PALACE),
     "d2f478431acb7454": ("8d8272", SLAB, HOME),            # Richter's towers, "the Rockets"
@@ -153,7 +157,48 @@ def is_church(name: str, height: float) -> bool:
     return bool(CHURCH.match(name)) or ("Katedrale Uznesenja" in name and height >= CATHEDRAL_TOP)
 
 
-def main() -> None:
+HALLS = {"industrial", "warehouse", "retail", "supermarket", "hangar", "manufacture", "sports_hall", "sports_centre", "commercial"}
+NOT_HALLS = {"residential", "education", "medical", "religious", "civic"}
+NAMED_HALLS = re.compile(r"^(?:dom sportova|(?:sportska )?dvorana|velesajam|paviljon \d+)\b", re.IGNORECASE)
+HALL_M2, HALL_DEEP, CORE_M, HALL_TOP = 300.0, 13.0, 1900.0, 28.0   # the least ground; half the depth no house of flats has; the old centre; metres: a taller one is a tower
+
+
+def is_hall(subtype: str | None, cls: str | None, area: float, depth: float, r: float) -> bool:
+    """Said to be one and large enough, or said nothing of and deeper than daylight would let a house be. depth: the radius of
+    the largest circle that fits in; r: metres from the main square, where deep old blocks stand."""
+    if cls in HALLS or subtype == "industrial":
+        return area >= HALL_M2 and (cls != "commercial" or depth > HALL_DEEP) and r > 900
+    return subtype not in NOT_HALLS and cls in (None, "roof", "service", "grandstand", "stadium") and depth > HALL_DEEP and r > CORE_M
+
+
+def halls(buildings: Path, where: list, cards: dict) -> list[int]:
+    import numpy as np
+    import pyarrow.parquet as pq
+    import shapely
+
+    from .s29_sport import local
+
+    t = pq.read_table(buildings, columns=["geometry", "subtype", "class"])
+    shapes = local(shapely.from_wkb(t["geometry"].to_numpy(zero_copy_only=False)))
+    area, mid = shapely.area(shapes), shapely.centroid(shapes)
+    r = np.hypot(shapely.get_x(mid), shapely.get_y(mid))
+    kinds = list(zip(t["subtype"].to_pylist(), t["class"].to_pylist(), strict=True))
+    out, said = [], []
+    for i in np.nonzero(area >= HALL_M2)[0]:
+        deep = shapely.length(shapely.maximum_inscribed_circle(shapes[i], 1.0)) if area[i] >= 530 else 0.0
+        if is_hall(*kinds[i], area[i], deep, r[i]):
+            out.append(shapes[i])
+            said.append(kinds[i][1] in HALLS or kinds[i][0] == "industrial")
+    at = shapely.points([(x, z) for _, x, z in where])
+    found = {int(b) for b, o in shapely.STRtree(out).query(at, predicate="within").T if said[o] or where[b][0] < 10 * HALL_TOP}
+    found |= {gid for gid, card in cards.items() if NAMED_HALLS.match(card.get("name") or "")}
+    return sorted(found)
+
+
+def main(argv: list[str] | None = None) -> None:
+    ap = argparse.ArgumentParser(prog="s19_wall_kinds")
+    ap.add_argument("--buildings", type=Path)
+    args = ap.parse_args(argv)
     version = json.loads((DATA / "current.json").read_text())["version"]
     root = DATA / version
     stride = json.loads((root / "zagreb.json").read_text())["attrStride"]
@@ -196,7 +241,13 @@ def main() -> None:
             if h_dm < 140 and abs(x - m["x"]) < PLINTH_M and abs(z - m["z"]) < PLINTH_M and gid not in seen:
                 seen[gid] = [gid, "", -1, PLAIN, 0]
                 plinths += 1
-    OUT.write_text(json.dumps({"church": found, "seen": list(seen.values()), "copper": copper}, separators=(",", ":")) + "\n")
+    if args.buildings:
+        known = halls(args.buildings, where, cards)
+        steps = [g - p for g, p in zip(known, [0, *known], strict=False)]
+    else:
+        steps = json.loads(OUT.read_text()).get("hall", [])
+    OUT.write_text(json.dumps({"church": found, "seen": list(seen.values()), "copper": copper, "hall": steps}, separators=(",", ":")) + "\n")
+    print(f"{len(steps)} halls")
     print(f"{len(found)} churches and chapels, {photographed} buildings as photographed, {plinths} monuments' feet, {len(copper)} copper roofs")
 
 

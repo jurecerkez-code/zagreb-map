@@ -1,0 +1,317 @@
+// Great buildings the city's 3D model leaves out or flattens, built here in three.js to their real size, each where the
+// City's photograph shows it: the Arena Zagreb, the airport's terminal and the BIOcentar. The real look only. Nothing to download: a building is made the
+// first time somebody comes within sight of it. Kinds of surface, one shader for them all: see KIND.
+import { SHADOWMAP_GLSL, REAL_GLSL, STILL_LAYER } from './real.js';
+
+export const KIND = { CONCRETE: 0, SKIN: 1, GLASS: 2, MEMBRANE: 3, METAL: 4, SKYLIGHT: 5, PAINT: 6, LAMP: 7, ROOF: 8 };
+const FAR = 12000;                                                     // metres: drawn until, and made within
+
+// Geometry in metres from the building's own middle, y over its ground.
+export function mason() {
+  const pos = [], nor = [], tint = [], uv = [], idx = [];
+  const vertex = (p, n, kind, st = [0, 0], c = [255, 255, 255]) => { pos.push(...p); nor.push(...n, kind); tint.push(...c, 255); uv.push(...st); return pos.length / 3 - 1; };
+  const sub = (a, b) => a.map((v, i) => v - b[i]), cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const unit = v => { const l = Math.hypot(...v) || 1; return v.map(c => c / l); };
+  const tri = (...i) => idx.push(...i);
+  function quad(a, b, c, d, kind, st, tone) {
+    const n = unit(cross(sub(c, a), sub(d, b))), s = st ?? [[0, 0], [0, 0], [0, 0], [0, 0]], i = [a, b, c, d].map((p, k) => vertex(p, n, kind, s[k], tone));
+    tri(i[0], i[1], i[2], i[0], i[2], i[3]);
+  }
+  // A net of points, rows of equal length, smooth: at(i, j) gives the point, st(i, j) its place on the surface in metres.
+  function sheet(rows, columns, at, kind, st = () => [0, 0], tone, keep = () => true) {
+    const P = [];
+    for (let j = 0; j <= rows; j++) for (let i = 0; i <= columns; i++) P.push(at(i, j));
+    const N = P.map(() => [0, 0, 0]), k = (i, j) => j * (columns + 1) + i;
+    for (let j = 0; j < rows; j++) for (let i = 0; i < columns; i++) {
+      const n = cross(sub(P[k(i + 1, j + 1)], P[k(i, j)]), sub(P[k(i, j + 1)], P[k(i + 1, j)]));
+      for (const q of [k(i, j), k(i + 1, j), k(i, j + 1), k(i + 1, j + 1)]) N[q] = N[q].map((v, a) => v + n[a]);
+    }
+    const o = pos.length / 3;
+    P.forEach((p, q) => vertex(p, unit(N[q]), kind, st(q % (columns + 1), Math.floor(q / (columns + 1))), tone));
+    for (let j = 0; j < rows; j++) for (let i = 0; i < columns; i++) if (keep(i, j)) { const a = o + k(i, j), b = o + k(i + 1, j), c = o + k(i, j + 1), d = o + k(i + 1, j + 1); tri(a, b, d, a, d, c); }
+  }
+  // A box from its middle, half sizes along f (a flat direction), up and across.
+  function box([x, y, z], [l, h, w], [fx, fz], kind, tone) {
+    const p = (a, b, c) => [x + fx * l * a - fz * w * c, y + h * b, z + fz * l * a + fx * w * c];
+    for (const [a, b, c, d] of [[[1, -1, -1], [1, 1, -1], [1, 1, 1], [1, -1, 1]], [[-1, -1, 1], [-1, 1, 1], [-1, 1, -1], [-1, -1, -1]], [[-1, 1, -1], [-1, 1, 1], [1, 1, 1], [1, 1, -1]], [[-1, -1, 1], [-1, -1, -1], [1, -1, -1], [1, -1, 1]], [[-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]], [[1, -1, -1], [-1, -1, -1], [-1, 1, -1], [1, 1, -1]]])
+      quad(p(...a), p(...b), p(...c), p(...d), kind, [a, b, c, d].map(q => [q[0] * l + q[2] * w, q[1] * h]), tone);
+  }
+  return { quad, sheet, box, vertex, tri, out: () => ({ pos: new Float32Array(pos), nor: new Float32Array(nor), tint: new Uint8Array(tint), uv: new Float32Array(uv), idx: new Uint32Array(idx) }) };
+}
+
+// ---------- Arena Zagreb ----------
+// Eighty-six curved columns of white concrete, 26.5 m high at the ends and 38.8 m along the sides, hold a shallow roof on
+// cables between their tops; a skin of clear panels hangs behind them. Where each stands is read off the photograph:
+// metres from the building's middle, clockwise from the north.
+export const ARENA = { x: -2651, z: 4627, high: 38.8, low: 26.5 };
+export const RIBS = [[757, 300], [789, 301], [820, 303], [851, 307], [882, 312], [913, 318], [944, 326], [976, 337], [1005, 349], [1040, 373], [1060, 408], [1070, 438], [1078, 468], [1085, 498], [1092, 528], [1098, 558], [1104, 592], [1110, 622], [1114, 652], [1118, 684], [1120, 714], [1123, 745], [1125, 778], [1126, 808], [1125, 840], [1124, 872], [1124, 902], [1122, 935], [1119, 965], [1116, 996], [1113, 1027], [1100, 1068], [1070, 1100], [1040, 1117], [1012, 1131], [982, 1143], [952, 1153], [920, 1165], [890, 1174], [860, 1181], [830, 1188], [797, 1192], [767, 1194], [737, 1194], [704, 1194], [673, 1192], [641, 1190], [608, 1185], [577, 1178], [546, 1170], [514, 1160], [483, 1147], [450, 1125], [430, 1092], [421, 1060], [412, 1030], [403, 997], [396, 965], [392, 935], [388, 903], [384, 873], [380, 842], [376, 812], [372, 780], [370, 750], [367, 718], [365, 687], [364, 655], [365, 625], [367, 592], [369, 560], [371, 530], [374, 500], [377, 470], [390, 432], [420, 402], [447, 380], [480, 367], [508, 355], [538, 341], [568, 331], [600, 321], [632, 313], [663, 306], [693, 303], [725, 300]]
+  .map(([px, py]) => [-2774 + px * 0.17333 - ARENA.x, 4498 + py * 0.17333 - ARENA.z]);
+const LEAN = Math.tan(4.8 * Math.PI / 180);                             // the hall's long axis leans this much from the north
+const smooth = (a, b, v) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
+// How far a place is towards one of the long sides, 0 at the ends' middles: the columns are the higher, the more they hold.
+const side = ([x, z]) => smooth(0.12, 0.62, Math.abs(x - z * LEAN) / 70);
+export const ribHeight = p => ARENA.low + (ARENA.high - ARENA.low) * side(p);
+export function arenaMesh(ribs = RIBS) {
+  const m = mason(), n = ribs.length, STEPS = 18;
+  const inward = ribs.map((p, i) => { const a = ribs[(i + n - 1) % n], b = ribs[(i + 1) % n], t = [b[0] - a[0], b[1] - a[1]], l = Math.hypot(...t); return [-t[1] / l, t[0] / l]; });
+  // A column's outer edge: from its foot out to two fifths of the height, then back in over the roof; and how deep it is.
+  const reach = p => 6.5 + 5.0 * side(p), edge = (t, far) => (t < 0.4 ? 3.2 * (1 - t / 0.4) ** 2 : far * ((t - 0.4) / 0.6) ** 1.9), deep = t => (t < 0.4 ? 2.4 + 0.5 * t : 2.6 - 2.1 * ((t - 0.4) / 0.6) ** 1.4);
+  const point = (i, inn, y) => [ribs[i][0] + inward[i][0] * inn, y, ribs[i][1] + inward[i][1] * inn];
+  ribs.forEach((p, i) => {
+    const h = ribHeight(p), far = reach(p), along = [-inward[i][1] * 0.36, inward[i][0] * 0.36], at = (t, back, w) => { const q = point(i, edge(t, far) + (back ? deep(t) : 0), t * h - (t ? 0 : 3)); return [q[0] + along[0] * w, q[1], q[2] + along[1] * w]; };
+    for (let k = 0; k < STEPS; k++) {
+      const a = k / STEPS, b = (k + 1) / STEPS, st = [[0, a * h], [2, a * h], [2, b * h], [0, b * h]];
+      m.quad(at(a, 0, -1), at(b, 0, -1), at(b, 0, 1), at(a, 0, 1), KIND.CONCRETE, st);
+      m.quad(at(a, 1, 1), at(b, 1, 1), at(b, 1, -1), at(a, 1, -1), KIND.CONCRETE, st);
+      m.quad(at(a, 0, 1), at(b, 0, 1), at(b, 1, 1), at(a, 1, 1), KIND.CONCRETE, st);
+      m.quad(at(a, 1, -1), at(b, 1, -1), at(b, 0, -1), at(a, 0, -1), KIND.CONCRETE, st);
+    }
+  });
+  // The skin behind them, from over the entrances to the roof's edge; dark glass below it.
+  const run = [0];
+  for (let i = 0; i < n; i++) run.push(run[i] + Math.hypot(ribs[(i + 1) % n][0] - ribs[i][0], ribs[(i + 1) % n][1] - ribs[i][1]));
+  const roofAt = p => 0.74 * ribHeight(p), skin = (i, t) => { const k = i % n, y = 5.5 + (roofAt(ribs[k]) + 1.2 - 5.5) * t, far = reach(ribs[k]), s = y / ribHeight(ribs[k]); return point(k, edge(s, far) + deep(s) + 0.25, y); };
+  m.sheet(12, n, (i, j) => skin(i, j / 12), KIND.SKIN, (i, j) => [run[i], skin(i, j / 12)[1]]);
+  m.sheet(1, n, (i, j) => point(i % n, 6.4, j ? 5.6 : -3), KIND.GLASS, (i, j) => [run[i], j ? 5.6 : -3]);
+  m.sheet(1, n, (i, j) => (j ? point(i % n, 6.5, 5.6) : skin(i, 0)), KIND.CONCRETE, i => [run[i], 0]);
+  // The roof, rings that close on the middle: it hangs between the long sides and rises a little to the ends' middle.
+  const RINGS = 14, top = i => skin(i, 1);
+  m.sheet(RINGS, n, (i, j) => {
+    const e = top(i), k = 1 - j / RINGS, x = e[0] * k, z = e[2] * k, across = Math.min(1, Math.abs(x - z * LEAN) / 58);
+    return [x, (e[1] - 1.0) * k * k + (1 - k * k) * 0.74 * (ARENA.low + 0.55 * (ARENA.high - ARENA.low)) - 3.2 * (1 - across * across) * (1 - k ** 6), z];
+  }, KIND.MEMBRANE, (i, j) => { const e = top(i), k = 1 - j / RINGS, x = e[0] * k, z = e[2] * k, c = Math.cos(Math.atan(LEAN)), s = Math.sin(Math.atan(LEAN)); return [x * c - z * s, z * c + x * s]; });
+  m.sheet(1, n, (i, j) => { const e = top(i); return [e[0], e[1] + (j ? 0 : -1.4), e[2]]; }, KIND.CONCRETE, i => [run[i], 0]);
+  // The cables, from every column's tip down to the roof.
+  ribs.forEach((p, i) => {
+    const h = ribHeight(p), a = point(i, reach(p) + 0.3, h - 0.4), b = point(i, reach(p) + 9 + 7 * side(p), roofAt(p) + 0.1), w = [-inward[i][1] * 0.06, inward[i][0] * 0.06];
+    m.quad([a[0] - w[0], a[1], a[2] - w[1]], [a[0] + w[0], a[1], a[2] + w[1]], [b[0] + w[0], b[1], b[2] + w[1]], [b[0] - w[0], b[1], b[2] - w[1]], KIND.METAL);
+    m.quad([a[0], a[1] - 0.06, a[2]], [a[0], a[1] + 0.06, a[2]], [b[0], b[1] + 0.06, b[2]], [b[0], b[1] - 0.06, b[2]], KIND.METAL);
+  });
+  return m.out();
+}
+
+// ---------- The airport's terminal (2017) ----------
+// Read off the photograph, in the building's own frame: a runs north-east along the apron, b south-east to the car park.
+// The heights are typical ones, judged by the length of its shadow: 21 m at the crown of the hall, 9 m at the pier's ends.
+// Its runway, taxiways and aprons, roughly: no tree grows there.
+export const AIRFIELD = [[5650, 9000], [8060, 6770], [8350, 6880], [8110, 7650], [8010, 7830], [7600, 8280], [6850, 8650], [6300, 9260], [5950, 9260]];
+export const TERMINAL = { x: 7948, z: 7998, a: [0.72, -0.694], b: [0.694, 0.72] };
+const FROM = -72, TO = 78, SEAMS = [-6, 23, 50, 78, 94], PIER = [-157, 125], INNER = -42;
+export const apronEdge = a => -62 + 4.96e-4 * (a + 13) ** 2;                  // the pier's long bow
+const ends = a => 1 - 0.26 * Math.min(1, Math.abs((a - 3) / 75)) ** 2.2;      // the hall's roof comes down towards its ends
+export function roofHeight(a, b) {
+  const edge = apronEdge(a), sway = 0.7 * Math.sin(a / 17 + b / 31);
+  if (a < FROM || a > TO) { const t = (b - edge) / (INNER - edge), far = a < FROM ? (FROM - a) / (FROM - PIER[0]) : (a - TO) / (PIER[1] - TO); return (11.5 - 3 * far) * (0.62 + 0.38 * Math.sin(Math.PI * Math.min(1, Math.max(0, t)))); }
+  if (b <= SEAMS[0]) { const t = (b - edge) / (SEAMS[0] - edge); return ends(a) * (8.6 + 11.8 * Math.sin(Math.PI * 0.5 * Math.min(1, t / 0.62)) - 3.8 * smooth(0.62, 1, t)) + sway * t; }
+  const k = SEAMS.findIndex(e => b <= e + 1e-6), from = SEAMS[k - 1], t = (b - from) / (SEAMS[k] - from);
+  if (k === SEAMS.length - 1) return ends(a) * (16.6 - 3.0 * t) + sway * (1 - t);
+  return ends(a) * (16.6 + 4.6 * Math.sin(Math.PI * t) ** 0.85) + sway;
+}
+const SKYLIGHTS = [[7937, 7984, 11, 5], [7957, 8004, 11, 5], [7976, 8025, 11, 5], ...[[7948, 7954], [7964, 7949], [7948, 7964], [7945, 7976], [7920, 7985], [7932, 7992], [7917, 7997], [7895, 8003], [7910, 8008], [7976, 7981], [7988, 7975], [7959, 7992], [7974, 7994], [7930, 8018], [7943, 8017], [7953, 8017], [7985, 8008], [7996, 8002], [8009, 7996], [7984, 8019], [7925, 8035], [7956, 8028], [7970, 8037], [7958, 8043], [7949, 8046], [7945, 8055]].map(p => [...p, 3.6, 1.9])];
+// The bridges to the aircraft: where each leaves the pier.
+export const BRIDGES = [[7990, 7866], [7958, 7900], [7925, 7930], [7888, 7965], [7857, 7995], [7825, 8025], [7793, 8052]];
+export function terminalMesh() {
+  const m = mason(), { a: A, b: B } = TERMINAL, at = (a, y, b) => [A[0] * a + B[0] * b, y, A[1] * a + B[1] * b], own = (x, z) => { const dx = x - TERMINAL.x, dz = z - TERMINAL.z; return [dx * A[0] + dz * A[1], dx * B[0] + dz * B[1]]; };
+  const roof = (a0, a1, columns, b0, b1, rows) => { const p = (i, j) => { const a = a0 + (a1 - a0) * i / columns, f = typeof b0 === 'function' ? b0(a) : b0; return [a, f + (b1 - f) * j / rows]; };
+    m.sheet(rows, columns, (i, j) => { const [a, b] = p(i, j); return at(a, roofHeight(a, b), b); }, KIND.ROOF, (i, j) => p(i, j), [226, 229, 232]); };
+  // Two walls' worth of glass along a line of points, from the ground to the roof.
+  const glass = pts => { let run = 0; for (let i = 0; i + 1 < pts.length; i++) { const [p, q] = [pts[i], pts[i + 1]], l = Math.hypot(p[0] - q[0], p[1] - q[1]), hp = roofHeight(...p) - 0.3, hq = roofHeight(...q) - 0.3; m.quad(at(p[0], -2, p[1]), at(q[0], -2, q[1]), at(q[0], hq, q[1]), at(p[0], hp, p[1]), KIND.GLASS, [[run, -2], [run + l, -2], [run + l, hq], [run, hp]]); run += l; } };
+  const line = (f, t0, t1, n) => Array.from({ length: n + 1 }, (_, i) => f(t0 + (t1 - t0) * i / n));
+  roof(FROM, TO, 40, apronEdge, SEAMS[0], 16);
+  for (let k = 1; k < SEAMS.length; k++) { roof(FROM, TO, 40, SEAMS[k - 1], SEAMS[k], k === SEAMS.length - 1 ? 3 : 10); }
+  roof(PIER[0], FROM, 20, apronEdge, INNER, 8); roof(TO, PIER[1], 14, apronEdge, INNER, 8);
+  glass(line(a => [a, apronEdge(a) + 1.2], PIER[0] + 0.5, PIER[1] - 0.5, 60));
+  glass(line(a => [a, INNER - 0.8], PIER[0] + 0.5, FROM - 0.01, 16)); glass(line(a => [a, INNER - 0.8], TO + 0.01, PIER[1] - 0.5, 10));
+  for (const [e, s] of [[PIER[0], 0.5], [PIER[1], -0.5]]) glass(line(b => [e + s, b], apronEdge(e) + 1.2, INNER - 0.8, 6));
+  glass(line(b => [FROM + 0.8, b], INNER - 1, 84, 60)); glass(line(b => [TO - 0.8, b], INNER - 1, 84, 60));
+  glass(line(a => [a, 84], FROM + 0.8, TO - 0.8, 30));
+  for (let a = FROM + 6; a < TO; a += 15) m.box(at(a, 6.5, 91), [0.35, 6.6, 0.35], A, KIND.CONCRETE);         // the canopy's posts
+  for (const [x, z, l, w] of SKYLIGHTS) { const [a, b] = own(x, z), p = (da, db) => at(a + da, roofHeight(a + da, b + db) + 0.22, b + db); const n = l > 5 ? 8 : 3;
+    m.sheet(n, 2, (i, j) => { const t = 2 * j / n - 1; return p((i - 1) * w * (1 - Math.abs(t)), t * l); }, KIND.SKYLIGHT, (i, j) => [i, j * 2.75]); }
+  // The gutters between the waves.
+  for (const b of SEAMS.slice(0, -1)) m.sheet(1, 40, (i, j) => { const a = FROM + (TO - FROM) * i / 40; return at(a, roofHeight(a, b) + 0.12, b + (j - 0.5) * 0.9); }, KIND.PAINT, () => [0, 0], [134, 124, 104]);
+  BRIDGES.forEach(([x, z], i) => {
+    const [a, b] = own(x, z), mid = b - 12, wall = Math.max(apronEdge(a) + 1.5, b);
+    m.box(at(a, 6.0, (wall + b) / 2), [1.6, 1.5, (wall - b) / 2 + 1], A, KIND.GLASS);
+    m.box(at(a, 5.4, b), [2.5, 2.2, 2.5], A, KIND.PAINT, [205, 208, 210]);
+    m.box(at(a, 5.2, mid), [1.55, 1.45, 12], A, KIND.PAINT, [196, 200, 204]);
+    m.box(at(a, 4.9, b - 25.5), [2.1, 1.75, 2.0], A, KIND.PAINT, [120, 126, 132]);
+    m.box(at(a, 1.8, b), [0.5, 1.9, 0.5], A, KIND.METAL); m.box(at(a, 1.8, b - 20), [1.4, 1.9, 0.3], A, KIND.METAL);
+    if (i % 2 === 1) aircraft(m, at(a - 5.8, 0, b - 27), [-B[0], -B[1]], i === 3 ? [180, 34, 40] : [28, 58, 128]);
+  });
+  return m.out();
+}
+// A short-haul airliner of the usual size (37.6 m long, 34 m across), nose at `nose`, its tail towards `back`. Typical: which
+// aircraft stand there changes by the hour.
+export function aircraft(m, [x, y, z], back, tone) {
+  const side_ = [-back[1], back[0]], at = (s, h, o) => [x + back[0] * s + side_[0] * o, y + h, z + back[1] * s + side_[1] * o], white = [236, 238, 240], grey = [176, 181, 187], R = 1.98, L = 37.6;
+  const girth = s => (s < 5 ? R * Math.sqrt(1 - ((5 - s) / 5) ** 2) : s > 25 ? R * (1 - 0.86 * ((s - 25) / (L - 25)) ** 1.5) : R), axis = s => 3.5 + (s > 25 ? 1.35 * ((s - 25) / (L - 25)) ** 1.5 : 0) - (s < 5 ? 0.35 * ((5 - s) / 5) ** 2 : 0);
+  m.sheet(26, 16, (i, j) => { const s = Math.max(0.01, L * (j / 26) ** 1.12), g = girth(s), w = i / 16 * 2 * Math.PI; return at(s, axis(s) + g * Math.cos(w) * 1.04, g * Math.sin(w)); }, KIND.PAINT, (i, j) => [i, j], white);
+  // A wing: root and tip, each { from, to } along the body, with its height and how far out.
+  const wing = (r, t, thick, c) => { const p = (e, back_, up) => at(back_ ? e.to : e.from, e.h + up * thick, e.o); for (const up of [1, -1]) m.quad(p(r, 0, up * 0.3), p(t, 0, up * 0.1), p(t, 1, 0), p(r, 1, 0), KIND.PAINT, null, c); };
+  for (const e of [-1, 1]) {
+    wing({ from: 11.6, to: 18.6, h: 2.75, o: e * 1.4 }, { from: 19.4, to: 21.0, h: 4.1, o: e * 17 }, 0.9, grey);
+    wing({ from: 32.0, to: 35.4, h: 4.7, o: e * 0.7 }, { from: 35.0, to: 36.5, h: 5.2, o: e * 6.2 }, 0.5, grey);
+    m.quad(at(19.5, 4.1, e * 17), at(21.0, 4.1, e * 17), at(21.6, 5.9, e * 17.3), at(20.8, 5.9, e * 17.3), KIND.PAINT, null, tone);
+    m.sheet(4, 12, (i, j) => { const s = 11.2 + j * 1.05, g = [0.98, 1.08, 1.04, 0.85, 0.55][j], w = i / 12 * 2 * Math.PI; return at(s, 1.85 + g * Math.cos(w), e * 5.75 + g * Math.sin(w)); }, KIND.PAINT, () => [0, 0], white);
+    m.quad(at(11.3, 0.95, e * 5.75 - 0.9), at(11.3, 0.95, e * 5.75 + 0.9), at(11.3, 2.75, e * 5.75 + 0.9), at(11.3, 2.75, e * 5.75 - 0.9), KIND.PAINT, null, [38, 40, 44]);
+    m.box(at(13.2, 2.9, e * 5.6), [2.0, 0.4, 0.15], back, KIND.PAINT, white);
+    // The windows' row and the flight deck's panes.
+    for (let s = 6.4; s < 30; s += 0.8) m.quad(at(s, axis(s) + 0.42, e * (girth(s) + 0.012)), at(s + 0.32, axis(s) + 0.42, e * (girth(s) + 0.012)), at(s + 0.32, axis(s) + 0.88, e * (girth(s) * 0.93 + 0.012)), at(s, axis(s) + 0.88, e * (girth(s) * 0.93 + 0.012)), KIND.PAINT, null, [44, 50, 58]);
+    m.quad(at(1.5, 4.05, e * 0.1), at(2.2, 4.05, e * 1.36), at(2.75, 4.75, e * 1.25), at(2.3, 4.85, e * 0.1), KIND.PAINT, null, [30, 34, 40]);
+    m.box(at(17.6, 0.6, e * 3.7), [0.55, 0.6, 0.25], back, KIND.PAINT, [34, 34, 36]); m.box(at(17.4, 1.8, e * 3.6), [0.14, 1.0, 0.14], back, KIND.METAL);
+  }
+  for (const e of [0.16, -0.16]) m.quad(at(29.6, 5.5, e), at(35.4, 5.4, e), at(37.4, 11.8, e * 0.4), at(34.9, 11.8, e * 0.4), KIND.PAINT, null, tone);
+  m.box(at(5.0, 0.4, 0), [0.4, 0.4, 0.25], back, KIND.PAINT, [34, 34, 36]); m.box(at(5.0, 1.3, 0), [0.1, 0.9, 0.1], back, KIND.METAL);
+}
+
+// ---------- BIOcentar at the Borongaj campus ----------
+// A ring of three floors, white parapets and bands of glass, with a round court in its middle: its radii and what stands on
+// its roof are read off the photograph, its height off the length of its shadow there.
+export const RING = { x: 4857, z: 281, out: 33.4, in: 16, high: 12.4 };
+export function ringMesh() {
+  const m = mason(), N = 72, { high, out: R, in: r } = RING, at = (q, y, i) => { const w = i / N * 2 * Math.PI; return [q * Math.sin(w), y, -q * Math.cos(w)]; };
+  // A band of wall from y0 to y1; the court's faces look the other way.
+  const band = (q, y0, y1, kind, tone, inner = false) => m.sheet(1, N, (i, j) => at(q, inner === !j ? y0 : y1, i), kind, (i, j) => [i / N * 2 * Math.PI * q, inner === !j ? y0 : y1], tone);
+  const flat = (q0, q1, y, tone) => m.sheet(1, N, (i, j) => at(j ? q0 : q1, y, i), KIND.PAINT, () => [0, 0], tone);
+  for (const [q, inner] of [[R, false], [r, true]]) {
+    const back = inner ? q + 0.35 : q - 0.35;
+    band(back, -2, high, KIND.GLASS, undefined, inner);
+    for (const [y0, y1] of [[3.0, 4.5], [6.9, 8.4], [10.8, high + 0.6]]) { band(q, y0, y1, KIND.PAINT, [226, 226, 222], inner); flat(Math.min(q, back), Math.max(q, back), y1, [214, 214, 210]); }
+  }
+  flat(R - 1.1, R, high + 0.6, [224, 223, 217]); band(R - 1.1, high, high + 0.6, KIND.PAINT, [214, 212, 205], true);
+  flat(r, r + 1.0, high + 0.6, [224, 223, 217]); band(r + 1.0, high, high + 0.6, KIND.PAINT, [214, 212, 205]);
+  flat(r, R, high, [196, 192, 182]);
+  band(10.3, -1, 0.9, KIND.PAINT, [214, 212, 205]);                   // the low wall round the court's paving
+  // The machines on the roof: metres east and south of the middle, half sizes, the way they lie.
+  for (const [x, z, l, w, h, a] of [[-14.4, 24.2, 6, 2.2, 1.3, 0.62], [-11, 21.5, 7, 1.0, 0.9, 0.62], [14.2, 25.2, 4.2, 1.6, 1.5, -0.52], [27.6, 2.6, 5.2, 1.1, 1.4, -1.27], [20.4, 4.0, 4.6, 0.8, 1.0, -1.38], [16.3, -13.8, 1.5, 1.3, 1.0, 0.4], [20.2, -8.8, 1.0, 0.9, 1.1, 0],
+    [-8.2, -21.5, 1.4, 0.9, 1.0, 0.2], [-14.4, -18.4, 1.0, 1.2, 1.0, 0.6], [-11.8, -24.5, 1.6, 0.6, 0.8, 0.9], [-22, 6.6, 0.9, 1.0, 0.9, 0], [-26, -2, 0.4, 3.4, 0.6, 0.05], [-1.7, 19, 1.7, 2.8, 1.1, 0]])
+    m.box([x, high + h, z], [l, h, w], [Math.cos(a), Math.sin(a)], KIND.PAINT, [186, 190, 192]);
+  return m.out();
+}
+
+export const VENUES = [{ name: 'arena', at: ARENA, since: 2008, build: () => arenaMesh() }, { name: 'terminal', at: TERMINAL, since: 2017, build: terminalMesh }, { name: 'biocentar', at: RING, since: 2015, build: ringMesh }];
+
+const VERT = /* glsl */`
+  in vec4 aNor, aTint;
+  in vec2 aUv;
+  out vec3 vN, vW, vT;
+  out vec2 vUv;
+  flat out float vKind;
+  void main() {
+    vN = aNor.xyz; vKind = aNor.w; vUv = aUv; vT = pow(aTint.rgb, vec3(2.2));
+    vec4 w = modelMatrix * vec4(position, 1.0);
+    vW = w.xyz;
+    gl_Position = projectionMatrix * viewMatrix * w;
+  }
+`;
+const FRAG = /* glsl */`
+  precision highp float;
+  uniform vec3 uSun;
+  uniform float uSnow, uWet, uNight;
+  ${SHADOWMAP_GLSL}
+  ${REAL_GLSL}
+  in vec3 vN, vW, vT;
+  in vec2 vUv;
+  flat in float vKind;
+  out vec4 o;
+  float h2(vec2 p) { vec3 q = fract(p.xyx * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+  float n2(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(h2(i), h2(i + vec2(1, 0)), f.x), mix(h2(i + vec2(0, 1)), h2(i + vec2(1, 1)), f.x), f.y); }
+  // A line w wide every so many metres: its share of the pixel.
+  float every(float v, float step_, float w) { float px = max(fwidth(v), 1e-4), d = abs(fract(v / step_ + 0.5) - 0.5) * step_; return clamp((w + px) * 0.5 / px - d / px, 0.0, 1.0) * min(1.0, w / px); }
+  void main() {
+    vec3 eye = vW - cameraPosition, n = normalize(vN), c = vT, glow = vec3(0.0);
+    if (dot(n, eye) > 0.0) n = -n;
+    float d = length(eye), gloss = 0.0, near = 1.0 - smoothstep(80.0, 500.0, d);
+    vec2 p = vUv;
+    if (vKind < 0.5) {
+      float stain = n2(vec2(p.x * 0.8 + vW.x * 0.3, p.y * 0.12)) * 0.6 + n2(vec2(p.x * 2.3 + vW.z, p.y * 0.7)) * 0.4;
+      c *= vec3(0.66, 0.655, 0.635) * (0.86 + 0.18 * stain);
+      glow = vec3(0.30, 0.42, 0.62) * uNight * 0.30;
+    } else if (vKind < 1.5) {
+      // Clear ribbed panels in a frame: pale by day, lit from behind by night.
+      float bars = max(every(p.y, 2.4, 0.10), every(p.x, 2.7, 0.08)), rib = 0.5 + 0.5 * sin(p.x * 21.0);
+      c = mix(vec3(0.36, 0.40, 0.41), vec3(0.48, 0.52, 0.53), mix(0.5, rib, near) * 0.5 + 0.5 * n2(floor(p / vec2(2.7, 2.4))));
+      c = mix(c, vec3(0.20, 0.21, 0.22), bars * 0.7);
+      gloss = 0.16;
+      glow = mix(vec3(0.10, 0.34, 0.95), vec3(0.25, 0.75, 1.0), n2(vec2(p.x / 46.0, 1.0))) * uNight * 1.15 * (1.0 - 0.6 * bars) * (0.55 + 0.45 * smoothstep(28.0, 4.0, p.y));
+    } else if (vKind < 2.5) {
+      float bars = max(every(p.y, 1.9, 0.07), every(p.x, 1.55, 0.07)), room = h2(floor(vec2(p.x / 6.2, p.y / 5.7)));
+      c = mix(vec3(0.030, 0.036, 0.040), vec3(0.075, 0.080, 0.078), room);
+      c = mix(c, vec3(0.42, 0.43, 0.44), bars);
+      gloss = 0.42 * (1.0 - bars);
+      glow = vec3(1.0, 0.80, 0.52) * uNight * (0.25 + 0.55 * room) * (1.0 - bars);
+    } else if (vKind < 3.5) {
+      // A white roof in strips across the hall, the joints of the four fields, and hatches in rows.
+      c = vec3(0.50, 0.495, 0.48) * (0.88 + 0.16 * n2(p * vec2(0.03, 0.5)) + 0.05 * n2(p * 1.9));
+      c *= 1.0 - 0.26 * every(p.y, 3.66, 0.18) - 0.10 * every(p.x, 7.4, 0.05);
+      vec2 q = abs(p);
+      float px = max(fwidth(p.x), fwidth(p.y)), joint = max(1.0 - smoothstep(0.35, 0.35 + px, abs(q.x - 22.7)) , 1.0 - smoothstep(0.35, 0.35 + px, abs(q.y - 46.5)));
+      if (q.y > 46.9) joint = 1.0 - smoothstep(0.35, 0.35 + px, abs(q.y - 46.5));
+      c = mix(c, vec3(0.13, 0.125, 0.12), joint * 0.85);
+      vec2 g = vec2(mod(p.x + 48.0, 19.0) - 9.5, mod(p.y + 49.5, 11.0) - 5.5);
+      float hatch = step(abs(g.x), 1.3) * step(abs(g.y), 1.0) * step(q.x, 42.0) * step(q.y, 44.0);
+      c = mix(c, vec3(0.40, 0.41, 0.41), hatch * 0.7);
+    } else if (vKind < 4.5) { c *= vec3(0.50, 0.51, 0.52); gloss = 0.22; }
+    else if (vKind < 5.5) { c = mix(vec3(0.05, 0.06, 0.07), vec3(0.30), max(every(p.x + p.y, 1.4, 0.10), every(p.x - p.y, 1.4, 0.10))); gloss = 0.5; glow = vec3(1.0, 0.86, 0.62) * uNight * 0.5; }
+    else if (vKind < 6.5) { gloss = 0.07; }
+    else if (vKind < 7.5) glow = vec3(1.0, 0.95, 0.85) * uNight * 5.0;
+    else {
+      // Aluminium in standing seams, brushed by the weather.
+      c *= vec3(0.47, 0.475, 0.48) * (0.86 + 0.20 * n2(vec2(p.x * 0.05, p.y * 1.3)));
+      c *= 1.0 - 0.30 * every(p.y, 0.62, 0.05) * near - 0.12 * every(p.x, 12.0, 0.08);
+      gloss = 0.34;
+    }
+    c *= 1.0 - 0.25 * uWet;
+    if (uSnow > 0.0) c = mix(c, vec3(0.84, 0.87, 0.92), uSnow * smoothstep(0.4, 0.8, n.y) * 0.9);
+    vec3 lit = c * realLight(n, mapShadow(vW, n).x, 1.0), m = reflect(normalize(eye), n);
+    float fres = gloss + (1.0 - gloss) * pow(1.0 - clamp(-dot(normalize(eye), n), 0.0, 1.0), 5.0) * step(0.01, gloss);
+    lit = mix(lit, skyLin(vec3(m.x, abs(m.y), m.z)), fres);
+    o = vec4(aerial(lit + glow, eye), 1.0);
+    #define gl_FragColor o
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }
+`;
+
+export function makeVenues({ THREE, uniforms, surfaceAt, ready = async () => {}, invalidate = () => {}, venues = VENUES }) {
+  const group = new THREE.Group(), made = new Map();
+  group.name = 'venues';
+  let material = null;
+  async function make(v) {
+    made.set(v, null);
+    material ??= new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, uniforms, vertexShader: VERT, fragmentShader: FRAG, side: THREE.DoubleSide });
+    const m = v.build(), g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(m.pos, 3));
+    g.setAttribute('aNor', new THREE.BufferAttribute(m.nor, 4));
+    g.setAttribute('aTint', new THREE.BufferAttribute(m.tint, 4, true));
+    g.setAttribute('aUv', new THREE.BufferAttribute(m.uv, 2));
+    g.setIndex(new THREE.BufferAttribute(m.idx, 1));
+    g.computeBoundingSphere();
+    const mesh = new THREE.Mesh(g, material);
+    mesh.name = v.name;
+    mesh.position.set(v.at.x, surfaceAt(v.at.x, v.at.z), v.at.z);
+    mesh.layers.enable(STILL_LAYER);
+    await ready(mesh);
+    made.set(v, mesh);
+    group.add(mesh);
+    invalidate();
+  }
+  return {
+    group,
+    // Once a drawn frame.
+    step(camera) {
+      const on = uniforms.uReal.value === 1, eye = camera.position;
+      group.visible = on;
+      if (!on) return;
+      for (const v of venues) {
+        const near = Math.hypot(eye.x - v.at.x, eye.z - v.at.z) < FAR && uniforms.uYear.value >= v.since;
+        if (near && !made.has(v)) make(v).catch(e => console.warn(`${v.name} was not built`, e));
+        const mesh = made.get(v);
+        if (!mesh) continue;
+        mesh.visible = near;
+        mesh.position.y = surfaceAt(v.at.x, v.at.z);
+      }
+    },
+  };
+}

@@ -13,8 +13,8 @@ Three pictures, each wider and coarser than the last:
   the city     all of it at 4 m
 
 Output: web/data/ortho/index.json and <level>/<tx>_<tz>.avif, 512 px each; tile (0, 0) has its north-west corner at the
-map's origin. web/ortho-clipmap.js reads them. Some 60 MB, so they are not in git: a release holds them, and
-scripts/fetch_ortho.py brings them in when the site is deployed.
+map's origin. web/ortho-clipmap.js reads them. Some 74 MB, in git beside the map
+(git add -f: web/data is ignored); scripts/ortho_on.py names them in data/current.json.
 """
 import argparse
 import json
@@ -26,6 +26,7 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image
+from scipy import ndimage
 
 from . import city, true_ortho as true
 
@@ -36,7 +37,11 @@ WMS = ("https://geoportal.zagreb.hr/Public/Ortofoto2022_Public/MapServer/WMSServ
 PAUSE = 0.4                                # seconds between two requests: it is the City's server
 TILE = 512
 CENTRE, TRAMS, CITY = (-2, -2, 3, 2), (-9, -6, 10, 7), (-4, -5, 5, 6)      # blocks x0, z0, x1, z1: of 1024, 1024 and 4096 m
-LEVELS = {"q": (0.25, 50), "h": (0.5, 46), "1": (1, 38), "4": (4, 40)}     # name: metres a pixel, AVIF quality
+# Single blocks that people come close to beyond the centre, as sharp as it but as the camera took them: Maksimir with its stadium
+# and zoo, the campus and the driving ground at Borongaj, the Arena, Mladost on the Sava. And, half as sharp, the airport with the driving ground beside it.
+PLACES = [(3, -1), (3, -2), (5, 0), (-3, 4), (-4, 3)]
+AIRPORT, ROUND = (5, 6, 8, 10), (3, 7, 10, 12)                              # its blocks, and the country round it at 1 m
+LEVELS = {"q": (0.25, 50), "h": (0.5, 46), "1": (1, 38), "4": (4, 40), "s": (16, 44)}     # name: metres a pixel, AVIF quality
 
 
 def blocks(area):
@@ -46,11 +51,13 @@ def blocks(area):
 
 def source(bx: int, bz: int, metres: int, px: int) -> Path:
     """A square of the photograph, from the disk or else from the City."""
-    p = RAW / f"{metres}_{px}_{bx}_{bz}.jpg"
+    e, n = city.ORIGIN[0] + bx * metres, city.ORIGIN[1] - bz * metres
+    return fetched(RAW / f"{metres}_{px}_{bx}_{bz}.jpg", WMS.format(px=px, box=f"{e:.2f},{n - metres:.2f},{e + metres:.2f},{n:.2f}"))
+
+
+def fetched(p: Path, url: str) -> Path:
     if p.exists():
         return p
-    e, n = city.ORIGIN[0] + bx * metres, city.ORIGIN[1] - bz * metres
-    url = WMS.format(px=px, box=f"{e:.2f},{n - metres:.2f},{e + metres:.2f},{n:.2f}")
     for wait in (3, 6, 12, 0):
         try:
             with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "zagreb-map pipeline"}), timeout=120) as r:
@@ -116,6 +123,18 @@ def trams(job) -> list[tuple]:
     return cut(true.tone(true.linear(np.asarray(Image.open(source(bx, bz, 1024, 1024)).convert("RGB")))), "1", bx, bz, out)
 
 
+def place(job) -> list[tuple]:
+    bx, bz, _, out = job
+    a = true.tone(true.linear(np.asarray(Image.open(source(bx, bz, 1024, 4096)).convert("RGB"))))
+    return cut(a, "q", bx, bz, out) + cut(shrunk(a, 2), "h", bx, bz, out)
+
+
+def airport(job) -> list[tuple]:
+    bx, bz, _, out = job
+    a = true.tone(true.linear(np.asarray(Image.open(source(bx, bz, 1024, 2048)).convert("RGB"))))
+    return cut(a, "h", bx, bz, out)
+
+
 def whole(job) -> list[tuple]:
     bx, bz, _, out = job
     a = true.tone(true.linear(np.asarray(Image.open(source(bx, bz, 4096, 1024)).convert("RGB"))))
@@ -127,25 +146,57 @@ def whole(job) -> list[tuple]:
     return cut(a, "4", bx, bz, out)
 
 
+def far(job) -> list[tuple]:
+    """A tile of the whole country round, 8 km wide, from the 4 m tiles. Where they end the nearest colour goes on."""
+    tx, tz, _, out = job
+    n = TILE // 4
+    a, have = np.zeros((TILE, TILE, 3), np.float32), np.zeros((TILE, TILE), bool)
+    for z in range(4):
+        for x in range(4):
+            p = out / "4" / f"{tx * 4 + x}_{tz * 4 + z}.avif"
+            if p.exists():
+                at = np.s_[z * n:(z + 1) * n, x * n:(x + 1) * n]
+                a[at], have[at] = shrunk(true.linear(np.asarray(Image.open(p).convert("RGB"))), 4), True
+    if not have.any():
+        return []
+    a = a[tuple(ndimage.distance_transform_edt(~have, return_distances=False, return_indices=True))]
+    (out / "s").mkdir(parents=True, exist_ok=True)
+    p = out / "s" / f"{tx}_{tz}.avif"
+    Image.fromarray(true.srgb(a)).save(p, quality=LEVELS["s"][1], speed=6)
+    return [("s", tx, tz, p.stat().st_size)]
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="s18_zagreb_ortho_tiles")
     ap.add_argument("--out", type=Path, default=WEB / "ortho")
     ap.add_argument("--only", help="bx,bz: one block of the centre, to look at")
+    ap.add_argument("--more", action="store_true", help="the centre, the trams and the city are cut: only the places and the airport")
     args = ap.parse_args(argv)
     version = WEB / json.loads((WEB / "current.json").read_text())["version"]
     core = [tuple(int(v) for v in args.only.split(","))] if args.only else blocks(CENTRE)
     wide = [] if args.only else [b for b in blocks(TRAMS) if b not in core]
     city_ = [] if args.only else blocks(CITY)
-    for squares, metres, px in ((core, 1024, 4096), (wide, 1024, 1024), (city_, 4096, 1024)):
+    # work, its squares, their metres and pixels, and how many at once: a block of the centre takes some 4 GB while it is
+    # worked on, and a process that ends gives all of it back
+    jobs = [] if args.more else [(centre, core, 1024, 4096, 2), (trams, wide, 1024, 1024, 4), (whole, city_, 4096, 1024, 4)]
+    if not args.only:
+        jobs += [(place, PLACES, 1024, 4096, 2), (airport, blocks(AIRPORT), 1024, 2048, 3), (trams, blocks(ROUND), 1024, 1024, 4)]
+    for _, squares, metres, px, _ in jobs:
         for b in squares:
             source(*b, metres, px)
     done = []
-    # a block of the centre takes some 4 GB while it is worked on, and a process that ends gives all of it back
-    for work, squares, hands in ((centre, core, 2), (trams, wide, 4), (whole, city_, 4)):
+    if args.more:
+        old = json.loads((args.out / "index.json").read_text())
+        done = [(lv["dir"], x, z, (args.out / lv["dir"] / f"{x}_{z}.avif").stat().st_size) for lv in old["levels"] for x, z in lv["tiles"]]
+    for work, squares, _, _, hands in jobs:
         with ProcessPoolExecutor(hands, mp_context=get_context("spawn"), max_tasks_per_child=1 if work is centre else None) as ex:
             for tiles in ex.map(work, [(*b, version, args.out) for b in squares]):
                 done += tiles
         print(f"{work.__name__}: {len(squares)} blocks, {sum(t[3] for t in done) / 1e6:.1f} MB so far", flush=True)
+    if not args.only:
+        x0, z0, x1, z1 = (v // 2 for v in CITY)
+        done += [t for z in range(z0, z1 + 1) for x in range(x0, x1 + 1) for t in far((x, z, version, args.out))]
+    done = list({t[:3]: t for t in done}.values())
     x0, z0, x1, z1 = (v * 1024 for v in CENTRE)
     index = {"format": "zagreb-ortho-tiles", "tilePx": TILE, "ext": "avif", "true": [x0, z0, x1, z1],
              "credit": "Ortofoto 2022, Grad Zagreb", "origin": list(city.ORIGIN), "crs": city.CRS,

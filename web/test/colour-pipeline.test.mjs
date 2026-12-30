@@ -47,7 +47,14 @@ test('every real ShaderMaterial writes the required ordered display tail', () =>
     ['cafe.js', 'const FRAG =', 'fragmentShader: FRAG', 1, 'o'],
     ['dust.js', 'const FRAG =', 'fragmentShader: FRAG', 1, 'o'],
     ['trg.js', 'const FRAG =', 'fragmentShader: FRAG', 1, 'o'],
+    ['furniture.js', 'const FRAG =', 'fragmentShader: FRAG', 2, 'o'],      // a shelter's pane ends early, with its own tail
     ['cathedral.js', 'const FRAG =', 'fragmentShader: FRAG', 1, 'o'],
+    ['sport.js', 'const FRAG =', 'fragmentShader: FRAG', 1, 'o'],
+    ['sport.js', 'const PART_FRAG =', 'fragmentShader: PART_FRAG', 1, 'o'],
+    ['stadium.js', 'const FRAG =', 'fragmentShader: FRAG', 1, 'o'],
+    ['stadium.js', 'const SEAT_FRAG =', 'fragmentShader: SEAT_FRAG', 1, 'o'],
+    ['venues.js', 'const FRAG =', 'fragmentShader: FRAG', 1, 'o'],
+    ['around.js', 'const FRAG =', 'fragmentShader: FRAG', 1, 'o'],
     // the tram's body, its lit signs and its glass share one tail by name, checked below
     ['tram-model.js', 'const TAIL =', 'fragmentShader: BODY', 1, 'gl_FragColor'],
     // #33: the sky dome is the background, drawn in display sRGB already (it replaces the clear colour, which carries no

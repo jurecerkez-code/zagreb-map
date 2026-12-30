@@ -82,8 +82,8 @@ const KIND = { matte: 0, gloss: 1, lamp: 2, sign: 3, glass: 4, wind: 5 };
 const VERT = /* glsl */`
   attribute vec3 aPos, aNor, aCol;
   attribute vec2 aAo, aUv;
-  attribute vec4 aKind;
-  attribute vec4 aTram;      // the sign's row, 1 for the tram the visitor rides, metres run, speed m/s
+  attribute vec4 aKind;      // the material, its weave, a pane's foot, and a door leaf's way (LEAVES): 128 and so many cm along the car
+  attribute vec4 aTram;      // the sign's row and in its fraction how far the doors are open, 1 for the tram the visitor rides, metres run, speed m/s
   uniform float uScale;
   varying vec3 vWorld, vN, vCol, vL;
   varying vec2 vAo, vUv;
@@ -93,9 +93,15 @@ const VERT = /* glsl */`
   varying float vFoot;
   void main() {
     vec3 p = aPos * uScale;
+    vL = p;
+    if (aKind.w > 0.5) {                                          // a door leaf steps out of the wall, then slides along it
+      float open = fract(aTram.x + 0.001) / 0.9;
+      p.z += 0.085 * smoothstep(0.0, 0.26, open);
+      p.x += (aKind.w - 128.0) * 0.01 * smoothstep(0.16, 1.0, open);
+    }
     vec4 w = instanceMatrix * vec4(p, 1.0);
     mat3 r = mat3(instanceMatrix);
-    vWorld = w.xyz; vL = p; vN = r * aNor; vCol = aCol * aCol; vAo = aAo; vUv = aUv; vKind = aKind.x; vCloth = aKind.y; vFoot = aKind.z * 0.01; vTram = aTram;
+    vWorld = w.xyz; vN = r * aNor; vCol = aCol * aCol; vAo = aAo; vUv = aUv; vKind = aKind.x; vCloth = aKind.y; vFoot = aKind.z * 0.01; vTram = vec4(floor(aTram.x + 0.001), aTram.yzw);
     vSunL = uSun * r;
     vEyeL = (cameraPosition - instanceMatrix[3].xyz) * r;
     gl_Position = projectionMatrix * viewMatrix * w;
@@ -343,10 +349,40 @@ function clothOf(a, at, full) {
   return 0;
 }
 
+// The door leaves, as blender/tmk2200.py side_wall() hangs them in the right wall: [from, to] along the section and the way a
+// leaf goes, in centimetres: a pair parts, a single one goes back along the car, or forward where it is the last.
+const pair = c => [[c - 0.68, c, -64], [c, c + 0.68, 64]];
+export const LEAVES = { front: [[0.44, 1.20, -72]], second: [...pair(-1.72), ...pair(1.72)], rear: [[2.12, 2.98, -82]] };
+const SIDE = [[0.18, 1.07], [0.38, 1.13], [0.70, 1.148], [1.02, 1.15], [1.80, 1.142], [2.62, 1.115]];      // the wall: height, half the width
+// Which vertices of a section's mesh are on a leaf: for each of its parts, the leaf's way or 0 a vertex. A leaf is what
+// hangs together, wholly between its jambs, behind the wall's face and over the step.
+export function leavesOf(mesh, name) {
+  const on = mesh.parts.map(p => new Int8Array(p.attributes.POSITION.array.length / p.attributes.POSITION.size));
+  if (!LEAVES[name]) return on;
+  const ids = new Map(), up = [], top = i => { while (up[i] !== i) i = up[i] = up[up[i]]; return i; };
+  const of = mesh.parts.map(p => { const { array: a, size: n } = p.attributes.POSITION; return Array.from({ length: a.length / n }, (_, i) => { const k = `${a[i * n]},${a[i * n + 1]},${a[i * n + 2]}`; let id = ids.get(k); if (id === undefined) { ids.set(k, id = up.length); up.push(id); } return id; }); });
+  mesh.parts.forEach((p, k) => { for (let t = 0; t < p.index.length; t += 3) { const a = top(of[k][p.index[t]]); up[top(of[k][p.index[t + 1]])] = a; up[top(of[k][p.index[t + 2]])] = top(a); } });
+  const ways = new Map();
+  for (const [k, id] of ids) {
+    const [x, y, z] = k.split(',').map(v => v * mesh.scale), r = top(id);
+    let way = 0;
+    if (z > 0.975 && y > 0.29 && y < 2.47) {
+      const q = SIDE.findIndex(([h]) => y <= h), [h0, w0] = SIDE[q - 1], [h1, w1] = SIDE[q], deep = w0 + (w1 - w0) * (y - h0) / (h1 - h0) - z;
+      if (deep > 0.0435) way = LEAVES[name].find(([a, b]) => x > a - 0.001 && x < b + 0.001)?.[2] ?? 0;
+    }
+    ways.set(r, !ways.has(r) || ways.get(r) === way ? way : 0);
+  }
+  mesh.parts.forEach((p, k) => of[k].forEach((id, i) => { on[k][i] = ways.get(top(id)); }));
+  // The step's edge and the plate over the door lie between the jambs too, and stay.
+  mesh.parts.forEach((p, k) => { const { array: a, size: n } = p.attributes.POSITION; on[k].forEach((w, i) => { const y = a[i * n + 1] * mesh.scale; if (w && y > 0.345 && y < 0.357) on[k][i] = 0; }); });
+  return on;
+}
+
 // Join a mesh's primitives of the given materials into one geometry; `kind` tells the shader which each was.
-function geometryOf(THREE, mesh, wanted) {
+function geometryOf(THREE, mesh, wanted, name) {
   const parts = mesh.parts.filter(p => wanted.includes(p.material));
   if (!parts.length) return null;
+  const leaves = mesh.leaves ??= leavesOf(mesh, name);
   const count = parts.reduce((n, p) => n + p.attributes.POSITION.array.length / p.attributes.POSITION.size, 0);
   const pos = new Int16Array(count * 4), nor = new Int8Array(count * 4), col = new Uint8Array(count * 4),
     ao = new Uint16Array(count * 2), uv = new Uint16Array(count * 2), kind = new Uint8Array(count * 4);
@@ -362,6 +398,7 @@ function geometryOf(THREE, mesh, wanted) {
       kind[(v + i) * 4] = KIND[p.material] ?? 0;
       if (C) kind[(v + i) * 4 + 1] = clothOf(C.array, i * C.size, C.array.BYTES_PER_ELEMENT === 2 ? 65535 : 255);
     }
+    leaves[mesh.parts.indexOf(p)].forEach((way, i) => { if (way) kind[(v + i) * 4 + 3] = 128 + way; });
     if (A) ao.set(A.array, v * 2);
     if (U) uv.set(U.array, v * 2);
     const own = p.index.length - (p.fittings ?? 0);
@@ -405,7 +442,7 @@ export function makeTramSet({ THREE, uniforms, model, cap, name, detailed, like 
     if (!mesh && !like) return;
     const list = [];
     for (const [wanted, material, order] of [[SOLID, solid, 0], [CLEAR, clear, 40]]) {
-      const g = like ? like.without(key, order) : material && geometryOf(THREE, mesh, wanted);
+      const g = like ? like.without(key, order) : material && geometryOf(THREE, mesh, wanted, key);
       if (!g) continue;
       const m = new THREE.InstancedMesh(g, material, cap * per);
       m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -491,7 +528,7 @@ export function makeTramSet({ THREE, uniforms, model, cap, name, detailed, like 
     },
     // Tram number k of this frame. row: its sign; ridden: the visitor sits in it; run, speed: metres and m/s; notch:
     // the driver's handle, -1 (brake) to 1.
-    put(k, pose, { row = 0, ridden = false, run = 0, speed = 0, notch = 0 } = {}) {
+    put(k, pose, { row = 0, ridden = false, run = 0, speed = 0, notch = 0, door = 0 } = {}) {
       for (const p of pieces) {
         p.from(pose).forEach((f, i) => {
           for (const m of p.meshes) {
@@ -501,7 +538,7 @@ export function makeTramSet({ THREE, uniforms, model, cap, name, detailed, like 
               const c = Math.cos(notch * 0.42), s = Math.sin(notch * 0.42), o = at * 16;
               for (let q = 0; q < 3; q++) { const x = a[o + q], y = a[o + 4 + q]; a[o + q] = x * c - y * s; a[o + 4 + q] = x * s + y * c; }
             }
-            m.geometry.attributes.aTram.array.set([row, ridden ? 1 : 0, run, speed], at * 4);
+            m.geometry.attributes.aTram.array.set([row + 0.9 * door, ridden ? 1 : 0, run, speed], at * 4);
           }
         });
       }

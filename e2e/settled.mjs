@@ -21,6 +21,9 @@ export async function settled(page, { terrain = true } = {}) {
   // Everything the start leaves for later (the streets, the trees, the monuments, the trams) is in, or has failed: a
   // layer that arrives between two shots is a difference no test means to measure.
   await expect.poll(() => page.evaluate(() => window.__dbg.settled), { timeout: 120_000 }).toBe(true);
+  // The photograph comes in tiles, as many at a time as the map wants for where it looks, and each is a change of the
+  // picture too: the frames that ask for them and lay them down are drawn, and then none is on its way.
+  await expect.poll(() => page.evaluate(() => { window.__dbg.invalidate(500); return window.__dbg.clipStats()?.busy ?? false; }), { timeout: 120_000 }).toBe(false);
   // #23: an idle map draws nothing until it is asked — the settle is the moment after the last change, so ask for
   // the frames any test's "before" count or screenshot waits on. Without this a measured idle page reads as 0 fps.
   await page.evaluate(() => window.__dbg.invalidate(2000));

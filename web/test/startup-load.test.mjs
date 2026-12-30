@@ -57,6 +57,40 @@ test('declared layer order wins over registration order and optional layers take
   assert.deepEqual(events, ['idle', 'terrain', 'idle', 'attributes', 'idle', 'roads', 'idle', 'trees', 'idle', 'trams']);
 });
 
+test('the layers of the first picture start together at the reveal, the rest one by one behind them', async () => {
+  const events = [];
+  let land;
+  const queue = makeStartupQueue({ idle: () => { events.push('idle'); }, first: ['terrain', 'foto', 'trees'], order: ['trams', 'facts'], onError: (error, key) => events.push(`${key} failed`) });
+  queue.add('facts', () => { events.push('facts'); });
+  queue.add('terrain', () => { events.push('terrain'); return new Promise(resolve => { land = resolve; }); });
+  queue.add('foto', () => { events.push('foto'); return Promise.reject(new Error('no photo')); });
+  queue.add('trams', () => { events.push('trams'); });
+  await turn();
+  assert.deepEqual(events, []);
+  const all = queue.release();
+  await turn();
+  assert.deepEqual(events, ['terrain', 'foto', 'foto failed'], 'at once, and the rest waits');
+  land();
+  await queue.firstIn;
+  await all;
+  assert.deepEqual(events.slice(3), ['idle', 'trams', 'idle', 'facts']);
+});
+
+test('what the visitor does not see yet waits until the map is open, not only until its layers are in', async () => {
+  const events = [];
+  let open;
+  const queue = makeStartupQueue({ idle: () => {}, first: ['terrain'], until: new Promise(resolve => { open = resolve; }) });
+  queue.add('trams', () => { events.push('trams'); });
+  queue.add('terrain', () => { events.push('terrain'); });
+  const all = queue.release();
+  await queue.firstIn;
+  await new Promise(resolve => setTimeout(resolve, 5));
+  assert.deepEqual(events, ['terrain']);
+  open();
+  await all;
+  assert.deepEqual(events, ['terrain', 'trams']);
+  assert.match(fs.readFileSync(new URL('../app.js', import.meta.url), 'utf8'), /until: curtain\.gone,/);
+});
 test('app wires attributes directly after terrain, and source workers are deployable beside a bundle', () => {
   const app = fs.readFileSync(new URL('../app.js', import.meta.url), 'utf8');
   const terrain = app.indexOf("afterReveal.add('terrain'");
@@ -83,7 +117,7 @@ test('app wires the reveal gate to the specified work and starts the service wor
   const src = fs.readFileSync(new URL('../app.js', import.meta.url), 'utf8');
   const plan = src.slice(src.indexOf('function scheduleDeferredLayers()'), src.indexOf('// ?at=x,z'));
   const names = [...plan.matchAll(/afterReveal\.add\('([^']+)'/g)].map(m => m[1]);
-  assert.deepEqual(names, ['restPacks', 'terrain', 'attributes', 'roads', 'trees', 'foto', 'ortho', 'monuments', 'facts', 'funicular', 'tour', 'trams']);
+  assert.deepEqual(names, ['restPacks', 'terrain', 'attributes', 'roads', 'foto', 'trees', 'ortho', 'monuments', 'facts', 'funicular', 'tour', 'trams', 'around']);
   assert.ok(plan.indexOf('await loadTerrain(base);') < plan.indexOf("afterReveal.add('roads'"), 'roads wait for the terrain attempt');
   assert.ok(plan.indexOf("afterReveal.add('attributes'") > plan.indexOf('try { await loadTerrain(base); }'), 'attributes wait for terrain');
   assert.match(src, /if \(name === 'foto'\) afterReveal\.add\('foto', loadPhotoColours\);/, 'switching to Foto later still requests its colours');

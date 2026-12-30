@@ -63,9 +63,9 @@ jobs:
       - name: Fetched files committed
         run: uv run python scripts/checks/site_fetches.py
 
-      # The photographed ground and roofs are too many files for git: a release holds them (issue #36).
-      - name: Bring in the orthophoto's tiles
-        run: python3 scripts/fetch_ortho.py
+      # The photographed ground and roofs (issue #36): every tile the index names is there, and the page is told of them.
+      - name: Switch the orthophoto on
+        run: python3 scripts/ortho_on.py
 
       - name: Bundle the deployed build exercised by every browser gate
         run: |

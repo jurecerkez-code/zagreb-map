@@ -7,6 +7,7 @@
 //
 // All of them are one draw call a level: the vertex shader fetches its corner of the right body from a texture by
 // gl_VertexID (vertex pulling), so a street of three hundred different people costs what one costs.
+import { steady } from './net.js';
 import { SHADOWMAP_GLSL, REAL_GLSL } from './real.js';
 import { gunzip } from './gz.js';
 
@@ -106,14 +107,14 @@ function rotations(clip, t, J) {
   }
   const sway = Math.sin(w) * 0.8;
   if (clip === 'sit' || clip === 'sitPhone') {
-    leg(1, 84, 82, 0, 0, 4, 4); leg(-1, 86, 88, 0, 0, 4, 4);
+    leg(1, 84, 82, 0, 0, -1, 8); leg(-1, 86, 88, 0, 0, -1, 8);           // knees together: a seat is 42 cm wide and stands by the wall
     R[B.hips] = X(-9 * RAD);
     R[B.spine] = X((4 + breath * 0.4) * RAD); R[B.chest] = X((5 + breath) * RAD);
     if (clip === 'sit') {
-      arm(1, 7, 24, 62, 26); arm(-1, 7, 27, 58, 30);
+      arm(1, 3, 24, 62, 30); arm(-1, 3, 27, 58, 34);
       R[B.neck] = Y(Math.sin(w) * 9 * RAD); R[B.head] = mul(Y(Math.sin(w + 0.4) * 12 * RAD), X(2 * RAD));
     } else {
-      arm(1, 5, 30, 84, 34); arm(-1, 5, 34, 88, 30);
+      arm(1, 2, 30, 84, 34); arm(-1, 2, 34, 88, 30);
       R[B.neck] = X((13 + sway) * RAD); R[B.head] = X(17 * RAD);
     }
     return { R, root, seated: true };
@@ -305,8 +306,8 @@ const FRAG = /* glsl */`
 
 export async function loadPeople(base) {
   const [bin, image] = await Promise.all([
-    fetch(`${base}people.bin.gz`).then(r => { if (!r.ok) throw new Error(`people.bin.gz: ${r.status}`); return r.arrayBuffer(); }).then(gunzip),
-    fetch(`${base}people.webp`).then(r => { if (!r.ok) throw new Error(`people.webp: ${r.status}`); return r.blob(); }).then(b => createImageBitmap(b, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' })),
+    steady(`${base}people.bin.gz`).then(r => { if (!r.ok) throw new Error(`people.bin.gz: ${r.status}`); return r.arrayBuffer(); }).then(gunzip),
+    steady(`${base}people.webp`).then(r => { if (!r.ok) throw new Error(`people.webp: ${r.status}`); return r.blob(); }).then(b => createImageBitmap(b, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' })),
   ]);
   return { ...parsePeople(bin.buffer ? bin.buffer.slice(bin.byteOffset, bin.byteOffset + bin.byteLength) : bin), image };
 }

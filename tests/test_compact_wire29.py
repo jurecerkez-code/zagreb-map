@@ -51,6 +51,14 @@ def test_nonquarter_legacy_class_width_is_preserved_without_changing_the_measure
     assert compact.read_roads2(doc, raw)[0]['w'] == 1.8
 
 
+def test_one_narrowed_way_does_not_narrow_its_class():
+    """s21_streets narrows a street between two houses to 2.8 m; every street of its class was then read as 2.8 m wide."""
+    xyz = [np.array([[0, 0, 10 * k], [50, 0, 10 * k]], dtype='<f4') for k in range(3)]
+    ways = [{'id': k, 'name': None, 'cls': 'residential', 'w': w} for k, w in enumerate((6.5, 2.8, 4.0))]
+    doc, raw = compact.pack_roads2(ways, xyz, ['residential'])
+    assert [w['w'] for w in compact.read_roads2(doc, raw)] == [6.5, 2.8, 4.0]
+
+
 def test_roads2_rejects_bad_count_and_truncated_escape():
     doc, raw = compact.pack_roads2(road_ways(), road_points(), classes=ROAD_CLASSES)
     bad = bytearray(raw)

@@ -193,17 +193,15 @@ test('names lie on the ground, water names on their own water, nudged towards th
   assert.match(src, /ring\.position\.set\(cx, surfaceAt\(cx, cz\) \+ 2, cz\);/);
 });
 
-test('the camera rides the ground at any frame rate, at once with reduced motion; the floor re-aims what it lifts', () => {
-  assert.match(src, lines(
-    'const gap = surfaceAt(controls.target.x, controls.target.z) - controls.target.y;',
-    'if (Math.abs(gap) > 1e-3) {',
-    'const dy = gap * (calm.matches ? 1 : 1 - Math.exp(-dt / RIDE_S));',
-    'controls.target.y += dy; camera.position.y += dy;',
-  ));
+test('a pan moves the camera level at any frame rate; the hills being raised carry it; the floor lifts it softly', () => {
+  // only the Hills slider moves the camera with the ground: a pan over a rise must not shake the picture
+  assert.match(src, lines('if (lifted && Math.abs(gap) > 1e-3) {', 'const dy = gap * eased(RIDE_S);', 't.y += dy; camera.position.y += dy;'));
+  assert.match(src, /eased = s => \(calm\.matches \? 1 : 1 - Math\.exp\(-dt \/ s\)\)/);
+  assert.match(src, /sightToGround\(\{ gap, rise: \(camera\.position\.y - t\.y\) \/ dist, dist, share: eased\(SIGHT_S\) \}\)/);
   assert.match(src, lines('const dist = camera.position.distanceTo(controls.target);', 'followGround(dist, dt);'));
-  assert.match(src, lines('if (camera.position.y < floor) { camera.position.y = floor; camera.lookAt(controls.target); }'));
+  assert.match(src, /camera\.position\.y = Math\.max\(under \+ clear \* 0\.6, /, 'never into the ground, whatever the pace');
   // the far plane follows the distance only once the terrain (and its fog) is in
-  assert.match(src, lines("const far = ride ? 6500 : terrainState === 'ready' ? Math.max(4000, dist * 4.5) : 60000;"));
+  assert.match(src, lines("const far = ride ? 20000 : terrainState === 'ready' ? THREE.MathUtils.clamp(dist * WEATHER.none.fog[1], 26000, 60000) : 60000;"));
 });
 
 test('?fade= and the terrain worker go through web/terrain.js\'s checked helpers; the flat land only when needed', () => {

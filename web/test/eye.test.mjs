@@ -49,3 +49,18 @@ test('at rest it asks for no new light, and off the tram the map has its own bac
   assert.equal(eye.gain, 1);
   assert.equal(eye.reset(), false);
 });
+
+test('over the city it opens only as far as the street is near', () => {
+  const { probe, ride } = rider(0);
+  near(ride(6, { part: 0 }), 1, 'from the air');
+  assert.equal(probe.asks, 0, 'nothing is asked');
+  near(ride(6, { part: 0.5 }), 1 + (SHADE - 1) / 2, 'half way down');
+  near(ride(6, { part: 1 }), SHADE, 'in the street');
+  near(ride(6, { part: 0 }), 1, 'and up again');
+});
+
+test('the shadow is asked about as wide as the street that is looked at', () => {
+  const eye = makeEye(), asked = [], probe = { seen: 0, ask: (p, wide) => asked.push(wide) };
+  eye.step(DT, 0, { probe, p: {} }); eye.step(DT, 1000, { probe, p: {}, wide: 40 });
+  assert.deepEqual(asked, [3, 40]);
+});

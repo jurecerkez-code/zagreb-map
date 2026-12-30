@@ -439,7 +439,28 @@ h1 { margin: 0; font-size: clamp(34px, 4.4vw, 56px); font-weight: 800; letter-sp
   cursor: pointer; margin-bottom: 24px; display: grid; place-items: center; flex: none; }
 .play svg { width: 16px; height: 16px; fill: currentColor; }
 
-.loading { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); color: var(--muted); }
+/* While the city comes in: a hairline that grows along the top edge, and a quiet line of text. The number is for the bar. */
+.loading { position: fixed; inset: 50% 0 auto; transform: translateY(-50%); text-align: center; pointer-events: none;
+  color: var(--ink); font-size: 15px; letter-spacing: .01em; }
+.loading > * { display: none; }
+.loading::before { content: ''; position: fixed; left: 0; top: calc(-50vh + 50%); width: 100%; height: 3px; background: var(--accent);
+  transform-origin: 0 50%; transform: scaleX(var(--came, 0)); transition: transform .5s ease-out; }
+.loading[data-weak]:not([data-weak=""])::after { content: attr(data-weak); display: block; margin-top: 6px; }
+.loading[role="alert"] { left: 24px; right: 24px; }
+.loading[role="alert"]::before { display: none; }
+/* In front of the whole page until the city behind it is whole: its picture, and a bar (web/boot.js, web/curtain.js). */
+.curtain { position: fixed; inset: 0; z-index: 1000; overflow: hidden; background: #10143a; color: #fff; transition: opacity .7s ease;
+  display: grid; place-items: end center; cursor: progress; }
+.curtain img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+.curtain::after { content: ''; position: absolute; inset: 0; background: linear-gradient(to top, rgba(9, 12, 40, .92), rgba(9, 12, 40, .55) 34%, rgba(9, 12, 40, .12) 70%); }
+.curtain-in { position: relative; z-index: 1; width: min(560px, calc(100% - 48px)); padding-bottom: max(9vh, calc(28px + env(safe-area-inset-bottom))); }
+.curtain-name { margin: 0 0 18px; font-size: clamp(40px, 8vw, 64px); font-weight: 650; letter-spacing: -.03em; line-height: 1; }
+.curtain-bar { height: 6px; border-radius: 3px; background: rgba(255, 255, 255, .22); overflow: hidden; }
+.curtain-bar i { display: block; height: 100%; border-radius: 3px; background: #ffd23f; transform-origin: 0 50%; transform: scaleX(var(--came, 0)); transition: transform .4s ease-out; }
+.curtain-line { display: flex; justify-content: space-between; gap: 16px; margin: 12px 0 0; font-size: 15px; line-height: 1.4; }
+.curtain-far { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.curtain.lifted { opacity: 0; pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { .curtain, .curtain-bar i, .loading::before { transition: none; } }
 /* ?debug=1: renderer statistics, above the timeline on the right. */
 .debug { position: fixed; right: var(--gutter); bottom: 150px; z-index: 30; padding: 8px 10px; border-radius: 6px;
   background: rgba(0, 0, 0, .78); color: #e6efe6; font: 11px/1.35 ui-monospace, Menlo, monospace; }

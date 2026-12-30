@@ -216,8 +216,17 @@ def door(p: Part, side: int, x0: float, x1: float, leaves: int) -> None:
         p.wall(side, a, a + m, g0, g1, "blue", d)
         p.wall(side, b - m, b, g0, g1, "blue", d)
         p.wall(side, a + m, b - m, g0, g1, "glass", d + 0.014)
-        p.wall(side, a - 0.012, a, z0, z1, "rubber", d + 0.004)
-        p.wall(side, b, b + 0.012, z0, z1, "rubber", d + 0.004)
+        r = 0.011                                            # its rubber edge, a hair short of the other leaf's: welded, they could not part
+        p.wall(side, a - r, a, z0, z1, "rubber", d + 0.004)
+        p.wall(side, b, b + r, z0, z1, "rubber", d + 0.004)
+        # the leaf from inside, and its edges: it slides out along the wall when the door opens (web/tram-model.js)
+        e = d + 0.036
+        for u0, u1, v0, v1 in ((a, b, z0, g0), (a, b, g1, z1), (a, a + m, g0, g1), (b - m, b, g0, g1)):
+            p.wall(side, u0, u1, v0, v1, "shell", e, inner=True)
+        for x, s in ((a - r, -1), (b + r, 1)):
+            y0, y1 = [[side * (half_width(z) - t) for z in (z0, z1)] for t in (d + 0.004, e)]
+            q = [(x, y0[0], z0), (x, y1[0], z0), (x, y1[1], z1), (x, y0[1], z1)]
+            p.face(q if s * side > 0 else q[::-1], "rubber")
         hx = b - 0.05 if k % 2 == 0 else a + 0.05            # the grab rail by the closing edge, inside
         p.rod((hx, side * (W2 - 0.14), 0.85), (hx, side * (W2 - 0.14), 1.75), 0.016, "pole")
 
@@ -469,9 +478,9 @@ def nose(p: Part, xb: float, d: int, rear: bool, liner: bool = False) -> None:
 # ---------- the sections ----------
 def front() -> Part:
     p, x0, x1 = Part("front"), -END / 2, END / 2 - NOSE
-    d = [(0.72, 0.86, 1)]                                    # the single door behind the cab, on the right
+    d = [(0.82, 0.76, 1)]                                    # the single door on the right, between the wheels' housing and the cab
     b = [BOGIES[0] - CENTRE["front"]]
-    cab = x1 - 1.25
+    cab = x1 - 1.03
     side_wall(p, -1, x0, cab, [-1.7], d, b)
     side_wall(p, 1, x0, cab, [-1.7, 0.15, 1.2], [], b)
     for s in (-1, 1):                                        # the cab's own side: a solid door, a big pane
@@ -486,8 +495,8 @@ def front() -> Part:
         p.rod((x1 + 0.10, s * 1.10, 2.42), (x1 + 0.30, s * 1.36, 2.36), 0.018, "rubber")
         p.box((x1 + 0.31, s * 1.38, 2.12), (0.09, 0.17, 0.44), "black", 0.02)
     interior(p, x0, cab, [(-2.75, 0.70, 1), (-1.95, 0.70, 1), (-0.55, 0.70, -1), (0.35, 0.70, 1), (-2.75, -0.70, 1),
-                          (-1.95, -0.70, 1), (-0.75, -0.70, 1)], [(0.2, -0.55), (1.25, -0.55)],
-             doors=[(0.72, 0.86)], screens=[(0.2, 1)], signs=[1.9], wheels=b)
+                          (-1.95, -0.70, 1), (-0.75, -0.70, 1)], [(0.35, -0.55)],
+             doors=[(0.82, 0.76)], screens=[(0.35, 1)], signs=[1.9], wheels=b)
     under(p, x0, x1 + 0.4, b)
     nose(p, x1, 1, False)
     unit(p, -0.6, 3.0, 1.35, 0.26)
@@ -555,9 +564,20 @@ def bellows() -> Part:
                 q = [(x0, s * (half_width(z0) - a), z0), (x1, s * (half_width(z0) - b), z0),
                      (x1, s * (half_width(z1) - b), z1), (x0, s * (half_width(z1) - a), z1)]
                 p.face(q if s < 0 else q[::-1], "rubber")
-                p.face(q[::-1] if s < 0 else q, "rubber")
         y0, y1 = half_width(3.10) - a, half_width(3.10) - b
         p.face([(x0, -y0, 3.10), (x1, -y1, 3.10), (x1, y1, 3.10), (x0, y0, 3.10)], "rubber")
+    # Its lining, as the passengers see it: folds of grey cloth up one side, over the ceiling and down the other. A skin of
+    # its own, a hand's breadth in: a face has one side, and with the outer ribs alone the sky stood open over every joint.
+    half = [(1.005, FLOOR), (1.040, 1.02), (1.035, 1.80), (1.010, 2.52), (0.965, 2.68), (0.86, 2.79), (0.68, 2.86), (0.40, 2.905), (0.0, 2.915)]
+    arch = [(-y, z) for y, z in half] + [(y, z) for y, z in half[-2::-1]]
+    folds = 10
+    for k in range(folds):
+        x0, x1 = -w / 2 + k * w / folds, -w / 2 + (k + 1) * w / folds
+        a, b = (1.0, 0.955) if k % 2 else (0.955, 1.0)
+        for (y0, z0), (y1, z1) in zip(arch[:-1], arch[1:], strict=True):
+            def at(x, y, z, t):
+                return (x, y * t, z - (0.0 if z < 2.6 else (1 - t) * 1.1))
+            p.face([at(x0, y0, z0, a), at(x0, y1, z1, a), at(x1, y1, z1, b), at(x1, y0, z0, b)], "grille")
     p.face([(-w / 2, -1.0, FLOOR), (w / 2, -1.0, FLOOR), (w / 2, 1.0, FLOOR), (-w / 2, 1.0, FLOOR)], "floor")
     p.box((0, 0, 0.26), (w, 1.5, 0.12), "under")
     return p
@@ -628,7 +648,7 @@ def cab() -> Part:
     p.box((xb - 0.62, 0, 0.92), (0.50, 0.52, 0.12), "dash", 0.04)
     p.box((xb - 0.88, 0, 1.36), (0.12, 0.50, 0.80), "dash", 0.04)
     p.box((xb - 0.62, 0, 0.62), (0.20, 0.20, 0.52), "under")
-    x = xb - 1.22
+    x = xb - 1.00
     # Glass from the desk's height up, as the real one has: the front seats look past the driver down the line.
     for y0, y1, z0, z1 in ((-1.08, 1.08, FLOOR, 1.12), (-1.04, 1.04, 2.42, 2.92), (-1.07, -0.99, 1.12, 2.42),
                            (0.99, 1.07, 1.12, 2.42), (-0.20, -0.14, 1.12, 2.42)):

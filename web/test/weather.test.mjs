@@ -81,12 +81,12 @@ test('snow and rain skies give white flakes something to fall against; the dark 
   for (const k of ['arg', 'kalk', 'paper']) assert.equal(isDark(THEMES[k].sky), false);
 });
 
-test('fog: Clear keeps the old distances; Fog starts short of the target and is whole before the far plane', () => {
-  assert.deepEqual(fogAt({}), [1.6, 4]);           // app.js's uFog before the weather: dist * 1.6 to dist * 4
+test('fog: a clear day shows the whole town; Fog starts short of the target and is whole before the far plane', () => {
+  assert.deepEqual(fogAt({}), [6, 22]);           // clear: the town is seen to the hills from any height
   for (const k of KINDS) {
     const [a, b] = WEATHER[k].fog;
     assert.ok(a < b, k);
-    assert.ok(b <= 4.5, `${k}: whole by the far plane (app.js followGround: far = dist * 4.5)`);
+    if (k !== 'none') assert.ok(b <= 4.5, k);
     // the point the camera looks at lies at 1 (its distance): at most a little fogged
     assert.ok(smoothstep(a, b, 1) <= 0.12, `${k}: the target ${(100 * smoothstep(a, b, 1)).toFixed(0)}% fogged`);
   }
@@ -94,7 +94,7 @@ test('fog: Clear keeps the old distances; Fog starts short of the target and is 
   assert.ok(WEATHER.fog.fog[1] < WEATHER.snow.fog[1] && WEATHER.snow.fog[1] < WEATHER.none.fog[1]);
   assert.deepEqual(fogAt({ fog: 1 }), WEATHER.fog.fog);
   const half = fogAt({ fog: 0.5 });
-  assert.ok(half[0] < 1.6 && half[0] > 0.7);
+  assert.ok(half[0] < 6 && half[0] > 0.7);
 });
 
 test('snow lies at most 60% on the roofs, about half that on the ground, in drifts; rain wets both a little', () => {
@@ -189,7 +189,7 @@ test('Clear settled is no work: nothing falls, the sky and fog are the look\'s, 
   assert.equal(points.visible, false);
   assert.equal(points.frustumCulled, false);   // placed by its shader: three.js's culling would drop it
   assert.equal(w.sky(THEMES.arg.sky), THEMES.arg.sky);
-  assert.deepEqual(w.fog(), [1.6, 4]);
+  assert.deepEqual(w.fog(), [6, 22]);
   assert.equal(uniforms.uSnow.value, 0);
   assert.equal(w.state().particles, 0);
   assert.ok(uniforms.uWave.value > 0, 'the water moves in Clear weather too');
@@ -256,13 +256,13 @@ test('reduced motion: the weather is there at once, nothing falls, the water sta
   assert.equal(w.sky(THEMES.arg.sky), weatherSky(THEMES.arg.sky, 'snow'));
 });
 
-test('a phone gets fewer flakes; a frame rate that stays under 30 for two seconds halves them, for good', () => {
+test('a phone gets fewer flakes; a frame rate that stays under 24 for two seconds halves them, for good; 30 is all a phone on low power shows', () => {
   assert.equal(SLOW_S, 2);
   const phone = rig({ small: true });
   phone.w.set('snow', true);
   phone.run(0.1);
   assert.equal(phone.w.state().particles, FLAKES.phone);
-  const slow = rig({ fps: 24 });
+  const slow = rig({ fps: 20 });
   slow.w.set('rain', true);
   slow.run(1);
   assert.equal(slow.w.state().particles, FLAKES.desktop);

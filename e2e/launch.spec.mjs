@@ -52,13 +52,27 @@ for (const file of ['labels.json', 'land.bin.gz', 'water.bin.gz', 'terrain.bin.g
       expect(await page.evaluate(() => window.__dbg.ferries)).toBeNull();
     }
     // the flat land is asked only for a build without terrain, or after the terrain failed
-    if (asked) expect(warned.join('\n')).toMatch(/did not load/);
+    // the page asks again for a while (web/net.js) before it gives a file up and says so
+    if (asked) await expect.poll(() => warned.join('\n'), { timeout: 40_000 }).toMatch(/did not load/);
   });
 }
 
-test('a pack that fails is fatal: the map cannot run without its buildings', async ({ page }) => {
-  await page.route('**/pack0.bin.gz', r => r.abort());
-  await page.goto('/');
+test('a line that drops the city does not end the map: it says so, goes on trying, and opens once the line is back', async ({ page }) => {
+  let down = true;
+  await page.route('**/pack0.bin.gz', r => (down ? r.abort() : r.continue()));
+  await page.goto('/?lang=en');
+  const loading = page.locator('#loading');
+  await expect(loading).toHaveAttribute('data-weak', 'The connection is weak. Still trying…', { timeout: 60_000 });
+  await expect(page.locator('#ready')).toHaveText('The connection is weak. Still trying…');     // read out as well
+  await expect(loading).toHaveAttribute('role', 'status');
+  down = false;
+  await expect(loading).toBeHidden({ timeout: 60_000 });
+  await expect(page.locator('#ready')).toHaveText('The map is ready.');
+});
+
+test('a pack that is not there is fatal: the map cannot run without its buildings', async ({ page }) => {
+  await page.route('**/pack0.bin.gz', r => r.fulfill({ status: 404, body: '' }));
+  await page.goto('/?lang=en');
   const loading = page.locator('#loading');
   await expect(loading).toHaveText('Could not load the city data. Reload the page to try again.', { timeout: 60_000 });
   await expect(loading).toHaveAttribute('role', 'alert');
@@ -91,8 +105,10 @@ test('Tab reaches the map; Enter there pins the building at the centre of the sc
   await expect(canvas).toHaveAttribute('tabindex', '0');
   await canvas.focus();
   await expect(page.locator('.crosshair')).toBeVisible();
-  const centre = await page.evaluate(() => window.__dbg.pick(innerWidth / 2, innerHeight / 2));
-  expect(centre).toBeGreaterThanOrEqual(0);
+  // the houses at the city's edge come after the rest: until that square is in, there is nothing to pick
+  const pick = () => page.evaluate(() => window.__dbg.pick(innerWidth / 2, innerHeight / 2));
+  await expect.poll(pick, { timeout: 60_000 }).toBeGreaterThanOrEqual(0);
+  const centre = await pick();
   await page.keyboard.press('Enter');
   await expect.poll(() => page.evaluate(() => window.__dbg.pinned)).toBe(centre);
   await expect(page.locator('.card-close')).toBeFocused();
@@ -143,13 +159,20 @@ test('a card whose details failed to load says so, not that no record dates the 
   await expect.poll(() => asked).toBeGreaterThan(n);
 });
 
-test('a lost WebGL context says so, and the message goes when the context comes back', async ({ page }) => {
+test('a lost WebGL context opens the map again over the same view; a second loss says so, and the map opens again when the context comes back', async ({ page }) => {
   await open(page);
-  await page.evaluate(() => { window.__lose = window.__dbg.renderer.getContext().getExtension('WEBGL_lose_context'); window.__lose.loseContext(); });
+  const lose = () => { window.__lose = window.__dbg.renderer.getContext().getExtension('WEBGL_lose_context'); window.__lose.loseContext(); };
+  const from = await page.evaluate(() => { const D = window.__dbg; D.controls.target.x += 900; D.camera.position.x += 900; return D.camera.position.toArray(); });
+  await Promise.all([page.waitForEvent('load'), page.evaluate(lose)]);
+  await settled(page);
+  const back = await page.evaluate(() => window.__dbg.camera.position.toArray());
+  expect(Math.hypot(back[0] - from[0], back[2] - from[2]), 'the same view').toBeLessThan(30);
+  // within the same minute it does not go round in circles
+  await page.evaluate(lose);
   const loading = page.locator('#loading');
   await expect(loading).toContainText('Reload the page to draw it again');
-  await page.evaluate(() => window.__lose.restoreContext());
-  await expect(loading).toBeHidden();
+  await Promise.all([page.waitForEvent('load'), page.evaluate(() => window.__lose.restoreContext())]);
+  await settled(page);
   await expect(loading).toHaveAttribute('role', 'status');
 });
 

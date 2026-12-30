@@ -1,103 +1,121 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { holdsPicture, medianFps, nextStep, shouldBoost, makeQuality, crawlStep, makeStopwatch, CRAWL_MS, STEPS, BOOST_MS, LOW, HIGH, WINDOW_MS, COOLDOWN_MS } from '../quality.js';
+import { HOPELESS_MS, BARE, holdsPicture, ladder, median, refreshOf, verdict, makeQuality, crawlStep, makeStopwatch, CRAWL_MS, REST_MS, RETRY_MS, STEPS } from '../quality.js';
 
-// Frames of constant gaps at `fps`, ending at `now`.
-function gapsAt(fps, n = 60, now = 100000) {
-  const dt = 1000 / fps;
-  const gaps = [];
-  for (let i = n; i > 0; i--) gaps.push({ t: now - i * dt, dt });
-  return gaps;
+// A device and the page's loop over it (web/app.js), without the page: the screen beats every `hz`; a frame takes `base` ms
+// plus `perMpx` for every million pixels, and is on screen at the first beat after that. `scene(t)` says what the visitor
+// and the city do: { moving, tier } with the tier the loop asks for (0 as fast as it goes, 33 people, 50 a tram, Infinity).
+function drive({ dpr, hz, points = 390 * 664, base = 4, perMpx = 5, start = 1, quality = null }, seconds, scene) {
+  let ratio = 0;
+  const seen = [], said = [], plain = [], beat = 1000 / hz;
+  const q = quality ?? makeQuality({ renderer: { setPixelRatio: r => { ratio = r; } }, dpr, start, say: m => said.push(m), onLite: on => plain.push(on) });
+  let due = -1, freeAt = 0, drew = false, lastBeat = 0, movedAt = -1e9, pending = null;
+  for (let n = 1; n * beat < seconds * 1000; n++) {
+    const now = n * beat + ((n * 7919) % 3 - 1);                 // a millisecond early or late, as a browser's clock is
+    if (now < freeAt) continue;                                  // the device is busy: no beat reaches the page
+    const { moving: hand = false, tier: asked = Infinity } = scene(now);
+    if (hand) movedAt = now;
+    const moving = now - movedAt < REST_MS;
+    q.beat(now - lastBeat, drew); lastBeat = now; drew = false;
+    if (now < 1500) continue;                                    // the page still opens, nothing is drawn
+    if (pending && now >= pending.done) { q.cost(now - pending.from, now, pending.moving); pending = null; }
+    const tier = moving ? 0 : asked;
+    if (tier < Infinity && due === Infinity) due = -1;
+    if (now < due - 4) continue;
+    due = now + tier;
+    q.frame(now, { moving, free: moving, still: tier === Infinity });
+    const cost = (typeof base === 'function' ? base(q) : base) + perMpx * points * (ratio || q.ratio) ** 2 / 1e6;
+    freeAt = now + cost; drew = true;
+    pending ??= { from: now, done: now + cost, moving };
+    seen.push({ t: now, ratio: ratio || q.ratio, moving, tier });
+  }
+  const changes = seen.filter((f, i) => i && f.ratio !== seen[i - 1].ratio).length;
+  const of = (from, moving) => seen.filter(f => f.t > from * 1000 && f.moving === moving).map(f => f.ratio);
+  return { q, seen, said, plain, of, changes };
 }
+const dragging = t => t % 6000 < 2500;                             // drags for two and a half seconds of every six
 
-test('no verdict before two dozen frames: early judgment is a guess, never a change', () => {
-  assert.equal(medianFps([{ t: 1000, dt: 33 }], 1016), null);
-  // 19 frames, all terrible: still no verdict.
-  assert.equal(medianFps(gapsAt(12, 19), 100000), null);
+test('the steps: at most two pixels a point, never under one on a fine screen, never under three quarters on a plain one', () => {
+  assert.deepEqual(ladder(3), [2, 1.75, 1.5, 1.25, 1]);
+  assert.deepEqual(ladder(2), ladder(3));
+  assert.deepEqual(ladder(1), [1, 0.875, 0.75]);
+  assert.ok(ladder(1.5).at(-1) >= 1 && ladder(1.5)[0] === 1.5);
+  assert.deepEqual(ladder(undefined), ladder(1));
 });
 
-test('the median ignores the background-tab stalls (those read as 250 ms frames on an idle machine)', () => {
-  // 40 quick frames, then 8 minutes-in-the-background gaps.
-  const gaps = [...gapsAt(30, 40), ...gapsAt(2, 8)];
-  const fps = medianFps(gaps, 100000);
-  assert.ok(Math.abs(fps - 30) < 2, `≈30, got ${fps}`);
+test('the screen\'s own rate is read from the beats nothing was drawn in', () => {
+  assert.ok(Math.abs(refreshOf([]) - 16.7) < 0.1, 'unknown: sixty');
+  assert.equal(refreshOf(Array(20).fill(33)), 33);
+  assert.equal(refreshOf([...Array(20).fill(8), 90, 80, 70]), 8);
+  assert.equal(median([]), null);
 });
 
-test('old frames say nothing: the window is the window', () => {
-  const old = gapsAt(12, 60, 1000);              // long ago
-  const fps = medianFps(old, 100000);
-  assert.equal(fps, null);
+test('the verdict: slow is slow on any screen, and a device that keeps up with its screen has room', () => {
+  const run = ms => Array(20).fill(ms);
+  assert.equal(verdict(run(50), 16.7), 1);
+  assert.equal(verdict(run(33), 16.7), 0, 'thirty of sixty: neither');
+  assert.equal(verdict(run(17), 16.7), -1);
+  assert.equal(verdict(run(33), 33), -1, 'thirty of thirty: all the screen has');
+  assert.equal(verdict(run(66), 33), 1);
+  assert.equal(verdict(run(90).slice(0, 5), 16.7), 0, 'five frames are a guess');
 });
 
-test('the ladder only moves on evidence: down below LOW with history, up above HIGH with cooldown', () => {
-  // Below LOW, window passed: down one.
-  assert.equal(nextStep(0, LOW - 1, WINDOW_MS + 1), 1);
-  // Same low fps but no time since the last change: hold.
-  assert.equal(nextStep(1, LOW - 1, WINDOW_MS - 1), 1);
-  // Bottom of the ladder: never walks off the end.
-  assert.equal(nextStep(STEPS.length - 1, LOW - 1, 1e9), STEPS.length - 1);
-  // Feels fine again and the cooldown from the last change is over: recover one.
-  assert.equal(nextStep(2, HIGH + 5, COOLDOWN_MS + 1), 1);
-  // Recovery too soon: hold — a fast spell while the rise shader runs must not undo the drop.
-  assert.equal(nextStep(2, HIGH + 5, COOLDOWN_MS - 1), 2);
-  // The middle band is a dead zone on purpose: 24 fps is not a lie, 44 fps is not a promise.
-  assert.equal(nextStep(1, (LOW + HIGH) / 2, 1e9), 1);
-  // No fps at all: no decision.
-  assert.equal(nextStep(1, null, 1e9), 1);
+// The report of 2026-12-27: an iPhone on low power, the map in 0.75 pixels a point on a screen of three, for good.
+test('an iPhone that saves its battery shows a sharp city, at rest, with trams in view and while it is dragged', () => {
+  for (const tier of [33, 50, Infinity]) {
+    const { q, of, said } = drive({ dpr: 3, hz: 30, base: 10, perMpx: 9 }, 90, t => ({ moving: dragging(t), tier }));
+    for (const moving of [false, true]) assert.ok(of(0, moving).every(r => r >= 1.75), `${Math.min(...of(0, moving))}, every ${tier} ms`);
+    assert.ok(of(20, false).every(r => r === 2) && of(20, true).every(r => r === 2));
+    assert.equal(q.step, 0);
+    assert.equal(q.lite, false);
+    assert.ok(said.length <= 2, said.join('; '));
+  }
 });
 
-test('the page owner applies the ladder through setPixelRatio and says what it did', () => {
-  const scales = [];
-  const said = [];
-  const renderer = { setPixelRatio: s => scales.push(s) };
-  const q = makeQuality({ renderer, base: 1, say: (...a) => said.push(a.join(' ')) });
-  let t = 0;
-  for (let i = 0; i < 40; i++) q.frame(t += 20);                       // warm up at 50 fps
-  // 12 fps sustained: the page's measured worst case. A drop every full slow window → eventually the bottom.
-  for (let i = 0; i < 300; i++) q.frame(t += 83.333);                  // ~25 s
-  assert.equal(q.step, STEPS.length - 1);
-  assert.equal(q.step > 0 && said.length > 0, true);
-  assert.match(said[0], /pixel ratio/);
-  assert.match(said[0], /fps/);
-  assert.deepEqual([...new Set(scales)], STEPS.slice(1));
-  // No spare cycles wasted between verdicts: a frame budget of one test guards an O(n) frame() against the days
-  // the gaps array got large.
-  // Now 50 fps sustained: back up one step per cooldown, until full resolution again.
-  for (let i = 0; i < 1000; i++) q.frame(t += 20);                     // ~20 s brisk
+test('frames the page itself holds back say nothing about the device', () => {
+  const { q, said } = drive({ dpr: 2, hz: 60, base: 5, perMpx: 2, start: 2 }, 60, () => ({ tier: 50 }));
+  assert.equal(q.step, 2);
+  assert.deepEqual(said, []);
+  assert.equal(q.ratio, 1.5);
+});
+
+// The report of 2026-12-30: every time the mouse moved or the wheel turned, the picture fell apart and came back.
+test('the picture is as sharp while the map moves as while it stands, on a quick machine and on a slow one', () => {
+  for (const d of [{ dpr: 1, start: 0, points: 1440 * 900, perMpx: 4 }, { dpr: 2, start: 2, points: 1440 * 900, perMpx: 9 }, { dpr: 3, start: 1, perMpx: 42 }, { dpr: 1, start: 0, points: 1920 * 1080, perMpx: 28 }]) {
+    const { seen, changes, said } = drive({ hz: 60, base: 6, ...d }, 240, t => ({ moving: dragging(t), tier: 33 }));
+    const late = seen.filter(f => f.t > 30000);
+    assert.ok(changes <= 6, `${changes} changes in four minutes at ${d.dpr}: ${said.join('; ')}`);
+    assert.ok(Math.min(...late.map(f => f.ratio)) >= (d.dpr > 1 ? 1 : 0.75));
+    for (let i = 1; i < late.length; i++) if (late[i].moving !== late[i - 1].moving) assert.ok(late[i].ratio === late[i - 1].ratio || changes < 6);
+  }
+});
+
+test('a machine with plain points draws less before it draws coarser', () => {
+  const { q, plain } = drive({ dpr: 1, hz: 60, points: 1440 * 900, base: q => (q.lite ? 14 : 50), perMpx: 4, start: 0 }, 60, t => ({ moving: dragging(t) }));
+  assert.deepEqual([q.step, q.lite, plain], [0, true, [true]]);
+});
+
+test('a phone whose trouble is not the pixels keeps them, and draws less instead', () => {
+  const device = { dpr: 3, hz: 60, base: q => (q.lite ? 12 : 60), perMpx: 1 };
+  const { q, of, plain } = drive(device, 60, t => ({ moving: dragging(t) }));
+  assert.deepEqual(plain, [true]);
+  assert.ok(q.lite && of(30, true).every(r => r >= 1.75), `${Math.min(...of(30, true))}`);
+});
+
+test('a quick computer climbs to the finest, one step at a time', () => {
+  const { q, said } = drive({ dpr: 2, hz: 144, points: 1440 * 900, base: 2, perMpx: 0.8, start: 2 }, 30, () => ({ moving: true }));
   assert.equal(q.step, 0);
-  // And the ladder ends flat: pinned at fine speed, nothing else happens.
-  for (let i = 0; i < 300; i++) q.frame(t += 83.333);
-  assert.equal(q.step, STEPS.length - 1, 'sustained lag always descends again');
+  assert.equal(said.length, 2);
 });
 
-test('issue #23 boost: full dpr only after BOOST_MS of median frames under 8 ms', () => {
-  // shouldBoost, pure: 200 fps sustained over the whole window (1000 frames at 5 ms = 5 s) → boost; 60 fps → never.
-  assert.equal(shouldBoost(gapsAt(200, 1000), 100000), true);
-  assert.equal(shouldBoost(gapsAt(60, 60), 100000), false);
-  // Plenty fast but too fresh (no BOOST_MS of evidence): hold, exactly like the early-frames rule.
-  assert.equal(shouldBoost(gapsAt(200, 30), 100000), false);
-
-  const scales = [];
-  const renderer = { setPixelRatio: s => scales.push(s) };
-  const q = makeQuality({ renderer, base: 1.5, boost: 2, say: () => {} });
-  let t = 0;
-  for (let i = 0; i < 900; i++) q.frame(t += 5);                       // 200 fps for 4.5 s: the window is full
-  assert.equal(q.boosted, true);
-  assert.equal(scales.at(-1), 2);
-  // A slow spell after the boost hands the run back to the ladder, un-boosted.
-  for (let i = 0; i < 300; i++) q.frame(t += 83.333);
-  assert.equal(q.boosted, false);
-  assert.equal(scales.at(-1), 1.5 * STEPS[STEPS.length - 1]);
+test('a still picture that is too much for a while gives way, and comes back', () => {
+  let heavy = true;
+  const { q, of } = drive({ dpr: 2, hz: 60, points: 1440 * 900, base: () => (heavy ? 170 : 6), perMpx: 6, start: 2 }, 60, t => { heavy = t < 15000; return { tier: 33 }; });
+  assert.ok(Math.min(...of(0, false)) >= 1);
+  assert.equal(q.step, 2);
 });
 
-test('startStep opens the ladder one notch down (weak GPUs), never below the bottom', () => {
-  const renderer = { setPixelRatio: () => {} };
-  assert.equal(makeQuality({ renderer, base: 1.5, startStep: 1 }).step, 1);
-  assert.equal(makeQuality({ renderer, base: 1.5, startStep: 99 }).step, STEPS.length - 1);
-  assert.equal(makeQuality({ renderer, base: 1.5, startStep: -3 }).step, 0);
-});
-
-test('a crawling device is judged by its frames\' cost: three in a row, further down the slower, then the plain drawing', () => {
+test('a machine that crawls is judged by three frames, further down the slower, then drawn the plain way', () => {
   const bottom = STEPS.length - 1;
   assert.deepEqual(crawlStep(0, [900, 900]), { step: 0, lite: false }, 'two frames are no run');
   assert.deepEqual(crawlStep(0, [900, CRAWL_MS - 1, 900]), { step: 0, lite: false }, 'a stall between good frames is a stall');
@@ -105,16 +123,27 @@ test('a crawling device is judged by its frames\' cost: three in a row, further 
   assert.deepEqual(crawlStep(0, [250, 260, 270]), { step: 2, lite: false });
   assert.deepEqual(crawlStep(0, [600, 700, 800]), { step: bottom, lite: true });
   assert.deepEqual(crawlStep(bottom, [150, 160, 170]), { step: bottom, lite: true }, 'nothing left but to draw less');
+  const { q, plain } = drive({ dpr: 1, hz: 60, points: 1280 * 720, base: 300, perMpx: 700, start: 0 }, 30, t => ({ moving: t < 15000, tier: 1000 }));
+  assert.deepEqual([q.step, q.lite, plain], [q.steps.length - 1, true, [true]]);
 });
 
-test('one frame a second gets to half scale and the plain drawing at once, and is asked for it once', () => {
-  const scales = [], asked = [], q = makeQuality({ renderer: { setPixelRatio: s => scales.push(s) }, base: 1, say: () => {}, onLite: () => asked.push(1) });
-  for (let t = 1000; t < 12000; t += 1000) q.cost(1000, t);
-  assert.deepEqual(scales, [STEPS.at(-1)]);
-  assert.deepEqual([q.lite, asked.length], [true, 1]);
-  const held = makeQuality({ renderer: { setPixelRatio() { throw new Error('locked'); } }, base: 1, locked: true, say: () => {} });
-  for (let i = 0; i < 9; i++) held.cost(1000, i);
-  assert.deepEqual([held.step, held.lite], [0, false], 'a scale the address asks for stays');
+test('a crawl that passes (a phone learning its shaders) is forgotten', () => {
+  let base = 700;
+  const { q, plain, of } = drive({ dpr: 3, hz: 30, base: () => base, perMpx: 9 }, 60, t => { base = t < 4000 ? 700 : 10; return { moving: true }; });
+  assert.deepEqual([q.step, q.lite, plain], [0, false, [true, false]]);
+  assert.ok(of(6, true).every(r => r >= 1.75), 'within two seconds');
+  const still = drive({ dpr: 3, hz: 30, base: () => base, perMpx: 9 }, 30, t => { base = t < 6000 ? 700 : 10; return { tier: 33 }; });
+  assert.ok(still.of(20, false).every(r => r === 1.75), 'and where nobody moves the map as well');
+});
+
+test('a scale the address asks for stays', () => {
+  const set = [], q = makeQuality({ renderer: { setPixelRatio: r => set.push(r) }, dpr: 3, start: 0, locked: true, say: () => assert.fail('silent') });
+  for (let i = 1; i < 99; i++) { q.frame(i * 1000, { moving: i % 2 > 0 }); q.cost(1000, i * 1000, true); }
+  assert.deepEqual(set, [2]);
+  assert.deepEqual([q.step, q.lite, q.locked], [0, false, true]);
+  assert.equal(makeQuality({ dpr: 3, start: 99 }).step, STEPS.length - 1);
+  assert.equal(makeQuality({ dpr: 3, start: -3 }).step, 0);
+  assert.ok(RETRY_MS > 10000);
 });
 
 test('the stopwatch asks the GPU without waiting, one frame at a time', () => {
@@ -122,7 +151,8 @@ test('the stopwatch asks the GPU without waiting, one frame at a time', () => {
   const gl = { SYNC_GPU_COMMANDS_COMPLETE: 1, SYNC_STATUS: 2, SIGNALED: 3, flush() {}, fenceSync: () => (open++, {}), deleteSync: () => open--, getSyncParameter: () => done ? 3 : 4 };
   const w = makeStopwatch(gl);
   assert.equal(w.back(5), null);
-  w.sent(10); w.sent(20);
+  assert.equal(w.sent(10), true);
+  assert.equal(w.sent(20), false);
   assert.equal(open, 1, 'a second frame waits its turn');
   assert.equal(w.back(30), null);
   done = true;
@@ -140,4 +170,20 @@ test('while the page opens, the picture waits where it would cost the visitor ti
   assert.equal(at({ ready: false }), true, 'nobody waits on the driver');
   assert.equal(at({ opened: 0, cost: 200 }), true, 'the page first');
   assert.equal(at({ opened: 3, cost: 200, ready: false }), false, 'then the city, whatever it costs');
+  assert.equal(at({ opened: 9, cost: 900, covered: true }), true, 'but not behind the loading picture, unless a frame is asked for');
+  assert.equal(at({ opened: 9, cost: 16, covered: true }), true, 'nor on a quick machine: nobody sees it');
+});
+
+test('where the processor draws, the coarsest plain picture gives a third more, and gets it back with the speed', () => {
+  const set = [], q = makeQuality({ renderer: { setPixelRatio: r => set.push(r) }, dpr: 1, say() {} });
+  const run = (ms, n, from) => { for (let i = 0; i < n; i++) { q.cost(ms, from + i * ms); q.frame(from + i * ms, { moving: true }); } };
+  run(HOPELESS_MS + 100, 3, 0);
+  assert.equal(q.ratio, 0.75); assert.ok(q.lite, 'first the coarsest step, drawn the plain way');
+  run(HOPELESS_MS + 100, 3, 10000);
+  assert.ok(Math.abs(q.ratio - 0.75 * BARE) < 0.002, 'still half a second a frame');
+  run(16, 200, 60000);
+  assert.ok(q.ratio >= 0.75 && !q.lite, `${q.ratio}`);
+  const fine = makeQuality({ renderer: { setPixelRatio() {} }, dpr: 1, say() {} });
+  for (let i = 0; i < 40; i++) { fine.cost(HOPELESS_MS - 100, i * 340); fine.frame(i * 340, { moving: true }); }
+  assert.equal(fine.ratio, 0.75, 'a slow graphics chip keeps its three quarters');
 });

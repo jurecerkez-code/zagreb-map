@@ -5,7 +5,8 @@ import { readFileSync, statSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { BONE, CLIPS, parsePeople, poseBones, strideOf } from '../people.js';
 import { parseCars } from '../cars.js';
-import { idm, laneOff, busyness, tramAt, stepAside, CLEAR, SEATS } from '../street.js';
+import { SEATS, sitsAt } from '../street.js';
+import { idm, laneOff, busyness, tramAt, stepAside, CLEAR } from '../traffic.js';
 import { layout, CONTACT, SPAN } from '../wires.js';
 import { shownHour } from '../sun.js';
 import { STYLES, PLASTER, HOUSE, styleOf, markLooks, markStoreys, readLooks, KIND_FLOAT, PAINT_FLOAT, STYLE_GLSL } from '../walls.js';
@@ -81,6 +82,7 @@ test('a wall takes the type of its year; an undated one that of its place', () =
 test('what a photograph or a floor count says of a building lands on that building alone', () => {
   const attr = new Float32Array(4 * 12);
   [70, 71, 72, 73].forEach((g, b) => { attr[b * 12 + 3] = g; });
+  assert.deepEqual([...readLooks({ church: [70], hall: [60, 10, 5] })].map(([g, l]) => [g, l.kind]), [[60, 7], [70, 2], [75, 7]], 'halls are listed by their distance from the one before; a church stays one');
   const looks = readLooks({ church: [70], seen: [[71, 'ff8000', 0, 3, 6.5], [73, '', -1, 1, 0]] });
   assert.equal(markLooks(attr, 4, looks), 3);
   assert.deepEqual([0, 1, 2, 3].map(b => attr[b * 12 + KIND_FLOAT]), [2, 3 + 10 + 1300, 0, 1]);
@@ -96,7 +98,7 @@ test('the list of known walls names real buildings, each once', () => {
   const k = JSON.parse(readFileSync(model('wall-kinds.json'), 'utf8')), ids = k.seen.map(s => s[0]);
   assert.equal(new Set(ids).size, ids.length);
   for (const [gid, hex, style, kind, storey] of k.seen) {
-    assert.ok(Number.isInteger(gid) && gid >= 0 && gid < 298675 && /^([0-9a-f]{6})?$/.test(hex) && style >= -1 && style < STYLES.length && [0, 1, 2, 3].includes(kind), JSON.stringify([gid, hex, style, kind]));
+    assert.ok(Number.isInteger(gid) && gid >= 0 && gid < 298675 && /^([0-9a-f]{6})?$/.test(hex) && style >= -1 && style < STYLES.length && [0, 1, 2, 3, 7].includes(kind), JSON.stringify([gid, hex, style, kind]));
     assert.ok(storey === 0 || (storey >= 2.4 && storey <= 7.5));
   }
 });
@@ -154,4 +156,17 @@ test('the streets are as busy as the light says: an afternoon in the golden look
   assert.equal(shownHour('live', { hour: 7, minute: 30 }), 7.5);
   assert.equal(shownHour('night', midnight), 0.5);
   assert.equal(shownHour('night', noon), 21);
+});
+
+test('whoever sits by the wall sits inside the car: elbows, knees and feet too', () => {
+  const folk = parsePeople(raw), wall = 1.13 - 0.02;            // the body's half width at the feet (blender/tmk2200.py PROFILE), less the sheet
+  const flesh = { foreL: 0.045, handL: 0.04, thighL: 0.08, shinL: 0.06, footL: 0.045, toeL: 0.045 };
+  const at = Math.max(...SEATS.map(s => Math.abs(sitsAt(s))));
+  for (const p of folk.people) for (const clip of ['sit', 'sitPhone']) for (const t of [0, 0.25, 0.5, 0.75]) {
+    const { rows } = poseBones(p.joints, folk.parents, clip, t);
+    for (const [name, round] of Object.entries(flesh)) {
+      const o = BONE[name] * 12, j = p.joints[BONE[name]], x = Math.abs(rows[o] * j[0] + rows[o + 1] * j[1] + rows[o + 2] * j[2] + rows[o + 3]);
+      assert.ok(at + (x + round) * 1.05 < wall + 0.02, `${p.name} ${clip} ${name}: ${(at + (x + round) * 1.05).toFixed(3)} m from the middle`);
+    }
+  }
 });

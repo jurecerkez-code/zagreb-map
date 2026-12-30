@@ -15,7 +15,8 @@ import { readFileSync } from 'node:fs';
 import { settled } from './settled.mjs';
 
 async function open(page, query = '') {
-  await page.goto('/' + query);
+  // The shots are compared point by point, so the sharpness is pinned: the map draws finer once it stands (web/quality.js).
+  await page.goto('/' + (query ? query + '&' : '?') + 'quality=0');
   await settled(page);
   // The tests compare shots taken moments apart: in a build with boats they would sail between two shots, and the water
   // would ripple, so both stand still here (the frames are what the postcard leaves out, not what moves).

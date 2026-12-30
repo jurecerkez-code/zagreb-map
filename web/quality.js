@@ -1,77 +1,79 @@
-// Adaptive render quality: the map is meant to be explored on any machine, also on an integrated GPU that can only
-// fill a full-resolution window about a dozen times a second once the whole city is on screen (measured 2026-11-04,
-// 1280x720 Chrome on a 2019-class iGPU: 13.5 fps at the home view, independent of the look). A renderer at reduced
-// internal resolution fills proportionally faster and the scene stays readable, which beats a choppy 1:1 buffer at
-// half the cadence.
+// How sharp the picture is, on any machine: as sharp while the map moves as while it stands. An earlier version drew the still
+// picture finer than the moving one, and every touch of the mouse was seen as the picture falling apart and coming back
+// (reported 2026-12-30). So there is one sharpness. It changes when a machine turns out to be slower or faster than thought,
+// once, and not because somebody zooms; edges are smoothed at every one of its steps.
 //
-// The rule is deliberately small and hysteretic so it cannot oscillate: a rolling median of recent frames judges
-// every WINDOW_MS; below LOW it steps down a notch, above HIGH it steps up a notch, and after any change it stays
-// quiet for COOLDOWN_MS so a frame spike while the timeline flies by (the rise shader does extra work) cannot flip
-// it back and forth. Pure decision parts stay exported for node --test.
-export const LOW = 24;          // sustained fps under this reads as lag on an interactive 3D map
-export const HIGH = 45;         // sustained fps above this justifies one step back toward full resolution
-export const WINDOW_MS = 2000;  // how long a spell must last before the engine reacts
-export const COOLDOWN_MS = 4000;
-export const STEPS = [1, 0.85, 0.72, 0.6, 0.5];   // render-scale ladder, full first
-export const BOOST_MS = 4000;   // issue #23: full dpr (2) is earned only after 4 s of median frames under 8 ms
+// What a machine can do is read from the frames it was asked for one after another while the camera moved, and from those
+// only. The page draws people at 30 frames a second and trams at 20 on purpose, and a phone that saves its battery shows 30
+// and no more: an earlier version took both for a slow machine, went down to 0.75 pixels a point on a screen of three, and
+// asked for 45 frames a second to come back up, which such a phone never shows (reported from an iPhone, 2026-12-27).
+//
+// The pure parts are exported for node --test, which drives the whole of it over models of devices.
+export const SHARP = 2;                              // pixels a point at most: beyond it a hand-held screen shows no more
+export const STEPS = [1, 0.875, 0.75, 0.625, 0.5];   // of the sharpest, finest first
+export const SLOW_MS = 42;       // a frame that takes longer reads as lag while the map is dragged
+export const QUICK_MS = 22;      // and one that takes less leaves room for a finer picture
+export const WINDOW_MS = 1200;   // of movement, before a verdict
+export const COOLDOWN_MS = 3000; // of movement, before the next step up
+export const RETRY_MS = 120000;  // a finer step that proved too much is left alone this long, then twice as long
+export const REST_MS = 160;      // the camera has stood this long: it rests
+export const FINE = 1.2;         // pixels a point above which a coarser picture is the smaller loss; below it, drawing less is
 
-// The boost verdict, pure: the page starts at min(dpr, 1.5); a median frame under 8 ms sustained over the last
-// BOOST_MS means the GPU walks through the work even at the top ladder step, so full-resolution dpr is allowed.
-// The evidence must fill the window, not sketch it: at 200 fps a mere hundred frames are half a second.
-export function shouldBoost(gaps, now) {
-  const win = gaps.filter(g => now - g.t <= BOOST_MS && g.dt < 250);
-  if (win.length < 20 || now - win[0].t < BOOST_MS) return false;
-  const fps = medianFps(gaps, now, BOOST_MS);
-  return fps != null && fps > 1000 / 8;
+// The pixel ratios this screen may be drawn at, finest first. On a screen of fine points never under one pixel a point; on
+// a plain one, not under three quarters of it: coarser, a house is a heap of squares.
+export function ladder(dpr) {
+  const top = Math.min(dpr > 0 ? dpr : 1, SHARP), floor = top >= 1.5 ? 1 : 0.75 * top;
+  return STEPS.map(s => Math.round(s * top * 1000) / 1000).filter(r => r >= floor);
 }
 
-// The median of recent frame gaps, ignoring the tab-hidden stalls (>250 ms are background throttling, not cost).
-export function medianFps(gaps, now, windowMs = WINDOW_MS) {
-  const recent = gaps.filter(g => now - g.t <= windowMs && g.dt < 250).map(g => g.dt).sort((a, b) => a - b);
-  if (recent.length < 20) return null;              // too fresh: no verdict before two dozen real frames
-  const dt = recent[recent.length >> 1];
-  return dt > 0 ? 1000 / dt : null;
+export const median = list => (list.length ? [...list].sort((a, b) => a - b)[list.length >> 1] : null);
+
+// How long one refresh of the screen is, from the beats between which nothing was drawn: 8 ms at 120 Hz, 17 at 60, and 33 on
+// a phone in its low-power mode.
+export function refreshOf(idle) {
+  return idle.length < 12 ? 1000 / 60 : Math.min(50, Math.max(4, median(idle)));
 }
 
-// The one-decision function, pure: given the current ladder index, the measured fps, and the ms since the last
-// change, return the new index. Tests assert the hysteresis: below LOW steps down, above HIGH only after cooldown
-// steps up, and stuck in-between it never moves.
-export function nextStep(i, fps, sinceChange) {
-  if (fps == null) return i;
-  if (fps < LOW && i < STEPS.length - 1 && sinceChange >= WINDOW_MS) return i + 1;
-  if (fps > HIGH && i > 0 && sinceChange >= COOLDOWN_MS) return i - 1;
-  return i;
+// The verdict on a run of frames drawn one after another: 1 too slow, -1 room to spare, 0 neither. A machine that keeps up
+// with its screen has room, whatever the screen's own rate.
+export function verdict(gaps, refresh) {
+  if (gaps.length < 12) return 0;
+  const gap = median(gaps);
+  return gap > Math.max(SLOW_MS, refresh * 1.6) ? 1 : gap < Math.max(QUICK_MS, refresh * 1.3) ? -1 : 0;
 }
 
-// A device that takes a tenth of a second and more for one frame never fills the window above (two dozen frames in two
-// seconds), and frames over 250 ms read as a hidden tab there: the slowest machines of all were left at full scale for
-// good. They are judged by what a drawn frame costs, from its start to the GPU's word that it is done: three in a row,
-// and the slower, the further down at once. When the bottom step still crawls, `lite` asks the page for its cheaper
-// drawing (app.js goLite), and that stays for the visit.
+// A device that takes a seventh of a second and more for one frame is judged by three frames instead of a second's worth:
+// the slower, the further down at once. When the coarsest step still crawls, `lite` asks the page for its cheaper drawing
+// (app.js goLite), and that stays for the visit.
 export const CRAWL_MS = 140, CRAWL_RUN = 3;
-export function crawlStep(i, costs) {
+// Where even that takes half a second a frame, the processor draws what a graphics chip should. There a map that answers
+// is worth more than a fine one: two thirds of the coarsest step, until the machine is quick again.
+export const HOPELESS_MS = 440, BARE = 2 / 3;
+export function crawlStep(i, costs, last = STEPS.length - 1) {
   const run = costs.slice(-CRAWL_RUN);
   if (run.length < CRAWL_RUN || Math.min(...run) < CRAWL_MS) return { step: i, lite: false };
-  const cost = run.sort((a, b) => a - b)[CRAWL_RUN >> 1], last = STEPS.length - 1;
-  return { step: Math.min(last, i + (cost > 440 ? last : cost > 220 ? 2 : 1)), lite: i === last || cost > 440 };
+  const cost = median(run);
+  return { step: Math.min(last, i + (cost > HOPELESS_MS ? last : cost > 220 ? 2 : 1)), lite: i === last || cost > HOPELESS_MS };
 }
 
 // Whether the picture waits while the page opens. Behind the loading screen a slow machine's time goes to the city, not to
 // pictures nobody sees, and no machine stops the page for a shader the driver is still learning. Then the page opens
 // first, its buttons with it: the first picture of the city can hold a slow machine for seconds.
-// opened: frames since the page opened, -1 before; houses: tiles in; ready: their shader is; cost: ms per drawn frame.
-export const holdsPicture = ({ opened, houses, ready, cost }) => (opened < 0 ? houses > 0 && (!ready || cost >= 25) : opened < 3);
+// opened: frames since the page opened, -1 before; houses: tiles in; ready: their shader is; cost: ms per drawn frame;
+// covered: the loading picture still stands in front of it, and nobody asked for a frame behind it.
+export const holdsPicture = ({ opened, houses, ready, cost, covered = false }) => covered || (opened < 0 ? houses > 0 && (!ready || cost >= 25) : opened < 3);
 
 // Asks the GPU when it is done with a frame, without ever waiting for the answer: `sent` right after the frame's
-// draws, `back` at the start of every later one, which gives the frame's cost once and null otherwise.
+// draws (true if this is the frame that is timed), `back` at the start of every later one, which gives the frame's cost once and null otherwise.
 export function makeStopwatch(gl) {
   let sync = null, from = 0;
   return {
     sent(started) {
-      if (sync || !gl.fenceSync) return;
+      if (sync || !gl.fenceSync) return false;
       from = started;
       sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
       gl.flush();
+      return true;
     },
     back(now) {
       if (!sync || gl.getSyncParameter(sync, gl.SYNC_STATUS) !== gl.SIGNALED) return null;
@@ -82,53 +84,109 @@ export function makeStopwatch(gl) {
   };
 }
 
-// The page's owner: call quality.frame(now) from the render loop each frame (issue #23: on a drawn frame, the idle
-// map does not feed it); it applies the scale itself and leaves a console line every time, honest about what it just
-// did. `base` is the start (min(devicePixelRatio, 1.5) with MSAA on, #23); `boost` is the full-dpr ceiling the ladder
-// earns only through shouldBoost — 4 s of median frames under 8 ms at the top step, say=2 on a retina display.
-// `startStep` opens the ladder one notch down on GPUs whose own name says integrated (Intel, Mali, Adreno, ...).
-export function makeQuality({ renderer, base = Math.min(
-    typeof window !== 'undefined' ? (window.devicePixelRatio || 1) : 1, 1.5), boost = Math.min(
-    typeof window !== 'undefined' ? (window.devicePixelRatio || 1) : 1, 2), startStep = 0, locked = false, onLite = () => {},
-  say = (...a) => console.info(...a) } = {}) {
-  const gaps = [];
-  let boosted = false;
-  let i = Math.max(0, Math.min(STEPS.length - 1, startStep));
-  let lastChange = -1e9;
-  let last = -1e9, costs = [], lite = false;
+// The page's owner. The loop tells it of every beat of the screen (`beat`) and, right before a frame is drawn, what kind it
+// is (`frame`); it sets the pixel ratio itself and says so on the console. `start` is the step the moving picture opens at
+// (one down on integrated chips); `locked` holds that step for good, for captures and posters.
+export function makeQuality({ renderer, dpr = globalThis.devicePixelRatio || 1, start = 0, locked = false, onLite = () => {}, say = (...a) => console.info(...a) } = {}) {
+  const steps = ladder(dpr), last = steps.length - 1, clamp = n => Math.max(0, Math.min(last, n));
+  let step = clamp(start), ratio = -1, gaps = [], idle = [], costs = [];
+  let movedFor = 0, before = 0;                                          // movement since the last change; the gap before the last step down
+  let ceiling = 0, tryAt = 0, wait = RETRY_MS, climbedAt = -1e9;         // the finest step that held, and when to try beyond it
+  let stuckUntil = 0, stuckFor = RETRY_MS;                               // steps down brought nothing: leave the pixels alone
+  let fell = -1, fellAt = 0, fellFor = 1500;                             // the step it crawled down from, when, and how long at least
+  let lite = '', bare = false, lastAt = 0, wasFree = false;
 
-  const scale = () => boosted ? boost : base * STEPS[i];
-  const apply = fps => {
-    renderer.setPixelRatio(scale());
-    say(`quality: ${fps.toFixed(1)} fps pinned — pixel ratio ${scale().toFixed(2)}${boosted ? ' (headroom boost)' : ''} (adaptive)`);
-  };
+  function set(why) {
+    const r = Math.round(steps[step] * (bare ? BARE : 1) * 1000) / 1000;
+    if (r !== ratio) renderer.setPixelRatio(ratio = r);
+    if (why) say(`quality: ${r.toFixed(2)} pixels a point, ${why}`);
+  }
+  function plain(cause) {
+    if (lite) return;
+    lite = cause;
+    say('quality: drawing the plain way');
+    onLite(true);
+  }
+  function move(to) { step = clamp(to); gaps = []; costs = []; movedFor = 0; }
+
+  function recover() {
+    const to = fell;
+    fell = -1;
+    bare = false;
+    if (lite === 'crawl') { lite = ''; onLite(false); }
+    move(to);
+  }
+
+  function judge(now, refresh) {
+    const gap = median(gaps), v = verdict(gaps, refresh);
+    // A step down that brought nothing: it is not the pixels this device labours at. The picture gets them back, and what is
+    // drawn becomes less instead.
+    const was = before;
+    before = 0;
+    if (was && v > 0 && gap > was * 0.92) {
+      stuckUntil = now + stuckFor; stuckFor *= 2;
+      plain('stuck');
+      move(step - 1);
+      return 'for fewer brought nothing';
+    }
+    if (v > 0 && steps[step] <= FINE && !lite) { plain('slow'); gaps = []; costs = []; movedFor = 0; return ''; }
+    if (v > 0 && step < last && now >= stuckUntil) {
+      if (now - climbedAt < 8000) { ceiling = step + 1; tryAt = now + wait; wait = Math.min(wait * 2, 480000); }
+      before = gap;
+      move(step + 1);
+      return `at ${(1000 / gap).toFixed(0)} frames a second`;
+    }
+    if (v < 0 && fell >= 0) {                                            // it crawled for a moment, over a new shader, and does not any more
+      recover();
+      return 'the crawl is over';
+    }
+    if (v < 0 && movedFor >= COOLDOWN_MS) {
+      if (step > 0 && (step > ceiling || now >= tryAt)) { climbedAt = now; move(step - 1); return 'with room to spare'; }
+    }
+    return '';
+  }
 
   return {
-    // What a drawn frame took (ms).
+    // Every beat of the screen: `dt` since the last one, and whether something was drawn in between.
+    beat(dt, drew) {
+      if (drew || !(dt > 2 && dt < 60)) return;
+      idle.push(dt);
+      if (idle.length > 40) idle.shift();
+    },
+    // Right before a frame is drawn. moving: the camera is; free: it follows the last one as soon as the device can, so the
+    // time between them says what the device can do.
+    frame(now, { moving = true, free = moving } = {}) {
+      const gap = now - lastAt, counts = wasFree && free && moving && gap < 1000;
+      lastAt = now; wasFree = free && moving;
+      if (locked) { set(); return; }
+      let why = '';
+      if (counts) {
+        movedFor += gap;
+        gaps.push(gap);
+        while (gaps.length > 12 && gaps.reduce((a, b) => a + b, 0) > WINDOW_MS) gaps.shift();
+        if (movedFor >= WINDOW_MS) why = judge(now, refreshOf(idle));
+      }
+      set(why);
+    },
+    // What a drawn frame took (ms), from its start to the GPU's word that it is done.
     cost(ms, now) {
       if (locked) return;
       costs.push(ms);
       if (costs.length > CRAWL_RUN) costs.shift();
-      const v = crawlStep(i, costs);
-      if (v.step !== i) { i = v.step; boosted = false; lastChange = now; costs = []; apply(1000 / ms); }
-      if (v.lite && !lite) { lite = true; say('quality: a slow device, drawing the plain way'); onLite(); }
+      const v = crawlStep(step, costs, last);
+      if (lite && step === last && costs.length === CRAWL_RUN && Math.min(...costs) > HOPELESS_MS) bare = true;
+      if (v.lite) plain('crawl');
+      if (v.lite || v.step !== step) {
+        if (fell < 0) { fell = step; fellFor = now - fellAt < 20000 ? fellFor * 2 : 1500; }      // soon again: it came back too early
+        fellAt = now;
+        if (v.step !== step) { move(v.step); before = 0; }
+      } else if (fell >= 0 && costs.length === CRAWL_RUN && Math.max(...costs) < SLOW_MS && now - fellAt > fellFor) recover();
     },
-    get lite() { return lite; },
-    frame(now) {
-      if (last > 0) {
-        gaps.push({ t: now, dt: now - last });
-        // History must cover BOOST_MS of evidence at any rate (shouldBoost asks for the whole window); 1200 frames
-        // are 20 s at 60 fps and still 4 s at 300 — the trim cannot cut under the boost's burden of proof.
-        if (gaps.length > 1200) gaps.splice(0, gaps.length - 1200);
-        const fps = medianFps(gaps, now);
-        const next = nextStep(i, fps, now - lastChange);
-        if (next !== i) { i = next; boosted = false; lastChange = now; apply(fps); }
-        else if (!boosted && i === 0 && shouldBoost(gaps, now)) { boosted = true; lastChange = now; apply(fps); }
-      }
-      last = now;
-    },
-    get step() { return i; },
-    get boosted() { return boosted; },
+    get lite() { return !!lite; },
+    get bare() { return bare; },
+    get step() { return step; },
+    get steps() { return steps; },
+    get ratio() { return ratio; },
     get locked() { return locked; },
   };
 }

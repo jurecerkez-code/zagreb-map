@@ -105,7 +105,9 @@ export function decodeRoads2(doc, bytes) {
     const n = v.getUint16(countAt + w * 2, true);
     if (n < 1) throw new RangeError('ZGR2 empty way');
     const cls = v.getUint8(clsAt + w);
-    const metreWidth = doc.classWidths?.[doc.classes[cls]] ?? v.getUint8(widthAt + w) / 4;
+    // A class width stands for the ways the quarter metres round (a footway's 1.8 m is stored as 1.75); a way of any other
+    // width keeps its own, or one narrowed lane makes every street of its class a lane.
+    const own = v.getUint8(widthAt + w) / 4, exact = doc.classWidths?.[doc.classes[cls]], metreWidth = Math.abs(exact - own) <= 0.125 ? exact : own;
     const className = doc.classes[cls];
     if (typeof className !== 'string') throw new RangeError('ZGR2 class');
     ways[w] = { o: pointOffset, c: n, w: metreWidth, cls: className };

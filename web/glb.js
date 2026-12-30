@@ -1,6 +1,7 @@
 // A reader for the map's own models (blender/tmk2200.py writes them): one gzipped GLB, whole-number positions, one
 // primitive per material. It answers typed arrays and nothing else, so it needs neither three.js nor its GLTFLoader
 // (60 KB for the parts of glTF these files do not use). web/tram-model.js turns the arrays into geometry.
+import { steady } from './net.js';
 import { gunzip } from './gz.js';
 
 const TYPE = { 5120: Int8Array, 5121: Uint8Array, 5122: Int16Array, 5123: Uint16Array, 5125: Uint32Array, 5126: Float32Array };
@@ -39,7 +40,7 @@ export function parseGlb(buffer) {
 }
 
 export async function loadGlb(url) {
-  const res = await fetch(url);
+  const res = await steady(url);
   if (!res.ok) throw new Error(`${url}: ${res.status}`);
   return parseGlb(await gunzip(await res.arrayBuffer()));
 }

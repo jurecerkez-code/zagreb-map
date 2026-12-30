@@ -5,10 +5,11 @@
  "home.groups.veg": 400000,
  "home.groups.monuments": 150000,
  "far.groups.veg": 400000,
- "home.calls": 100,
- "bytesBeforeReveal": 15000000,
- "bytesBeforeRevealStatus": "measured 14,373,001 on v20261110-roofs2; the roof pack sits in pack0, so first reveal includes it. 15 MB leaves 4% headroom; the picture is real",
- "bytesTotal": 50000000,
- "bytesTotalStatus": "measured 44,375,706 on v20261110-roofs2; the v2 roof pack adds 12 MB to the deferred city. 45 MB leaves 1.4% headroom",
+ "home.calls": 106,
+ "home.callsStatus": "measured 100 to 102 with the pitches and the great buildings in the view, 96 before them; 106 leaves 4% headroom, as 100 did",
+ "bytesBeforeReveal": 29000000,
+ "bytesBeforeRevealStatus": "measured 27,298,623 on v20261110-roofs2 with the City's photograph on. The map now opens behind a loading bar, whole: streets, trees, squares, the churches and the photograph count as the first view, where 14.4 MB used to open a city that then put itself together for a minute. All of it is on the line at once, so it is there sooner; 29 MB leaves 6% headroom",
+ "bytesTotal": 45000000,
+ "bytesTotalStatus": "measured 39,957,307 on v20261110-roofs2 with the City's photograph on (a megabyte or two of tiles a view). 45 MB leaves 11% headroom",
  "http404": 0
 }

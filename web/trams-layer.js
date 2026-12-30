@@ -11,7 +11,8 @@
 // Under the pointer, hitAt walks the drawn trams' own boxes (the pick pass leaves the trams out, as it leaves the boats
 // out: it reads a building id from a pixel) and reports how far along the ray the tram lies, so app.js can ask the pick
 // pass whether a building stands in front of it. The tooltip itself is web/boat-tip.js, mounted a second time.
-import { parseTrams, makeNet, tramNow, tramInfo, tramHtml, matchLive, LIVE, spaceOut, spacing } from './trams.js';
+import { steady } from './net.js';
+import { parseTrams, makeNet, tramNow, tramInfo, tramHtml, matchLive, LIVE, spaceOut, spacing, glideAll, easeLate } from './trams.js';
 import { gunzip } from './gz.js';
 import { poseTram, hitTram, makeTramSet, loadTram, WIDTH } from './tram-model.js';
 import { MOVER_LAYER } from './real.js';
@@ -21,14 +22,13 @@ const LIVE_MS = 15000;      // ZET refreshes its feed about once a minute; a qua
 const NEAR_M = 260;         // metres from the eye inside which a tram is the full model
 const NEAR_CAP = 9;         // and how many can be
 const LOOK_M = 110;         // and inside which its seats can be told: past it the model goes without them
-const EASE = 0.55;          // seconds a tram may win or lose on its timetable each second: it hurries or waits, never reverses
 const LIFT = 0.02;          // metres of the rail's head over the ground
 
 export async function makeTrams({ THREE, base, scene, camera, surfaceAt, uniforms, on = true, models = 'models/', compiled = async () => {} }) {
-  const meta = await (await fetch(`${base}trams.json`)).json();
+  const meta = await (await steady(`${base}trams.json`)).json();
   const trams = parseTrams(meta);
   const [shapeBuf, tripBuf, stopBuf, railBuf] = await Promise.all(['trams_shapes.bin.gz', 'trams_trips.bin.gz',
-    'trams_stops.bin.gz', 'trams_rails.bin.gz'].map(f => fetch(`${base}${f}`).then(r => r.arrayBuffer()).then(gunzip)));
+    'trams_stops.bin.gz', 'trams_rails.bin.gz'].map(f => steady(`${base}${f}`).then(r => r.arrayBuffer()).then(gunzip)));
   const net = makeNet(trams, shapeBuf, tripBuf, stopBuf);
   // The second of the day in Zagreb; with it the timetable turns to the date's own, past midnight too.
   let today = '';
@@ -115,7 +115,7 @@ export async function makeTrams({ THREE, base, scene, camera, surfaceAt, uniform
     return null;
   }
   // A live tram between two answers: the trip it was matched to, run `late` seconds after its timetable. The lateness is
-  // what a new answer moves, and it moves at most EASE seconds a second, so the tram catches up or holds back on its
+  // what a new answer moves, gently (web/trams.js easeLate), so the tram catches up or holds back on its
   // own track and stands where trams stand; it never jumps and never backs up.
   const lateOf = new Map();    // trip -> { now, target }
   let easedAt = 0;
@@ -142,12 +142,15 @@ export async function makeTrams({ THREE, base, scene, camera, surfaceAt, uniform
   let show = on;
   group.visible = show;
   let ticks = 0, drawn = [], riding = null;
-  const apart = spacing(), pace = new Map();      // who waits behind whom; how fast each near tram really goes
+  const apart = spacing(), moving = new Map();    // who waits behind whom; where each tram really is, and how fast
   const rows = new Map();      // trip -> its row of the display's texture
 
+  let riddenLate = 0;
+  const hold = (t, sec) => { const p = net.positionAt(t, sec - riddenLate); return p && { ...p, live: false, late: riddenLate }; };
   // Where trip t is now: { d, x, z, heading, live, late }, or null when it is not out.
   function placeOf(t, sec) {
     const l = fresh() ? lateOf.get(t) : null;
+    if (t === riding) { if (l) riddenLate = l.now; else return hold(t, sec); }
     const p = net.positionAt(t, sec - (l ? l.now : 0));
     return p && { ...p, live: !!l, late: l ? l.now : 0 };
   }
@@ -159,9 +162,11 @@ export async function makeTrams({ THREE, base, scene, camera, surfaceAt, uniform
     if (!show) return;
     const t0 = performance.now(), dt = easedAt ? Math.min(1, (t0 - easedAt) / 1000) : 0;
     easedAt = t0;
-    for (const l of lateOf.values()) l.now += Math.max(-EASE * dt, Math.min(EASE * dt, l.target - l.now));
+    for (const l of lateOf.values()) l.now = easeLate(l.now, l.target, dt);
     const sec = tramClock();
     const out = fresh() ? [...lateOf.keys()] : net.runningAt(sec);
+    // The feed may lose sight of the tram the visitor sits in: it runs on by its last lateness, it does not dissolve.
+    if (riding !== null && !out.includes(riding)) out.push(riding);
     drawn = [];
     for (const trip of out) {
       if (drawn.length >= cap) break;
@@ -170,6 +175,8 @@ export async function makeTrams({ THREE, base, scene, camera, surfaceAt, uniform
       drawn.push({ k: `tram:${trip}`, trip, live: p.live, late: p.late, x: p.x, y: 0, z: p.z, heading: p.heading, d: p.d });
     }
     spaceOut(drawn, (trip, d) => net.pointAt(net.shapeOf(trip), d), apart, dt || 0);
+    // Then each goes there as heavy as it is (web/trams.js glideAll).
+    glideAll(drawn, (trip, d) => net.pointAt(net.shapeOf(trip), d), apart, moving, dt, e => statusOf(e, sec)?.leaves ?? null);
     for (const e of drawn) {
       e.y = surfaceAt(e.x, e.z);
       e.next = net.nextStopAt(e.trip, e.d);
@@ -180,18 +187,11 @@ export async function makeTrams({ THREE, base, scene, camera, surfaceAt, uniform
     if (close.length) loadNear().catch(() => {});
     const full = new Set(near ? close.map(e => e.trip) : []);
     for (const t of rows.keys()) if (!full.has(t)) rows.delete(t);
-    for (const t of pace.keys()) if (!full.has(t)) pace.delete(t);
     let n = 0, m = 0, q = 0;
     for (const e of drawn) {
       e.pose = poseTram(trackOf(e.trip), ground, e.d);
       far.put(n++, e.pose);
       if (!full.has(e.trip)) continue;
-      // As fast as its timetable has it, unless it waits behind another: then as fast as it really moves.
-      const before = placeOf(e.trip, sec - 0.5), was = pace.get(e.trip), own = e.held > 0.05 || (was && was.held);
-      const real = was && dt > 0.002 ? Math.max(0, e.d - was.d) / dt : 0;
-      const v = own ? (was ? was.v + (real - was.v) * Math.min(1, dt * 5) : 0) : before ? Math.max(0, e.due - before.d) * 2 : 0;
-      pace.set(e.trip, { d: e.d, v, held: e.held > 0.05 });
-      e.speed = v;
       if (!rows.has(e.trip)) {
         const used = new Set(rows.values());
         let r = 0;
@@ -200,9 +200,7 @@ export async function makeTrams({ THREE, base, scene, camera, surfaceAt, uniform
         const line = net.lineOf(e.trip);
         near.writeSign(r, line?.short || line?.id || '', (net.headsignOf(e.trip) || '').toLocaleUpperCase('hr'));
       }
-      const after = placeOf(e.trip, sec + 0.5), v2 = own ? v : after ? Math.max(0, after.d - e.due) * 2 : v;
-      e.notch = Math.max(-1, Math.min(1, v2 - v));
-      const as = { row: rows.get(e.trip), ridden: e.trip === riding, run: e.d, speed: v, notch: e.notch };
+      const as = { row: rows.get(e.trip), ridden: e.trip === riding, run: e.d, speed: e.speed, notch: e.notch, door: e.door };
       if (as.ridden || e.eye < LOOK_M) near.put(m++, e.pose, as); else mid.put(q++, e.pose, as);
     }
     // The shells of the trams drawn in full stay in the buffers' tail: the shadow pass wants them, the eye does not.

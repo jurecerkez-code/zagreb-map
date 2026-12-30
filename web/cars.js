@@ -4,6 +4,7 @@
 // of sharp drawings (glass, trim, lamps, plates) that the shader lays on them from the side, the front, the back and
 // above. Like the people (web/people.js) every car of a level is one draw call: the vertex shader fetches its corner of
 // the right body by gl_VertexID, turns the wheels as far as the car has gone, and steers the front pair.
+import { steady } from './net.js';
 import { SHADOWMAP_GLSL, REAL_GLSL } from './real.js';
 import { gunzip } from './gz.js';
 
@@ -22,8 +23,8 @@ export function parseCars(buf) {
 
 export async function loadCars(base) {
   const [bin, image] = await Promise.all([
-    fetch(`${base}cars.bin.gz`).then(r => { if (!r.ok) throw new Error(`cars.bin.gz: ${r.status}`); return r.arrayBuffer(); }).then(gunzip),
-    fetch(`${base}cars.png`).then(r => { if (!r.ok) throw new Error(`cars.png: ${r.status}`); return r.blob(); }).then(b => createImageBitmap(b, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' })),
+    steady(`${base}cars.bin.gz`).then(r => { if (!r.ok) throw new Error(`cars.bin.gz: ${r.status}`); return r.arrayBuffer(); }).then(gunzip),
+    steady(`${base}cars.png`).then(r => { if (!r.ok) throw new Error(`cars.png: ${r.status}`); return r.blob(); }).then(b => createImageBitmap(b, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' })),
   ]);
   return { ...parseCars(bin), image };
 }

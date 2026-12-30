@@ -1,7 +1,7 @@
 // The passenger's eyes (web/passenger.js): in the car, by the window, and steady.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { PLACES, ORDER, seatOf, axes, fovFor, makeHead, eyeOf } from '../passenger.js';
+import { PLACES, ORDER, seatOf, freeFor, axes, fovFor, makeHead, eyeOf } from '../passenger.js';
 import { poseTram, SECTIONS, WIDTH } from '../tram-model.js';
 
 const pose = poseTram(d => ({ x: d, z: 0 }), () => 0, 0), rest = { fwd: 0, left: 0, up: 0, yaw: 0, pitch: 0, roll: 0 };
@@ -22,11 +22,29 @@ test('inside, the eye is inside: between the walls, over the floor, under the ro
   }
 });
 
-test('the right window looks right, the left one left, and the front ahead', () => {
+test('the right seat looks out to the right, the left one to the left, and the front ahead', () => {
   // Along +x with y up the car's right hand is +z.
-  assert.ok(eyeOf(pose, 'right', PLACES.right, rest).dir[2] > 0.6);
-  assert.ok(eyeOf(pose, 'left', PLACES.left, rest).dir[2] < -0.6);
+  assert.ok(eyeOf(pose, 'right', PLACES.right, rest).dir[2] > 0.3);
+  assert.ok(eyeOf(pose, 'left', PLACES.left, rest).dir[2] < -0.3);
   assert.ok(eyeOf(pose, 'front', PLACES.front, rest).dir[0] > 0.99);
+});
+
+test('from a seat one sees that one sits in a tram: the roof, the car ahead and the street, on a phone held upright too', () => {
+  for (const name of ['right', 'left']) for (const aspect of [390 / 664, 16 / 9]) {
+    const { eye, dir, up } = eyeOf(pose, name, PLACES[name], rest), side = Math.sign(eye[2]), tan = Math.tan(fovFor(PLACES[name].fov, aspect) * Math.PI / 360);
+    const right = [dir[1] * up[2] - dir[2] * up[1], dir[2] * up[0] - dir[0] * up[2], dir[0] * up[1] - dir[1] * up[0]];
+    const sees = p => { const v = p.map((c, i) => c - eye[i]), z = dot(v, dir), y = dot(v, up) - 0; const upright = y - dot(dir, up) * z; return z > 0 && Math.abs(dot(v, right) / z) < tan * aspect && Math.abs(upright / z) < tan; };
+    assert.ok(sees([eye[0] + 3.2, 2.88, side * 0.5]), `${name} ${aspect.toFixed(2)}: the ceiling`);
+    assert.ok(sees([10, 1.7, 0]), `${name} ${aspect.toFixed(2)}: the front of the car`);
+    assert.ok(sees([eye[0] + 1.3, 1.7, side * 1.1]), `${name} ${aspect.toFixed(2)}: the pane beside`);
+    assert.ok(sees([eye[0] + 14, 4, side * 12]), `${name} ${aspect.toFixed(2)}: the houses`);
+  }
+});
+
+test('the seats ahead stay empty, and no others', () => {
+  assert.equal(freeFor('right').length, 3);
+  assert.ok(freeFor('right').includes(seatOf('right')) && !freeFor('right').includes(seatOf('left')));
+  assert.deepEqual(freeFor('aisle'), []);
 });
 
 test('the axes are square and the sight line is a unit, whatever the head does', () => {

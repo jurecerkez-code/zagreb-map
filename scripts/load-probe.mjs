@@ -66,12 +66,17 @@ try {
   result.phases.fullMs = Date.now() - started;
   result.stats = await page.evaluate(() => window.__dbg.stats());
   await page.waitForTimeout(3000);
+  // The second visit starts on an empty tab. A reload waits for the old page to finish the picture it is on, which in
+  // software GL is seconds, and counts them as the new page's.
+  phase = 'leaving';
+  await page.goto('about:blank');
   const reloadAt = Date.now();
-  phase = 'second navigation (reload)';
-  await page.reload({ waitUntil: 'domcontentloaded' });
+  phase = 'second navigation';
+  await page.goto(`${base}?weather=none`, { waitUntil: 'domcontentloaded' });
   phase = 'second reveal';
   await page.waitForFunction(() => document.getElementById('loading')?.hidden, null, { timeout: 180_000 });
   result.phases.cachedRevealMs = Date.now() - reloadAt;
+  result.phases.cachedCityMs = await page.evaluate(() => Math.round(performance.getEntriesByName('city-in')[0]?.startTime ?? NaN));
   result.phases.cachedRequests = await page.evaluate(() => window.__loadAudit.requests);
   result.phases.cachedCriticalBytes = result.phases.cachedRequests.reduce((n, row) => n + row.bytes, 0);
   phase = 'service worker';

@@ -7,6 +7,7 @@
 // and its place, and the card still says "year unknown": the facade is a type and never a claim (About says so).
 //
 // Pure: the table, its GLSL and the atlas loader; app.js FRAG calls realWall().
+import { steady } from './net.js';
 
 // blender/facades.py LAYERS, in its order.
 export const LAYER = { histTri: 0, histArc: 1, histShop: 2, histDoor: 3, secession: 4, secBalcony: 5, secShop: 6,
@@ -52,7 +53,7 @@ export const PLASTER = [
 
 // What the map knows of a building's look beyond its year (pipeline/s19_wall_kinds.py), written among its attributes
 // (float 3 is the gid, web/worker.js): KIND 0 a house, 1 plain stone, 2 a church, 3 a palace
-// (a public house: windows on the street, no shops), 4 a shed or a kiosk, plus ten for each type a photograph
+// (a public house: windows on the street, no shops), 4 a shed or a kiosk, 5 and 6 cloth and sheet metal over an open space (web/openings.js), 7 a hall (clad in sheet or panels, no flats), plus ten for each type a photograph
 // shows (10 is STYLES[0]), plus a hundred for each half metre a storey is known to stand high, plus COPPER for a roof
 // the photograph shows green; PAINT the plaster's own colour from that photograph, as 1 + 0xrrggbb, or 0.
 export const KIND_FLOAT = 10, PAINT_FLOAT = 11, COPPER = 10000;
@@ -79,8 +80,11 @@ export function markStoreys(attr, nB, floorsOf, floats = 12) {
   return n;
 }
 // The file as a map from a building to its two floats.
-export function readLooks({ church = [], seen = [], copper = [] }) {
-  const m = new Map(church.map(g => [g, { kind: 2, paint: 0 }]));
+export function readLooks({ church = [], seen = [], copper = [], hall = [] }) {
+  // hall: each building's number as its distance from the one before.
+  let at = 0;
+  const m = new Map(hall.map(d => [at += d, { kind: 7, paint: 0 }]));
+  for (const g of church) m.set(g, { kind: 2, paint: 0 });
   for (const [g, hex, style, kind, storey = 0] of seen) m.set(g, { kind: kind + (style >= 0 ? 10 * (style + 1) : 0) + 100 * Math.round(storey * 2), paint: hex ? 1 + parseInt(hex, 16) : 0 });
   for (const g of copper) { const l = m.get(g) ?? { kind: 0, paint: 0 }; m.set(g, { ...l, kind: l.kind + COPPER }); }
   return m;
@@ -225,7 +229,7 @@ export const WALLS_GLSL = /* glsl */`
   vec3 realWall(float along, float len, float rel, float foot, float top, float gid, float style, vec2 look, vec3 n, vec3 v, float vis, vec2 px) {
     look.x = mod(look.x, ${f(COPPER)});
     float storey = floor(look.x / 100.0) * 0.5, type = mod(look.x, 100.0), kind = mod(type, 10.0);
-    bool palace = kind > 2.5 && kind < 3.5, shed = kind > 3.5;
+    bool palace = kind > 2.5 && kind < 3.5, shed = kind > 3.5 && kind < 4.5, hall = kind > 6.5;
     if (kind > 2.5) kind = 0.0;
     int st = type > 9.5 ? int(type / 10.0) - 1 : int(style + 0.5);
     float seed = h11(gid + 17.0), seed2 = h11(gid * 1.37 + 91.0);
@@ -263,7 +267,7 @@ export const WALLS_GLSL = /* glsl */`
       layer = abs(cell.x - door) < 0.5 && len > 7.0 && opens ? L.w : palace ? L.x : L.z;
     }
     // A return or a garden wall is plaster and nothing else; so is a foot the slope has laid bare, in stone.
-    bool bare = rel < base, blank = len < 1.7 || top < 2.2 || bare || kind > 0.5 || shed;
+    bool bare = rel < base, blank = len < 1.7 || top < 2.2 || bare || kind > 0.5 || shed || hall;
     vec2 gx = vec2(px.x / bw, 0.0), gy = vec2(0.0, px.y / (ground ? g : fh));
     vec3 col = plaster;
     vec4 N = vec4(0.5, 0.5, 0.6667, 0.0);
@@ -346,6 +350,28 @@ export const WALLS_GLSL = /* glsl */`
         vec3 leaf = own1 < 0.18 ? vec3(0.62, 0.61, 0.58) : own1 < 0.38 ? vec3(0.19, 0.10, 0.05) : vec3(0.26, 0.28, 0.29);
         col = mix(col, leaf * (0.80 + 0.20 * smoothstep(0.02, 0.05, abs(fract(up / 0.43) - 0.5))), door);
       }
+    }
+    if (hall && !bare && len > 1.7) {
+      // A hall: a concrete foot, sheet or panels in one colour, a ribbon of glass under the eaves of some, gates along the
+      // longer walls. Which has which is typical: the map knows that it is a hall, not what it is clad in.
+      float up = rel - foot, soft = max(px.x, px.y), bays = max(1.0, floor(len / 6.0 + 0.5)), bay = len / bays, m = (fract(along / bay) - 0.5) * bay, pick = h11(gid + 5.0);
+      if (look.y < 0.5) col = pick < 0.34 ? vec3(0.62, 0.63, 0.63) : pick < 0.52 ? vec3(0.44, 0.46, 0.48) : pick < 0.66 ? vec3(0.58, 0.55, 0.48) : pick < 0.78 ? vec3(0.27, 0.34, 0.42) : pick < 0.90 ? vec3(0.50, 0.47, 0.43) : vec3(0.20, 0.21, 0.23);
+      float close_ = 1.0 - smoothstep(0.05, 0.16, soft);
+      col *= mix(0.94, 0.86 + 0.16 * smoothstep(0.15, 0.55, abs(fract(along / 0.32) - 0.5)), close_);
+      col *= 1.0 - 0.22 * (1.0 - smoothstep(0.035, 0.035 + soft, abs(m) > bay * 0.25 ? bay * 0.5 - abs(m) : abs(m))) * (1.0 - smoothstep(0.1, 0.4, soft));
+      col = mix(col, vec3(0.38, 0.37, 0.35), (1.0 - smoothstep(0.7 - soft, 0.7 + soft, up)));
+      col = mix(col, col * 0.55, (1.0 - smoothstep(0.42 - soft, 0.42 + soft, top - rel)));                            // the flashing along the eaves
+      float high = seed2 < 0.62 ? min(1.5, top * 0.16) : min(3.4, top * 0.34), low = top - 1.1 - high;
+      float band = top > 5.0 && len > 9.0 ? smoothstep(low - soft, low + soft, rel) * (1.0 - smoothstep(low + high - soft, low + high + soft, rel)) : 0.0;
+      float bar = (1.0 - smoothstep(0.05, 0.05 + soft, abs(fract(along / 1.5) - 0.5) * 1.5)) * (1.0 - smoothstep(0.12, 0.5, soft));
+      arch = band * (1.0 - bar);
+      col = mix(col, vec3(0.13, 0.14, 0.15), band * bar);
+      float own = h21(vec2(floor(along / bay), floor(len * 10.0) + mod(gid, 997.0)));
+      float gate = len > 14.0 && own < 0.26 ? (1.0 - smoothstep(2.0 - soft, 2.0 + soft, abs(m))) * (1.0 - smoothstep(min(4.2, top * 0.6) - soft, min(4.2, top * 0.6) + soft, up)) : 0.0;
+      float door = len > 14.0 && own > 0.86 ? (1.0 - smoothstep(1.0 - soft, 1.0 + soft, abs(m))) * (1.0 - smoothstep(2.3 - soft, 2.3 + soft, up)) : 0.0;
+      col = mix(col, mix(vec3(0.55, 0.56, 0.56), vec3(0.17, 0.24, 0.34), step(0.13, own)) * mix(0.92, 0.80 + 0.20 * smoothstep(0.02, 0.05, abs(fract(up / 0.55) - 0.5)), close_), gate);
+      col = mix(col, vec3(0.10, 0.11, 0.12), door);
+      kind = 2.0;                                            // from here on its glass is one large pane, as a church's
     }
     float near = 1.0 - smoothstep(260.0, 520.0, d);
     vec2 nt = (N.xy - 0.5) * 2.0 * near;
@@ -497,7 +523,7 @@ function signs(THREE) {
 export async function loadFacades(THREE, base, uniforms, { size = 512, anisotropy = 4 } = {}) {
   const G = 4, side = size * G;
   const pixels = async name => {
-    const res = await fetch(`${base}${name}`);
+    const res = await steady(`${base}${name}`);
     if (!res.ok) throw new Error(`${name}: ${res.status}`);
     const bmp = await createImageBitmap(await res.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
     const c = typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(side, side)
@@ -543,7 +569,7 @@ export async function loadFacades(THREE, base, uniforms, { size = 512, anisotrop
 export async function loadShops(THREE, base, uniforms, { size = 512, anisotropy = 4 } = {}) {
   const w = size * 3, h = size * SHOPS.length;
   const pixels = async (name, cols) => {
-    const res = await fetch(`${base}${name}`);
+    const res = await steady(`${base}${name}`);
     if (!res.ok) throw new Error(`${name}: ${res.status}`);
     const bmp = await createImageBitmap(await res.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
     const c = typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(size * cols, h) : Object.assign(document.createElement('canvas'), { width: size * cols, height: h });

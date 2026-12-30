@@ -70,7 +70,11 @@ def test_the_shipped_houses_stand_on_the_ground():
     ground = terrain.unpack(gzip.decompress((STREETS / "terrain.bin.gz").read_bytes()))
     old = terrain.unpack(gzip.decompress((DATA / CURRENT["version"] / "terrain.bin.gz").read_bytes()))
     assert ground["grid"] == old["grid"] and ground["levels"].tolist() == old["levels"].tolist()
-    assert (ground["cls"] == old["cls"]).all() and ground["rings"] == old["rings"]      # the water and its shores as they were
+    new = ground["cls"] != old["cls"]           # the water and its shores as they were; past the border more land (s30)
+    assert np.isin(old["cls"][new], (terrain.OUTSIDE, terrain.EDGE)).all() and (ground["cls"][new] == terrain.LAND).all()
+    before = list(terrain.read_rings(old["rings"], old["n_edge"]))
+    kept = [r for r, gone in zip(before, new[old["cls"] == terrain.EDGE], strict=True) if not gone]
+    assert repr(kept) == repr(list(terrain.read_rings(ground["rings"], ground["n_edge"])))
     feet = g.feet(DATA / CURRENT["version"])
     own = np.repeat(np.arange(len(feet)), [len(c) for *_, c in feet])
     at = np.concatenate([c for *_, c in feet])

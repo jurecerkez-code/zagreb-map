@@ -1,6 +1,6 @@
 """St Mark's Church on Gradec for the real look.
 
-    $S/bin/python blender/marko.py --out web/models [--preview DIR]
+    python blender/marko.py --out web/models [--preview DIR]
 
 What is measured: the plan, and how the eaves, ridges and tower stand to one another, come from the city's own 3D model
 (building 89286), which has them as blank blocks. The south side, the choir, the chapel and the tower are modelled by eye
