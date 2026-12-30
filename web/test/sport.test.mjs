@@ -62,7 +62,7 @@ test('they lie on the ground, and only what is near stands', async () => {
     s.step(camera);
     const y = () => s.group.children[0].geometry.attributes.position.getY(100), goals = s.group.getObjectByName('goal');
     assert.equal(y(), 5);
-    assert.ok(goals.visible && goals.geometry.instanceCount > 4 && goals.geometry.instanceCount < 100);
+    assert.ok(goals.visible && goals.geometry.instanceCount > 3 && goals.geometry.instanceCount < 100);
     height = 9; s.step(camera);
     assert.equal(y(), 9, 'the ground rose');
     camera.position.set(3173, 5000, -500); s.step(camera);

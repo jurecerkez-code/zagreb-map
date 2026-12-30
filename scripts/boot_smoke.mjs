@@ -36,6 +36,10 @@ const badData = bad.filter(u => /\/data\//.test(u));
 report(badData.length === 0, 'every fetched data asset answers < 400', badData.slice(0, 5).join(' | '));
 if (bad.length) console.log(`  (${bad.length} non-data or non-critical bad response(s): ${bad.slice(0, 6).join(' | ')})`);
 report(Number.isFinite(count) && count > 100000, 'header counts the city', countText);
+// The loading bar stands before the map until the whole first view is in, and then it must go: nothing under it can be
+// pressed before that.
+const opened = await page.waitForFunction(() => document.getElementById('loading')?.hidden, null, { timeout: 180000, polling: 200 }).then(() => true).catch(() => false);
+report(opened, 'the loading bar goes and the map opens');
 
 // The compass (issue #22, 2026-11-05): a click walks on to the next of the four sides, and a drag of the
 // needle must be able to face anywhere. Both go through real pointer input; document-level capture lets the

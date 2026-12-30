@@ -7,7 +7,7 @@ import { SHADOWMAP_GLSL, REAL_GLSL } from './real.js';
 import { FAR_GROUND_GLSL } from './ortho-clipmap.js';
 
 export const PLAIN = 0, FOOTBALL = 1, BASKETBALL = 2, HANDBALL = 3, TENNIS = 4, VOLLEYBALL = 5, TRACK = 6;
-const NEAR = 700, MOST = 260;                  // metres to the goals that are drawn, and how many of each
+const NEAR = 450, MOST = 260;                  // metres to the goals that are drawn, and how many of each
 
 // Rows of the file: [kind, x dm, z dm, angle mrad, length dm, width dm, r, g, b, lanes].
 export const readRows = doc => doc.rows.map(([kind, x, z, a, l, w, r, g, b, lanes]) => ({ kind, x: x / 10, z: z / 10, c: Math.cos(a / 1000), s: Math.sin(a / 1000), l: l / 10, w: w / 10, rgb: [r, g, b], lanes }));
