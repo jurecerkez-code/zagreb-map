@@ -24,6 +24,9 @@ import { makeFurniture, parseFurniture } from './furniture.js';
 import { makeTrg, onSquare, BAN, WELL, PIT_GLSL } from './trg.js';
 import { makeParks, boxesUnder, FOUNTAINS } from './parks.js';
 import { makeLandmarks, boxesFor } from './landmarks.js';
+import { makeStadium, boxesOf as boxesOfStadium, inside, BOWL } from './stadium.js';
+import { makeSport } from './sport.js';
+import { makeVenues } from './venues.js';
 import { makeCathedral, CATHEDRAL } from './cathedral.js';
 import { makeMarko, MARKO } from './marko.js';
 import { makeColumn, COLUMN } from './maria.js';
@@ -66,8 +69,9 @@ import { poolKerbs } from './pools.js';
 import { shed, sizesOf, valuesOf } from './shed.js';
 import { drawGraded, viewFrom, horizonFrom } from './graded.js';
 import { sightToGround } from './sight.js';
-import { steady } from './net.js';
-import { curtain } from './curtain.js';
+import { ahead, steady } from './net.js';
+import { curtain, shareOf } from './curtain.js';
+import { makeHand } from './hand.js';
 import { comeBack, cameBackTo } from './comeback.js';
 import { holdsPicture, makeQuality, makeStopwatch, REST_MS } from './quality.js';
 import { funicularMesh } from './funicular.js';
@@ -80,7 +84,7 @@ import { reportDialog } from './report-form.js';
 import { yearIssueUrl } from './crowd-year.js';
 import { cornerHtml, cornerParts } from './credits.js';
 import { mountScenePlayer } from './scene-player.js';
-import { makeWeather, initialWeather, weatherHref, frameRate, WEATHER_KEY, NAMES as WEATHER_NAMES, SNOW, WET, SHIMMER,
+import { WEATHER, makeWeather, initialWeather, weatherHref, frameRate, WEATHER_KEY, NAMES as WEATHER_NAMES, SNOW, WET, SHIMMER,
   snowInk } from './weather.js';
 import { mountPostcard } from './postcard.js';
 import { makeRoofYears, roofYearsOnFrom, ROOF_YEARS_KEY } from './roofyears.js';
@@ -97,7 +101,7 @@ import { STYLE_GLSL, WALLS_GLSL, wallUniforms, loadFacades, loadShops, markLooks
 import { makeStartupQueue, buildInfoAllowed } from './startup-load.js';
 import { makeMapUpdateMonitor, makeMapUpdateChip } from './cache-update.js';
 import { loadOrthoData } from './ortho-img.js';
-import { Clipmap, CLIPMAP_GLSL, FAR_GROUND_GLSL, LEVELS as CLIP_LEVELS, SIDE as CLIP_SIDE, TILE_PX, fadeLand, parseIndex, wholeCity } from './ortho-clipmap.js';
+import { Clipmap, CLIPMAP_GLSL, FAR_GROUND_GLSL, LEVELS as CLIP_LEVELS, SIDE as CLIP_SIDE, PER_FRAME, TILE_PX, fadeLand, parseIndex, wholeCity } from './ortho-clipmap.js';
 import { turnedAbout } from './names.js';
 
 // #24: authored sRGB becomes the renderer's working space. Every texture the city photographs (the roof and ground
@@ -114,9 +118,12 @@ const looks = createLooks();
 // Noncritical city work waits for the reveal, with each idle job registered once.
 const afterReveal = makeStartupQueue({
   // Everything the first picture shows, at once: the picture of the city in front of it goes when they are all in.
-  first: ['looksOfReal', 'foto', 'terrain', 'attributes', 'roads', 'trees'],
+  first: ['looksOfReal', 'foto', 'ortho', 'terrain', 'attributes', 'roads', 'trees'],
   // The trams come early: the first thing the page offers is a ride on one. Then the city's edge, which nobody sees yet.
   order: ['trams', 'monuments', 'restPacks', 'facts', 'funicular', 'tour'],
+  // Neither the line nor the processor has anything else to do until the map is open.
+  until: curtain.gone,
+  onFirst: part => { net.layers = part; showProgress(); },
   idle: () => new Promise(resolve => {
     if ('requestIdleCallback' in window) requestIdleCallback(resolve, { timeout: 1500 });
     else setTimeout(resolve, 0);
@@ -184,6 +191,7 @@ function weakLine(on) {
   weak = on;
   line.dataset.weak = on ? (T ? T('ui.weakline') : WEAK[LANG] || WEAK.en) : '';
   document.getElementById('ready').textContent = line.dataset.weak;
+  if (on) curtain.say(line.dataset.weak);
 }
 let failedId = null;   // the message a failed start shows, redrawn by a language switch (applyStaticText)
 // t(text): the English text the pure modules hand over (count.js, unknown.js, howto.js, the switcher), by its id
@@ -369,7 +377,7 @@ let renderer;
 // Smooth edges: on plain screens, and on every phone and tablet, whose chips draw in small tiles and smooth those almost
 // for free. Without it a roof's edge on a phone is a staircase at any sharpness the phone can draw.
 const handheld = matchMedia('(hover: none) and (pointer: coarse)').matches;
-try { renderer = new THREE.WebGLRenderer({ canvas, antialias: devicePixelRatio < 1.5 || handheld }); } catch (e) { await halt(e, 'ui.nowebgl'); }
+try { renderer = new THREE.WebGLRenderer({ canvas, antialias: true }); } catch (e) { await halt(e, 'ui.nowebgl'); }
 // #24: filmic output. The renderer owns the display transform: the neutral curve (Khronos PBR Neutral) at unit
 // exposure. The light model already lands a lit surface on its own albedo, so exposure only has to place the
 // highlight roll-off; the curve leaves the midtones and the shade alone instead of lifting them. The pick pass
@@ -385,19 +393,17 @@ try {
   const info = gl.getExtension('WEBGL_debug_renderer_info');
   gpuName = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : '';
 } catch (_) { /* a redacted name is fine — the ladder starts at full and adapts on evidence */ }
-const gpuLow = /Intel|AMD Radeon\(TM\) Graphics|Mali|Adreno|PowerVR|Apple GPU/i.test(gpuName);
-if (gpuLow) console.info(`[quality] integrated GPU (${gpuName.slice(0, 48)}) — ladder starts one notch down`);
-// How sharp the picture is (web/quality.js): what stands still as sharp as the screen shows it, what moves as sharp as the
-// machine can. It opens where such a machine usually ends up: phones and tablets of Apple's one step under the finest,
-// other handhelds and the fine screens of computers two, a plain screen on an integrated chip one.
+// How sharp the picture is (web/quality.js), the same moving and standing. It opens where such a machine usually ends up:
+// phones and tablets of Apple's one step under the finest, other handhelds and the fine screens of computers two, a plain
+// screen at its own pixels.
 // ?quality=<step> pins it there (0 = the finest) for captures and posters, where a screenshot must not depend on how fast
 // the runner happened to draw the first frame. Without it the picture adapts as before.
 const QUALITY_PIN = PARAMS.has('quality') ? Math.max(0, Number.parseInt(PARAMS.get('quality'), 10) || 0) : null;
 const quality = makeQuality({ renderer, locked: QUALITY_PIN !== null, onLite: () => goLite(),
-  start: QUALITY_PIN ?? (devicePixelRatio >= 1.5 && !(handheld && /Apple/i.test(gpuName)) ? 2 : gpuLow ? 1 : 0) });
+  start: QUALITY_PIN ?? (devicePixelRatio >= 1.5 ? (handheld && /Apple/i.test(gpuName) ? 1 : 2) : 0) });
 const stopwatch = makeStopwatch(renderer.getContext());
-// A device that crawls even at the smallest picture: smaller shadow maps, none for what moves, flat roofs a kilometre away
-// instead of three (quality.lite, where each is decided). What has been drawn stays until it is drawn again.
+// A device that crawls even at the smallest picture: smaller shadow maps, none for what moves (quality.lite, where each is
+// decided). What has been drawn stays until it is drawn again.
 function goLite() { document.documentElement.toggleAttribute('data-lite', quality.lite); arrive(); }
 // A lost context (a GPU reset, a phone short of memory) leaves a blank map. The walls and streets were only on the chip
 // (web/shed.js), so the page opens itself again over the same place (web/comeback.js); where it just did, it says so.
@@ -420,9 +426,22 @@ const camera = new THREE.PerspectiveCamera(35, 1, 5, 60000);
 camera.layers.set(0); camera.layers.enable(1);
 const controls = new MapControls(camera, canvas);
 controls.enableDamping = true;
+// The hand on the map (web/hand.js): the city follows it in the same frame and stands when it lets go.
+const handRay = new THREE.Raycaster();
+let flight = null;             // a flight to a place that was asked for: flyTo below
+const hand = makeHand({ controls, camera, moved: () => invalidate(150), under(px, py) {
+  const box = canvas.getBoundingClientRect();
+  handRay.setFromCamera(new THREE.Vector2((px - box.left) / box.width * 2 - 1, 1 - (py - box.top) / box.height * 2), camera);
+  const { origin: o, direction: d } = handRay.ray, t = d.y < -1e-3 ? (controls.target.y - o.y) / d.y : 1e6;
+  return { x: o.x + d.x * t, z: o.z + d.z * t };
+} });
+const landNow = () => { const f = flight; flight = null; f?.done?.(); };   // the hand takes the map from a flight: what was to follow it follows now
+canvas.addEventListener('pointerdown', e => { landNow(); hand.down(e); });
+for (const e of ['pointerup', 'pointercancel']) canvas.addEventListener(e, ev => hand.up(ev));
+canvas.addEventListener('wheel', landNow, { passive: true });
 // Whether the camera moves: by more than half a point of the screen since the last beat, or a moment ago.
 const cameraWas = { at: new THREE.Vector3(), turn: new THREE.Quaternion() };
-let movedAt = -1e9, sentMoving = false, crawled = 0;
+let movedAt = -1e9, crawled = 0;
 function cameraMoves(now) {
   if (camera.position.distanceTo(cameraWas.at) > 4e-4 * camera.position.distanceTo(controls.target) || 1 - Math.abs(camera.quaternion.dot(cameraWas.turn)) > 2e-8) movedAt = now;
   cameraWas.at.copy(camera.position); cameraWas.turn.copy(camera.quaternion);
@@ -814,7 +833,7 @@ const uniforms = {
   uLast: { value: new THREE.Vector3() },           // the film's last wave: where it starts, and 1 while it runs (web/fall.js)
   uTown: { value: new THREE.Vector4() }, uTownMap: { value: null },   // the film's meadows, where no building stands yet (web/fall.js)
   // the boxes and the ground that the modelled square and churches replace (web/trg.js, web/cathedral.js, web/marko.js)
-  uGone: { value: new THREE.Vector3(-1, -1, -1) }, uGoneToo: { value: new THREE.Vector3(-1, -1, -1) }, uGoneMore: { value: [0, 1].map(() => new THREE.Vector4(-1, -1, -1, -1)) }, uPit: { value: new THREE.Vector3() },
+  uGone: { value: new THREE.Vector3(-1, -1, -1) }, uGoneToo: { value: new THREE.Vector3(-1, -1, -1) }, uGoneMore: { value: [0, 1, 2, 3].map(() => new THREE.Vector4(-1, -1, -1, -1)) }, uPit: { value: new THREE.Vector3() },
   uBlind: { value: 0 },
   uFogColor: { value: col(THEME.sky) },
   // #24: display-space partner to the working colour. syncDisplaySky updates both sky paths.
@@ -966,7 +985,7 @@ const WAVE_GLSL = /* glsl */`
 const VERT = /* glsl */`
   uniform float uReal;
   uniform vec3 uGone, uGoneToo;
-  uniform vec4 uGoneMore[2];
+  uniform vec4 uGoneMore[4];
   in float bld;
   in float wall;         // half-signed length of this vertex's wall in decimetres: -L at its left end, +L at its right
   uniform sampler2D uAttr;
@@ -1047,7 +1066,7 @@ const VERT = /* glsl */`
     bool gone = abs(a.w - uGone.x) < 0.5;
     #ifndef PICK
       gone = gone || abs(a.w - uGone.y) < 0.5 || abs(a.w - uGone.z) < 0.5;       // a click still finds the block a church's model stands for,
-      gone = gone || any(lessThan(min(abs(uGoneMore[0] - a.w), abs(uGoneMore[1] - a.w)), vec4(0.5)));       // and the station's and the hotel's
+      for (int i = 0; i < 4; i++) gone = gone || any(lessThan(abs(uGoneMore[i] - a.w), vec4(0.5)));       // and the station's, the hotel's and the stadium's
     #endif
     gone = gone || any(lessThan(abs(uGoneToo - a.w), vec3(0.5)));
     if (uRoofless > 0.5 && texelFetch(uAttr, tc + ivec2(2, 0), 0).z > 4.5) gone = true;                    // one walks under it, and sees under it
@@ -1788,7 +1807,7 @@ function addTile(m) {
   // Bounds that hold the shader's lift and skirts at the most relief the viewer offers (web/bounds.js): three.js's own
   // would leave a tile on a hill culled at the screen's edge and missed by the pick pass.
   liftBounds(g, m, config.terrain);
-  const born = { value: performance.now() / 1000 };
+  const born = { value: performance.now() / 1000 - (mapRevealed ? 10 : 0) };   // what comes later stands there at once
   const mesh = new THREE.Mesh(g, makeMaterial(tex, false, born));
   mesh.userData = { draw: mesh.material, pick: makeMaterial(tex, true, born), depth: makeDepthMaterial(tex, born), attr: data, nB: m.nB };   // attr, nB: the pick's outline
   mesh.layers.set(1);   // the pick pass renders layer 1 only (#23); the story's faints stay on 0 with everyone else
@@ -1845,17 +1864,42 @@ const packOf = t => packName(typeof t.pack === 'number' ? config.packs[t.pack] :
 // turns up late makes the share smaller, not the bar. And it never says 100 over a page that still waits.
 const revealNames = new Set(config.packs.slice(0, config.revealPacks > 0 && config.revealPacks < config.packs.length
   ? config.revealPacks : config.packs.length).map(packName));
-const net = { files: new Map(), pct: 0 };
+const net = { files: new Map(), pct: 0, far: { got: 0, all: 0, pct: 0 }, layers: 0 };
 function showProgress() {
   let got = 0, all = 0;
   for (const [n, size] of net.files.values()) { got += n; all += Math.max(n, size); }
   net.pct = Math.max(net.pct, Math.min(99, Math.floor(70 * got / Math.max(1, all) + 30 * loaded / revealAt)));
   progressEl.textContent = net.pct;
   document.documentElement.style.setProperty('--came', net.pct / 100);
+  net.far = shareOf({ files: net.files.values(), houses: loaded / revealAt, layers: net.layers });
+  curtain.show(net.far, LANG, weak ? null : T(net.far.got < net.far.all ? 'ui.loading.files' : 'ui.loading.build'));
+}
+const REAL_KEY = 'zagreb-real';
+// The map opens as the city is, unless the visitor last looked at it by year or the address asks for something that
+// only the coloured map shows. ?real=1 and ?real=0 say it outright.
+const COLOURED = ['layer', 'theme', 'photos', 'scene', 'hgtshow'];
+function opensReal() {
+  if (QUERY.has('real')) return QUERY.get('real') !== '0';
+  if (COLOURED.some(k => QUERY.has(k))) return false;
+  try { return localStorage.getItem(REAL_KEY) !== '0'; } catch { return true; }
+}
+// What a visitor who comes nearer will want next: the churches in full, there before they are flown to.
+const nearAhead = () => { if (opensReal() && !navigator.connection?.saveData) ahead(['cathedral-near', 'marko-near', 'maria-near'].map(n => `models/${n}.bin.gz`)); };
+// Everything the first view is made of, on the line at once.
+function sendAhead() {
+  const D = DATA, M = 'models/', real = opensReal(), foto = looks.current === 'foto';
+  const files = [...[...revealNames].map(n => D + n), `${D}attrs.bin.gz`, `${D}water.bin.gz`, `${D}labels.json`, `${D}veg_trees.bin`, `${D}veg_mask.bin.gz`,
+    ...(foto ? [`${D}roof_rgb.bin.gz`, `${D}ground_rgb.bin.gz`] : []),
+    ...(STREETS ? ['terrain.bin.gz', 'roads2.bin.gz', 'lamps.bin.gz', 'trees.bin.gz', 'canopy.bin.gz', ...(real ? ['squares.bin.gz'] : [])].map(n => STREETS + n) : []),
+    ...(real ? ['trg.bin.gz', 'cathedral.bin.gz', 'marko.bin.gz', 'maria.bin.gz', 'parks.bin.gz', 'landmarks.bin.gz', 'wall-kinds.json', 'street-colour.webp', 'street-relief.webp',
+      'shops.webp', 'shops-alpha.webp', 'facade-colour.webp', 'facade-normal.webp', 'facade-mask.webp'].map(n => M + n) : [])];
+  for (const url of files) net.files.set(url, [0, 0]);
+  ahead(files,
+  (url, n, size) => { if (mapRevealed && !curtain.up) return; net.files.set(url, [n, size]); if (n) weakLine(false); showProgress(); });
 }
 async function fetchPacked(name) {
   const waited = !mapRevealed && revealNames.has(name);
-  const r = await steady(DATA + name, undefined, { ...needed, got: waited ? (n, size) => { net.files.set(name, [n, size]); if (n) weakLine(false); showProgress(); } : null });
+  const r = await steady(DATA + name, undefined, { ...needed, got: waited ? (n, size) => { net.files.set(DATA + name, [n, size]); if (n) weakLine(false); showProgress(); } : null });
   if (!r.ok) throw new Error(`${name}: HTTP ${r.status}`);
   return inflate(await r.arrayBuffer());
 }
@@ -1884,13 +1928,21 @@ function liftCurtain(whole) {
   whole.then(async () => {
     await compiled.idle?.();
     if (!curtain.up) return;
-    for (let n = 0; n < 3; n++) { invalidate(400); await new Promise(requestAnimationFrame); }
+    // The first picture asks for the last of it (the squares' paving), and what it asked for comes in before anyone looks.
+    // Two are all that is drawn behind the bar: where the processor draws, each costs seconds.
+    const drawn = async n => { for (peeking = n; peeking > 0;) { invalidate(400); await new Promise(requestAnimationFrame); } };
+    await drawn(1);
+    await Promise.all(alsoFirst);
+    // And the photograph of the ground it stands on, or it would sharpen square by square under the visitor's eyes.
+    for (const from = performance.now(); clipmap?.busy && performance.now() - from < TILES_WAIT_MS;) { stepClipmap(); await new Promise(requestAnimationFrame); }
+    await compiled.idle?.();
+    await drawn(1);
     curtain.lift();
   });
 }
-canvas.addEventListener('pointerdown', () => curtain.lift());
-canvas.addEventListener('wheel', () => curtain.lift(), { passive: true });
-addEventListener('keydown', () => curtain.lift());
+const TILES_WAIT_MS = 10000;
+let peeking = 0;    // so many frames are wanted although the loading picture covers them
+const alsoFirst = [];   // what the first view needs besides the layers of the queue
 // What the wait costs, and what it does not: until the map opens, a lane takes only the reveal packs' tiles, so the
 // periphery's packs are not on the wire before the first frame. The rest of the city starts at the reveal (below).
 const queue = config.tiles.filter(t => revealNames.has(packOf(t)));
@@ -1906,6 +1958,7 @@ function fetchRestPacks() {
   restOpen = true;
   for (const pump of pumpers) pump();     // the lanes stopped at the reveal's edge
 }
+sendAhead();
 fetchPack(packName(config.packs[0]));
 const streetsTold = streetsIn.then(doc => { if (doc) for (const w of pool) w.postMessage({ streets: { open: doc.open, gone: doc.gone, arches: doc.arches } }); });
 for (const w of pool) {
@@ -1927,12 +1980,14 @@ for (const w of pool) {
     if (loaded === config.tiles.length) for (const done of pool) done.terminate();   // each kept its last tile's megabytes
     if (!mapRevealed && loaded >= revealAt && !failedId) {   // a failure stays
       mapRevealed = true;
+      performance.mark('city-in');         // the city itself stands, still behind the loading bar (scripts/load-probe.mjs)
       openedAt = frame;
       invalidate();
       arrive(900);
-      document.getElementById('loading').hidden = true;
+      // Nothing stands in front of the map any more: at once without the bar, else when it goes.
+      curtain.gone.then(() => { if (!failedId) document.getElementById('loading').hidden = true; });
       const rest = afterReveal.release();
-      rest.then(() => { settled = true; });
+      rest.then(() => { settled = true; nearAhead(); districtOf(0); });      // the first card names its district at once
       startMapUpdates();
       document.getElementById('ready').textContent = T('ui.ready');   // the live region's "done" (finding 7)
       foldCreditSoon();
@@ -2261,9 +2316,8 @@ async function loadPhotoColours() {
 // ---------- The orthophoto clipmap (issue #36) ----------
 // The City's orthophoto, made true and cut into tiles by pipeline/s18_zagreb_ortho_tiles.py: fetched and decoded in
 // web/ortho-worker.js, kept round the view in four layers of one texture array by web/ortho-clipmap.js, and laid on
-// roofs (FRAG), the ground (TERRAIN_FRAG) and the streets (roads-layer.js) in place of the mean colours above. The tiles
-// are not in git: scripts/fetch_ortho.py brings them in on a deploy and then names their folder in data/current.json
-// (`ortho: {base}`). A site without them asks for nothing and keeps the mean colours.
+// roofs (FRAG), the ground (TERRAIN_FRAG) and the streets (roads-layer.js) in place of the mean colours above. data/current.json
+// names their folder (`ortho: {base}`, scripts/ortho_on.py). A site without them asks for nothing and keeps the mean colours.
 let clipmap = null, clipTried = false, clipAt = 0;
 const clipWanted = () => looks.current === 'foto' && uniforms.uFoto.value > 0.5;
 async function loadClipmap() {
@@ -2320,7 +2374,8 @@ function stepClipmap() {
   // The finest texel the view can tell: a pixel's width where the camera is nearest the ground it looks at. From a tram
   // the photograph begins only past the drawn street, and lies nearly flat: a metre will do.
   clipmap.update(at.x, at.z, ride ? 1.5 : away * 2 * Math.tan(camera.fov * Math.PI / 360) / Math.max(1, renderer.domElement.height));
-  if (clipmap.step()) {
+  // Where a frame is slow it is the city in it that costs, not the tiles: a few more in each, and fewer frames.
+  if (clipmap.step(curtain.up ? 16 : drawnMs > 60 ? 8 : PER_FRAME)) {
     const gl = renderer.getContext();
     renderer.state.bindTexture(gl.TEXTURE_2D_ARRAY, renderer.properties.get(clipmap.tex).__webglTexture);
     gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
@@ -2533,11 +2588,13 @@ function updateLods() {
     const lod = d > LOD_FAR * (u.lod === 1 ? 0.9 : 1.1) ? 1 : lodNear(u, mesh.geometry) ? 2 : 0;
     if (lod !== u.lod) { u.lod = lod; mesh.geometry = u.geos[lod]; }
   }
-  // Issue #32: past 3 km a pitched roof is below a pixel; the flat v1 roof is the cheaper index list.
+  // Issue #32: past 3 km a pitched roof is below a pixel; the flat v1 roof is the cheaper index list. Where the processor
+  // draws, it is taken from 1.1 km on.
+  const pitched = quality.bare ? 1100 : 3000;
   for (const mesh of meshes) {
     const flat = mesh.userData.flat;
     if (!flat) continue;
-    const far = camera.position.distanceTo(mesh.userData.centre) > (quality.lite ? 1100 : 3000);
+    const far = camera.position.distanceTo(mesh.userData.centre) > pitched;
     if (mesh.visible === far) houseMoved(mesh.position);
     mesh.visible = !far;
     flat.visible = far;
@@ -2581,7 +2638,8 @@ function followGround(dist, dt) {
     camera.lookAt(t);
   }
   const near = ride ? (ride.inside && !PLACES[ride.place]?.out ? 0.09 : 0.6) : THREE.MathUtils.clamp(dist * 0.02, 2, 400);
-  const far = ride ? 6500 : terrainState === 'ready' ? Math.max(4000, dist * 4.5) : 60000;
+  // As far as the clear day's haze (web/weather.js) reaches: what the plane cuts has paled before.
+  const far = ride ? 20000 : terrainState === 'ready' ? THREE.MathUtils.clamp(dist * WEATHER.none.fog[1], 26000, 60000) : 60000;
   if (Math.abs(near - camera.near) > 0.1 * camera.near || Math.abs(far - camera.far) > 0.1 * camera.far) {
     camera.near = near;
     camera.far = far;
@@ -2692,7 +2750,7 @@ function shardCache(dir, pick) {
 }
 const cardOf = shardCache('cards', (d, gid) => d?.[gid]);
 // Each building's stadsdel: districts.bin.gz, one byte per gid naming config.districts (0: none), fetched
-// with the first card or the first poster and kept. A failed fetch is asked again by the next card or poster frame
+// once the map stands (half a kilobyte), or with a card or a poster before that, and kept. A failed fetch is asked again by the next card or poster frame
 // once DISTRICT_RETRY_MS have passed: the Poster's preview asks on every frame, so without the wait a file the server
 // fails would be fetched again once a frame for as long as the preview shows.
 const DISTRICT_RETRY_MS = 15_000;
@@ -3153,7 +3211,6 @@ canvas.addEventListener('pointerleave', () => {
 });
 
 // ---------- Flying to a building ----------
-let flight = null;
 function flyTo(x, z, done, distance = 520, up = 0) {
   if (ride) endRide();   // the ride has the camera: a flight to a place takes it back first
   const dir = camera.position.clone().sub(controls.target).normalize();
@@ -3169,7 +3226,7 @@ function flyTo(x, z, done, distance = 520, up = 0) {
     done?.();
     return;
   }
-  flight = { t0: performance.now(), dur: 1400, fromT: controls.target.clone(), toT: target,
+  flight = { t0: performance.now(), dur: 750, fromT: controls.target.clone(), toT: target,
     fromP: camera.position.clone(), toP, done };
 }
 
@@ -4582,10 +4639,7 @@ const faceNorth = north.snap;
 function zoomBy(k) {
   if (ride) return;   // the ride keeps its own distance behind the tram
   flight = null;
-  const off = camera.position.clone().sub(controls.target);
-  off.setLength(THREE.MathUtils.clamp(off.length() * k, controls.minDistance, controls.maxDistance));
-  camera.position.copy(controls.target).add(off);
-  controls.update();
+  hand.zoomTo(k);
 }
 addEventListener('keydown', e => {
   if (e.ctrlKey || e.metaKey || e.altKey || typingIn(e.target)) return;
@@ -5180,17 +5234,8 @@ scene.add(sky.mesh);
 // ---------- The real look (web/real.js) ----------
 // Plaster, stone and glass under the light over Zagreb now, or the colours of the periods: uReal dissolves between the
 // two. The facades' atlas (200 KB) is fetched the first time it is asked for.
-const REAL_KEY = 'zagreb-real';
 let realWant = 0, facadesAsked = false, marko = null, dolac = null, cafes = null, trg = null, parks = null, landmarks = null, banBox = -1, cathedral = null, column = null, churchBox = -1;
 const realOn = () => realWant === 1;
-// The map opens as the city is, unless the visitor last looked at it by year or the address asks for something that
-// only the coloured map shows. ?real=1 and ?real=0 say it outright.
-const COLOURED = ['layer', 'theme', 'photos', 'scene', 'hgtshow'];
-function opensReal() {
-  if (QUERY.has('real')) return QUERY.get('real') !== '0';
-  if (COLOURED.some(k => QUERY.has(k))) return false;
-  try { return localStorage.getItem(REAL_KEY) !== '0'; } catch { return true; }
-}
 // Ban Jelačić Square's own models (web/trg.js) in place of the city model's box and the small figures. Only the piece of
 // ground with the spring in it gets the shader that opens: a discard would cost the rest its early depth test.
 async function loadTrg() {
@@ -5270,6 +5315,26 @@ function loadLandmarks() {
   landmarks = makeLandmarks({ THREE, uniforms, surfaceAt, invalidate: () => arrive(300),
     ready: async g => { g.traverse(m => m.layers.enable(SOLID_LAYER)); await compiled(g, 'both'); } });
   scene.add(landmarks.group);
+  alsoFirst.push(landmarks.load().catch(optional('The station and the hotel')));
+}
+// The stadium Maksimir (web/stadium.js) and every pitch, court and track of the city (web/sport.js).
+let stadium = null, stadiumBoxes = null, sport = null, venues = null;
+function loadStadium() {
+  stadium = makeStadium({ THREE, uniforms, surfaceAt, invalidate: () => arrive(300),
+    ready: async g => { g.traverse(m => m.layers.enable(SOLID_LAYER)); await compiled(g, 'both'); } });
+  scene.add(stadium.group);
+  // And the great buildings the city's model leaves out (web/venues.js).
+  venues = makeVenues({ THREE, uniforms, surfaceAt, invalidate: () => arrive(300),
+    ready: async g => { g.traverse(m => m.layers.enable(SOLID_LAYER)); await compiled(g, 'both'); } });
+  scene.add(venues.group);
+}
+const bareOf = () => (x, z) => sport.on(x, z) || inside(BOWL, x, z);
+async function loadSport() {
+  sport = await makeSport({ THREE, uniforms, surfaceAt });
+  await compiled(sport.group, 'both');
+  scene.add(sport.group);
+  veg?.bare(bareOf());
+  arrive(300);
 }
 let landmarkBoxes = null;
 const boxesOfLandmarks = () => (landmarkBoxes ??= attrs ? boxesFor(attrs, config.stats.buildings, config.attrStride) : null);
@@ -5301,7 +5366,7 @@ function setReal(on, { remember = true, now = false } = {}) {
       dolac = makeDolac({ THREE, uniforms }); compiled(dolac.mesh, 'both').then(() => { scene.add(dolac.mesh); arrive(300); });
       if (STREETS) { cafes = makeCafes({ THREE, uniforms, surfaceAt, tables: cafeTables }); compiled(cafes.mesh, 'both').then(() => { scene.add(cafes.mesh); arrive(300); }); }
     }).catch(optional('The looks')),
-    loadTrg().catch(optional('The square')), loadCathedral().catch(optional('The cathedral')), loadMarko().catch(optional('St Mark’s')), loadColumn().catch(optional('The column')), loadParks().catch(optional('The parks')), loadLandmarks()]));
+    loadTrg().catch(optional('The square')), loadCathedral().catch(optional('The cathedral')), loadMarko().catch(optional('St Mark’s')), loadColumn().catch(optional('The column')), loadParks().catch(optional('The parks')), loadLandmarks(), loadStadium(), loadSport().catch(optional('The pitches'))]));
   }
   if (now || calm.matches) uniforms.uReal.value = realWant;
   document.body.classList.toggle('real', realOn());
@@ -5367,7 +5432,7 @@ function layCarpet() {
   carpet ??= makeCarpet({ THREE, renderer, uniforms, ways: roads.ways, pts: roads.points, size: phone.matches ? 1024 : 2048 });
   if (STREETS && !squaresAsked) {
     squaresAsked = true;
-    fetchGz(`${STREETS}squares.bin.gz`).then(b => { carpet.pave(parseSquares(b)); arrive(300); }).catch(optional('The squares'));
+    alsoFirst.push(fetchGz(`${STREETS}squares.bin.gz`).then(b => { carpet.pave(parseSquares(b)); arrive(300); }).catch(optional('The squares')));
   }
   const at = ride ? camera.position : controls.target;
   carpet.update(at.x, at.z, ride ? 130 : THREE.MathUtils.clamp(dist * 1.15, 130, 1400));
@@ -5415,8 +5480,9 @@ function castShadows() {
   const falls = playing || uniforms.uLast.value.z > 0.5, quick = falls && uniforms.uReal.value > 0.5 && frameRate(frameMs) > 40;
   // While the city loads, once in a while is by the machine's own clock: where a frame takes a second, two in a second
   // would be every one.
+  // A map that is only moved keeps its shadows: they are drawn again where the view leaves them (web/real.js).
   const at = performance.now(), loads = !settled || loaded < config.tiles.length;
-  if (falls || at < dirtyUntil) { if (at - mapsTick >= Math.max(falls ? 700 : 500, loads ? 6 * drawnMs : 0)) mapsTick = at; } else mapsTick = 0;
+  if (falls || loads || at < arrivedUntil) { if (at - mapsTick >= Math.max(falls ? 700 : 500, loads ? 6 * drawnMs : 0)) mapsTick = at; } else mapsTick = 0;
   const settle = mapsTick;
   const key = `${housesMoved},${uniforms.uYear.value | 0},${uniforms.uForce.value},${uniforms.uGone.value.toArray()},${uniforms.uGoneToo.value.toArray()},${uniforms.uGoneMore.value.map(v => v.toArray())},${uniforms.uMode.value},${uRelief.value},${uniforms.uMask.value.join('')},${veg ? 1 : 0},${settle && !ride ? settle : 's'}`;
   const lit = roads?.lampsAt(uniforms.uReal.value > 0.5, dist);
@@ -5486,7 +5552,7 @@ async function loadTrees() {
       single: STREETS ? fetchGz(`${STREETS}canopy.bin.gz`).catch(e => (optional('The crowns of the picture')(e), null)) : null,
       on: new URLSearchParams(location.search).get('veg') !== '0' });
     performance.measure('veg', 'veg-start');
-    veg = v; paveSquare();
+    veg = v; paveSquare(); if (sport) veg.bare(bareOf());
     v.retheme(looks.current);
     // #33: the trees are the season the visitor arrives in, unless ?month= says otherwise, and the wind stills itself
     // under reduced motion or ?wind=0 (a map that never draws must never move).
@@ -5591,7 +5657,7 @@ function scheduleDeferredLayers() {
   const back = cameBackTo();
   if (back) {
     opening.stop();
-    curtain.lift();
+    curtain.plain();
     controls.target.fromArray(back.to);
     camera.position.fromArray(back.at);
     controls.update();
@@ -5692,6 +5758,9 @@ function drawScene() {
   parks?.step(camera, boxesOfParks());
   if (plainKerbs) plainKerbs.visible = !(parks?.on && uniforms.uYear.value >= FOUNTAINS[0].from);
   landmarks?.step(camera, boxesOfLandmarks());
+  stadium?.step(camera, stadiumBoxes ??= attrs ? boxesOfStadium(attrs, config.stats.buildings, config.attrStride) : null, !quality.lite);
+  sport?.step(camera);
+  venues?.step(camera);
   cathedral?.step(camera, boxOfChurch(), clockTime(), !quality.lite);
   marko?.step(camera, attrs ? MARKO.gid : -1, clockTime(), !quality.lite);
   column?.step(camera, renderer.domElement.clientHeight / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))), !quality.lite);
@@ -5717,7 +5786,7 @@ renderer.setAnimationLoop(now => {
     // long run of frames of half a second each counts, or a short one of two seconds each.
     const calmNow = settled && loaded === config.tiles.length;
     crawled = took > 440 ? crawled + (took > 2000 ? 4 : 1) : 0;
-    if (mapRevealed && (calmNow || crawled > 8) && took < 12000 && document.visibilityState === 'visible') quality.cost(took, now, sentMoving);
+    if (mapRevealed && (calmNow || crawled > 8) && took < 12000 && document.visibilityState === 'visible') quality.cost(took, now);
   }
   lastFrameAt = now;
 
@@ -5728,10 +5797,8 @@ renderer.setAnimationLoop(now => {
   uniforms.uNow.value = now / 1000;
   uniforms.uMask.value = maskTarget;
   stepUnknown(dt);
-  // The glide after a drag lasts as long on any screen: the controls count beats, and there are half as many on a phone that
-  // saves its battery and one or two a second on the slowest machine.
-  controls.dampingFactor = 1 - 0.95 ** Math.min(30, Math.max(0.25, dt * 60));
-  if (!ride) controls.update();   // a ride (stepRide) sets the camera itself; the controls would pull it back
+  if (ride || flight || playing) hand.stop();
+  if (!ride) { hand.step(dt * 1000); controls.update(); }   // a ride (stepRide) sets the camera itself; the controls would pull it back
   north.draw(controls.getAzimuthalAngle());
   const dist = camera.position.distanceTo(controls.target);
   followGround(dist, dt);
@@ -5763,7 +5830,7 @@ renderer.setAnimationLoop(now => {
     }
   }
 
-  if (holdsPicture({ opened: mapRevealed ? frame - openedAt : -1, houses: meshes.length, ready: housesReady, cost: drawnMs })) return;
+  if (holdsPicture({ opened: mapRevealed ? frame - openedAt : -1, houses: meshes.length, ready: housesReady, cost: drawnMs, covered: curtain.up && peeking <= 0 })) return;
 
   // The rate decision (#23): how often what is drawn actually changes.
   const moving = cameraMoves(now) || playing || !!ride;
@@ -5794,8 +5861,9 @@ renderer.setAnimationLoop(now => {
   drew = true;
   drewAt = now;
   due++;
+  if (peeking > 0) peeking--;
   const last = tier === Infinity;   // the map comes to rest with this frame: what is stepped only now and then is stepped now
-  quality.frame(now, { moving, free: moving && tier === 0 && !loading, still: last });
+  quality.frame(now, { moving, free: moving && tier === 0 && !loading });
   const dueDt = lastDueAt ? (now - lastDueAt) / 1000 : dt;   // the dt a due-frame step actually spans
   lastDueAt = now;
 
@@ -5845,7 +5913,7 @@ renderer.setAnimationLoop(now => {
   }
   stepFilm(now);
   if (postcard.on) { sky.step(camera, uniforms.uNight.value > 0.5, renderer.toneMappingExposure); layCarpet(); drawShot(); } else drawScene();
-  if (stopwatch.sent(now)) sentMoving = moving;
+  stopwatch.sent(now);
   // The poster's copy of the frame is as large as the screen's buffer: let go once the Poster is not on screen.
   if (!postcard.on || postcard.filter !== 'poster') posterPass.release();
   // Deferred loading is scheduled once, behind the reveal, by scheduleDeferredLayers.
@@ -5902,7 +5970,7 @@ window.__dbg = { get settled() { return settled; }, valuesOf,
   get timelineLabels() { return placedLabels; }, get pinned() { return pinnedGid; }, districtOf,
   get forced() { return forcedGid; }, force, scene, highlight: () => highlight.state(),
   get weather() { return weather.state(); }, pauseEffects: on => weather.pause(on), skyNow, postcard,
-  quality: () => ({ step: quality.step, rest: quality.rest, steps: quality.steps, lite: quality.lite, pixelRatio: renderer.getPixelRatio(), pinned: QUALITY_PIN }),
+  quality: () => ({ step: quality.step, steps: quality.steps, lite: quality.lite, pixelRatio: renderer.getPixelRatio(), pinned: QUALITY_PIN }),
   posterPass: () => posterPass.state(), placeNow, roofYears, setRoofYears,
   invalidate,   // #23: scripts (perf, shots, the sleeper) draw a frame or more on drawless idle
   drawScene,    // the loop's own draw, for a capture: the sky dome step and the render cannot be split

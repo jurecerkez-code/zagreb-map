@@ -15,10 +15,27 @@ function pause(ms, signal) {
   });
 }
 
+// What the opening map is about to ask for, sent for at once and side by side: file by file, each layer waited for the one
+// before it to come down, unpack and be drawn. The first steady() for such an address gets the answer that is on its way.
+// got(url, bytes, all) says how far each is.
+const sent = new Map();
+export function ahead(urls, got = () => {}) {
+  for (const url of urls) {
+    if (sent.has(url)) continue;
+    const answer = steady(url, undefined, { got: (n, all) => got(url, n, all) });
+    answer.catch(() => {});                                 // whoever needs it asks again, and is told
+    sent.set(url, answer);
+  }
+}
+
 // As fetch(url, init), with the body already in. tries: how often, Infinity for a file the map cannot do without.
 // got(bytes, all): how far this try is (all: 0 when the server does not say). missed(n, error): try number n broke.
 export async function steady(url, init = undefined, { tries = 6, rests = RESTS, rest = pause, got = null, missed = null } = {}) {
-  const signal = init?.signal;
+  const signal = init?.signal, early = !init?.cache && sent.get(url);
+  if (early) {
+    sent.delete(url);
+    try { const answer = await early; if (answer.ok) return answer; } catch { /* once more, the ordinary way */ }
+  }
   for (let n = 1; ; n++) {
     try {
       const response = await fetch(url, init);

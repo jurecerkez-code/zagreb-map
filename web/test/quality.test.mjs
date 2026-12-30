@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { holdsPicture, ladder, median, refreshOf, verdict, makeQuality, crawlStep, makeStopwatch, CRAWL_MS, REST_MS, RETRY_MS, STEPS } from '../quality.js';
+import { HOPELESS_MS, BARE, holdsPicture, ladder, median, refreshOf, verdict, makeQuality, crawlStep, makeStopwatch, CRAWL_MS, REST_MS, RETRY_MS, STEPS } from '../quality.js';
 
 // A device and the page's loop over it (web/app.js), without the page: the screen beats every `hz`; a frame takes `base` ms
 // plus `perMpx` for every million pixels, and is on screen at the first beat after that. `scene(t)` says what the visitor
@@ -29,15 +29,16 @@ function drive({ dpr, hz, points = 390 * 664, base = 4, perMpx = 5, start = 1, q
     pending ??= { from: now, done: now + cost, moving };
     seen.push({ t: now, ratio: ratio || q.ratio, moving, tier });
   }
+  const changes = seen.filter((f, i) => i && f.ratio !== seen[i - 1].ratio).length;
   const of = (from, moving) => seen.filter(f => f.t > from * 1000 && f.moving === moving).map(f => f.ratio);
-  return { q, seen, said, plain, of };
+  return { q, seen, said, plain, of, changes };
 }
 const dragging = t => t % 6000 < 2500;                             // drags for two and a half seconds of every six
 
-test('the steps: at most two pixels a point, never under one on a fine screen, never under 0.6 on a plain one', () => {
+test('the steps: at most two pixels a point, never under one on a fine screen, never under three quarters on a plain one', () => {
   assert.deepEqual(ladder(3), [2, 1.75, 1.5, 1.25, 1]);
   assert.deepEqual(ladder(2), ladder(3));
-  assert.deepEqual(ladder(1), [1, 0.875, 0.75, 0.625]);
+  assert.deepEqual(ladder(1), [1, 0.875, 0.75]);
   assert.ok(ladder(1.5).at(-1) >= 1 && ladder(1.5)[0] === 1.5);
   assert.deepEqual(ladder(undefined), ladder(1));
 });
@@ -63,8 +64,8 @@ test('the verdict: slow is slow on any screen, and a device that keeps up with i
 test('an iPhone that saves its battery shows a sharp city, at rest, with trams in view and while it is dragged', () => {
   for (const tier of [33, 50, Infinity]) {
     const { q, of, said } = drive({ dpr: 3, hz: 30, base: 10, perMpx: 9 }, 90, t => ({ moving: dragging(t), tier }));
-    assert.ok(of(0, false).every(r => r === 2), `at rest, every ${tier} ms`);
-    assert.ok(of(0, true).every(r => r >= 1.75), `dragged: ${Math.min(...of(0, true))}`);
+    for (const moving of [false, true]) assert.ok(of(0, moving).every(r => r >= 1.75), `${Math.min(...of(0, moving))}, every ${tier} ms`);
+    assert.ok(of(20, false).every(r => r === 2) && of(20, true).every(r => r === 2));
     assert.equal(q.step, 0);
     assert.equal(q.lite, false);
     assert.ok(said.length <= 2, said.join('; '));
@@ -75,15 +76,23 @@ test('frames the page itself holds back say nothing about the device', () => {
   const { q, said } = drive({ dpr: 2, hz: 60, base: 5, perMpx: 2, start: 2 }, 60, () => ({ tier: 50 }));
   assert.equal(q.step, 2);
   assert.deepEqual(said, []);
-  assert.equal(q.ratio, 2, 'and what stands still is as sharp as it gets');
+  assert.equal(q.ratio, 1.5);
 });
 
-test('a phone short of pixels: coarser while it moves, sharp when it stands, and it does not hunt up and down', () => {
-  const { q, of, said } = drive({ dpr: 3, hz: 60, base: 8, perMpx: 42 }, 240, t => ({ moving: dragging(t) }));
-  assert.ok(of(20, false).every(r => r === 2));
-  assert.ok(Math.min(...of(20, true)) >= 1, 'never so coarse that the points show');
-  assert.ok(q.step >= 1);
-  assert.ok(said.length <= 14, `${said.length} changes in four minutes`);
+// The report of 2026-12-30: every time the mouse moved or the wheel turned, the picture fell apart and came back.
+test('the picture is as sharp while the map moves as while it stands, on a quick machine and on a slow one', () => {
+  for (const d of [{ dpr: 1, start: 0, points: 1440 * 900, perMpx: 4 }, { dpr: 2, start: 2, points: 1440 * 900, perMpx: 9 }, { dpr: 3, start: 1, perMpx: 42 }, { dpr: 1, start: 0, points: 1920 * 1080, perMpx: 28 }]) {
+    const { seen, changes, said } = drive({ hz: 60, base: 6, ...d }, 240, t => ({ moving: dragging(t), tier: 33 }));
+    const late = seen.filter(f => f.t > 30000);
+    assert.ok(changes <= 6, `${changes} changes in four minutes at ${d.dpr}: ${said.join('; ')}`);
+    assert.ok(Math.min(...late.map(f => f.ratio)) >= (d.dpr > 1 ? 1 : 0.75));
+    for (let i = 1; i < late.length; i++) if (late[i].moving !== late[i - 1].moving) assert.ok(late[i].ratio === late[i - 1].ratio || changes < 6);
+  }
+});
+
+test('a machine with plain points draws less before it draws coarser', () => {
+  const { q, plain } = drive({ dpr: 1, hz: 60, points: 1440 * 900, base: q => (q.lite ? 14 : 50), perMpx: 4, start: 0 }, 60, t => ({ moving: dragging(t) }));
+  assert.deepEqual([q.step, q.lite, plain], [0, true, [true]]);
 });
 
 test('a phone whose trouble is not the pixels keeps them, and draws less instead', () => {
@@ -99,12 +108,11 @@ test('a quick computer climbs to the finest, one step at a time', () => {
   assert.equal(said.length, 2);
 });
 
-test('people in a still picture: when it is too much, the picture gives way by two steps and no more, and comes back', () => {
+test('a still picture that is too much for a while gives way, and comes back', () => {
   let heavy = true;
-  const { q, of } = drive({ dpr: 2, hz: 60, points: 1440 * 900, base: () => (heavy ? 80 : 6), perMpx: 6, start: 2 }, 60, t => { heavy = t < 15000; return { tier: 33 }; });
-  assert.equal(Math.min(...of(0, false)), 1.5);
-  assert.equal(q.rest, 0);
-  assert.equal(q.lite, false);
+  const { q, of } = drive({ dpr: 2, hz: 60, points: 1440 * 900, base: () => (heavy ? 170 : 6), perMpx: 6, start: 2 }, 60, t => { heavy = t < 15000; return { tier: 33 }; });
+  assert.ok(Math.min(...of(0, false)) >= 1);
+  assert.equal(q.step, 2);
 });
 
 test('a machine that crawls is judged by three frames, further down the slower, then drawn the plain way', () => {
@@ -125,7 +133,7 @@ test('a crawl that passes (a phone learning its shaders) is forgotten', () => {
   assert.deepEqual([q.step, q.lite, plain], [0, false, [true, false]]);
   assert.ok(of(6, true).every(r => r >= 1.75), 'within two seconds');
   const still = drive({ dpr: 3, hz: 30, base: () => base, perMpx: 9 }, 30, t => { base = t < 6000 ? 700 : 10; return { tier: 33 }; });
-  assert.ok(still.of(20, false).every(r => r === 2), 'and where nobody moves the map as well');
+  assert.ok(still.of(20, false).every(r => r === 1.75), 'and where nobody moves the map as well');
 });
 
 test('a scale the address asks for stays', () => {
@@ -162,4 +170,20 @@ test('while the page opens, the picture waits where it would cost the visitor ti
   assert.equal(at({ ready: false }), true, 'nobody waits on the driver');
   assert.equal(at({ opened: 0, cost: 200 }), true, 'the page first');
   assert.equal(at({ opened: 3, cost: 200, ready: false }), false, 'then the city, whatever it costs');
+  assert.equal(at({ opened: 9, cost: 900, covered: true }), true, 'but not behind the loading picture, unless a frame is asked for');
+  assert.equal(at({ opened: 9, cost: 16, covered: true }), true, 'nor on a quick machine: nobody sees it');
+});
+
+test('where the processor draws, the coarsest plain picture gives a third more, and gets it back with the speed', () => {
+  const set = [], q = makeQuality({ renderer: { setPixelRatio: r => set.push(r) }, dpr: 1, say() {} });
+  const run = (ms, n, from) => { for (let i = 0; i < n; i++) { q.cost(ms, from + i * ms); q.frame(from + i * ms, { moving: true }); } };
+  run(HOPELESS_MS + 100, 3, 0);
+  assert.equal(q.ratio, 0.75); assert.ok(q.lite, 'first the coarsest step, drawn the plain way');
+  run(HOPELESS_MS + 100, 3, 10000);
+  assert.ok(Math.abs(q.ratio - 0.75 * BARE) < 0.002, 'still half a second a frame');
+  run(16, 200, 60000);
+  assert.ok(q.ratio >= 0.75 && !q.lite, `${q.ratio}`);
+  const fine = makeQuality({ renderer: { setPixelRatio() {} }, dpr: 1, say() {} });
+  for (let i = 0; i < 40; i++) { fine.cost(HOPELESS_MS - 100, i * 340); fine.frame(i * 340, { moving: true }); }
+  assert.equal(fine.ratio, 0.75, 'a slow graphics chip keeps its three quarters');
 });

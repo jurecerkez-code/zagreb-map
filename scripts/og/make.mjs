@@ -2,7 +2,7 @@
 // the ground and roofs, low sun, the title in the page's own letters.
 //   python3 scripts/serve.py 8646
 //   [CHROME=path] node scripts/og/make.mjs [http://127.0.0.1:8646/] [--out web/og.jpg] [--view azimuth,elevation,span,x,z]
-// The photograph's tiles have to be in web/data/ortho (scripts/fetch_ortho.py --local).
+// The photograph's tiles have to be in web/data/ortho (pipeline s18).
 import { fileURLToPath } from 'node:url';
 import { writeFileSync } from 'node:fs';
 import { chromium } from 'playwright';

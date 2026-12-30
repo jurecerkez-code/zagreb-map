@@ -215,6 +215,8 @@
   "ui.failed": "Podatke grada nije bilo moguće učitati. Osvježite stranicu i pokušajte ponovno.",
   "ui.weakline": "Veza je slaba. Pokušavam dalje…",
   "ui.ready": "Karta je spremna.",
+  "ui.loading.files": "Skidam grad",
+  "ui.loading.build": "Slažem grad",
   "ui.contextlost": "Karta se prestala iscrtavati (grafička kartica se ponovno pokrenula). Osvježite stranicu da se ponovno iscrta.",
   "ui.nowebgl": "Karta zahtijeva WebGL, koji je isključen ili ga nema u ovom pregledniku.",
   "ui.ride.tt": "PO VOZNOM REDU",

@@ -76,6 +76,21 @@ test('the layers of the first picture start together at the reveal, the rest one
   assert.deepEqual(events.slice(3), ['idle', 'trams', 'idle', 'facts']);
 });
 
+test('what the visitor does not see yet waits until the map is open, not only until its layers are in', async () => {
+  const events = [];
+  let open;
+  const queue = makeStartupQueue({ idle: () => {}, first: ['terrain'], until: new Promise(resolve => { open = resolve; }) });
+  queue.add('trams', () => { events.push('trams'); });
+  queue.add('terrain', () => { events.push('terrain'); });
+  const all = queue.release();
+  await queue.firstIn;
+  await new Promise(resolve => setTimeout(resolve, 5));
+  assert.deepEqual(events, ['terrain']);
+  open();
+  await all;
+  assert.deepEqual(events, ['terrain', 'trams']);
+  assert.match(fs.readFileSync(new URL('../app.js', import.meta.url), 'utf8'), /until: curtain\.gone,/);
+});
 test('app wires attributes directly after terrain, and source workers are deployable beside a bundle', () => {
   const app = fs.readFileSync(new URL('../app.js', import.meta.url), 'utf8');
   const terrain = app.indexOf("afterReveal.add('terrain'");

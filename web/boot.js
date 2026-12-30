@@ -17,20 +17,30 @@ addEventListener('error', e => {
     ? 'Podaci o gradu nisu se mogli učitati. Ponovno učitajte stranicu.'
     : 'Could not load the city data. Reload the page to try again.';
 }, true);
-// The picture in front of the map while it is built (web/curtain.js takes it away): what the visitor is about to see, there
-// at once. Only where the map opens on its own first view; an address that asks for a place, a year or a card shows that.
+// What stands in front of the page while the city is fetched and put together (web/curtain.js takes it away): a bar that says
+// how far it is, over a picture of the first view. Nobody watches a city being unpacked. An address that asks for a place, a
+// year or a card shows no picture, since that is not what it opens on. ?opening=0 (captures, probes) and a browser told so (playwright.config.mjs) have none of it.
 (() => {
-  if (location.hash || location.search.replace(/^\?(lang=\w+)?$/, '')) return;
-  try { if (localStorage.getItem('zagreb-real') === '0') return; } catch { /* no storage: the map opens as it is */ }
-  const box = document.createElement('div'), img = new Image();
+  const asked = new URLSearchParams(location.search);
+  if (asked.get('opening') === '0') return;
+  try { if (localStorage.getItem('zagreb-opening') === '0') return; } catch { /* no storage: nobody told it */ }
+  const hr = croatian(), box = document.createElement('div');
   box.id = 'curtain';
   box.className = 'curtain';
-  box.setAttribute('aria-hidden', 'true');
-  img.alt = '';
-  img.fetchPriority = 'high';
-  img.src = innerHeight > innerWidth ? 'curtain/upright.webp' : 'curtain/wide.webp';
-  box.append(img);
-  document.querySelector('main').append(box);
+  box.innerHTML = `<div class="curtain-in"><p class="curtain-name">Zagreb</p><div class="curtain-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i></i></div>
+    <p class="curtain-line"><span class="curtain-what">${hr ? 'Učitavam grad' : 'Loading the city'}</span><span class="curtain-far"></span></p></div>`;
+  box.querySelector('.curtain-bar').setAttribute('aria-label', hr ? 'Učitavanje grada' : 'Loading the city');
+  asked.delete('lang');
+  let plain = location.hash || [...asked].length;
+  try { plain ||= localStorage.getItem('zagreb-real') === '0'; } catch { /* no storage: the map opens as it is */ }
+  if (!plain) {
+    const img = new Image();
+    img.alt = '';
+    img.fetchPriority = 'high';
+    img.src = innerHeight > innerWidth ? 'curtain/upright.webp' : 'curtain/wide.webp';
+    box.prepend(img);
+  }
+  document.body.append(box);
 })();
 // Croatian before English, following the same query and saved choice as the app. Storage and browser language
 // lists are advisory: an explicit ?lang= wins, then the saved choice, then a compatible browser language.

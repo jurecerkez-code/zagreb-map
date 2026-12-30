@@ -20,8 +20,9 @@ export default defineConfig({
   use: { baseURL: `http://127.0.0.1:${PORT}/`, locale: 'en-US', trace: 'retain-on-failure',
     // The page opens in its real look, where the legend, the count and the timeline are put away. These specs are about
     // those, so they open "By year", as a visitor who chose it last does; e2e/home.spec.mjs and e2e/ride.spec.mjs
-    // clear this and open the page as a new visitor sees it.
-    storageState: { cookies: [], origins: [{ origin: `http://127.0.0.1:${PORT}`, localStorage: [{ name: 'zagreb-real', value: '0' }] }] } },
+    // clear this and open the page as a new visitor sees it, behind its loading bar.
+    storageState: { cookies: [], origins: [{ origin: `http://127.0.0.1:${PORT}`, localStorage: [{ name: 'zagreb-real', value: '0' },
+      { name: 'zagreb-opening', value: '0' }] }] } },
   // On a Mac the browser draws with the GPU (Metal) instead of SwiftShader, Chromium's CPU renderer: a full map load
   // took 6.4 s on the CPU and 0.4 s on the GPU (2026-10-18), and the CPU run kept the fans going. CI (Linux, no GPU)
   // keeps the default.

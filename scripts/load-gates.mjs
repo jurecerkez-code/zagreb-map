@@ -5,7 +5,9 @@ export const NETWORK_4MBIT = Object.freeze({
   downloadThroughput: 500_000, // 4,000,000 bits/s, bytes/s as required by CDP
   uploadThroughput: 500_000,
 });
-export const MAX_REVEAL_BYTES = 15_000_000;
+// The map opens behind a loading bar, whole: city, streets, trees, squares, churches and the photograph (measured
+// 26.9 MB; scripts/perf-budget.json says why).
+export const MAX_REVEAL_BYTES = 29_000_000;
 // What a repeat visit must not do is download the city again. On CI at 4 Mbit/s the second load moved 4,500 bytes:
 // the shell and the four reveal packs came from the HTTP cache, the rest of the city from the service worker.
 export const SECOND_REVEAL_BYTES = 200_000;
@@ -14,6 +16,9 @@ export const SECOND_REVEAL_BYTES = 200_000;
 // regression it can actually catch, a second visit that starts pulling the city again (9 s at 4 Mbit/s), and no
 // tighter: a tighter number would only be met by a machine nobody ships to.
 export const SECOND_REVEAL_MS = 12_000;
+// The bar goes once every layer of the first view is in and drawn, not only the city: all its shaders are compiled and
+// a few whole pictures drawn first, which is what software GL is slowest at (31.7 s on four cores without a GPU).
+export const SECOND_WHOLE_MS = 60_000;
 
 export function loadProbeFailures(result) {
   const p = result.phases ?? {}, failures = [];
@@ -26,9 +31,13 @@ export function loadProbeFailures(result) {
     failures.push(`second-load bytesBeforeReveal ${p.cachedCriticalBytes} re-downloads the city `
       + `(over ${SECOND_REVEAL_BYTES})`);
   }
+  if (!Number.isFinite(p.cachedCityMs)) failures.push('second-load city was not measured');
+  else if (p.cachedCityMs >= SECOND_REVEAL_MS) {
+    failures.push(`second-load city ${p.cachedCityMs} ms must be under ${SECOND_REVEAL_MS} ms at 4 Mbit/s`);
+  }
   if (!Number.isFinite(p.cachedRevealMs)) failures.push('second-load reveal was not measured');
-  else if (p.cachedRevealMs >= SECOND_REVEAL_MS) {
-    failures.push(`second-load reveal ${p.cachedRevealMs} ms must be under ${SECOND_REVEAL_MS} ms at 4 Mbit/s`);
+  else if (p.cachedRevealMs >= SECOND_WHOLE_MS) {
+    failures.push(`second-load reveal ${p.cachedRevealMs} ms must be under ${SECOND_WHOLE_MS} ms at 4 Mbit/s`);
   }
   if (result.errors?.length) failures.push(`page errors: ${result.errors.length}`);
   if (result.missing?.length) failures.push(`HTTP/404 responses: ${result.missing.length}`);

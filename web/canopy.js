@@ -103,7 +103,7 @@ export function makeCanopy({ THREE, mask, m, classes, mapped, material, surfaceA
     const four = [0, 1, m.w, m.w + 1].map(k => crown(cell + k)), mean = f => four.reduce((n, t) => n + f(t), 0) / 4;
     return { x: mean(t => t.x), z: mean(t => t.z), r: 0.8 * mean(t => t.r) };
   };
-  let last = null, garden = null, lane = null, planted = 0;
+  let last = null, garden = null, lane = null, planted = 0, bare = null;
   return {
     mesh,
     // How often it was planted, and what stands: x, y, z, the scale and the phase of tree k.
@@ -117,10 +117,12 @@ export function makeCanopy({ THREE, mask, m, classes, mapped, material, surfaceA
       const reach = Math.min(3400, Math.max(700, dist * 1.7));
       if (last && Math.hypot(x - last.x, z - last.z) < last.reach * 0.22 && reach < last.reach * 1.35 && reach > last.reach * 0.55) return;
       last = { x, z, reach };
-      const cells = woodCells({ mask, m, classes, x, z, reach, cap, taken: c => taken.has(c), garden, lane, crown, share: Math.max(1e-3, Math.min(2, cap / (0.55 * Math.PI * (reach / m.cell) ** 2))) }), n = cells.length / 2;
-      for (let k = 0; k < n; k++) {
-        const cell = cells[2 * k], v = cells[2 * k + 1], layer = Math.floor(cell / (m.w * m.h)), own = cell % (m.w * m.h), seen = !layer ? crown(cell) : layer < 2 ? between(own) : bush(own, layer), px = seen ? seen.x : m.x0 + (cell % m.w + 0.8 * (hash(cell, 2) - 0.5)) * m.cell, pz = seen ? seen.z : m.z0 + (Math.floor(cell / m.w) + 0.8 * (hash(cell, 3) - 0.5)) * m.cell;
-        const s = seen?.s ?? (seen && scaleOf ? scaleOf(cell, seen.r * 10) : (v === GARDEN ? 0.62 : tall[v]) * (0.8 + 0.4 * hash(cell, 4))), h = 0.86 + 0.2 * hash(cell, 5);
+      const cells = woodCells({ mask, m, classes, x, z, reach, cap, taken: c => taken.has(c), garden, lane, crown, share: Math.max(1e-3, Math.min(2, cap / (0.55 * Math.PI * (reach / m.cell) ** 2))) });
+      let n = 0;
+      for (let i = 0; i < cells.length; i += 2) {
+        const cell = cells[i], v = cells[i + 1], layer = Math.floor(cell / (m.w * m.h)), own = cell % (m.w * m.h), seen = !layer ? crown(cell) : layer < 2 ? between(own) : bush(own, layer), px = seen ? seen.x : m.x0 + (cell % m.w + 0.8 * (hash(cell, 2) - 0.5)) * m.cell, pz = seen ? seen.z : m.z0 + (Math.floor(cell / m.w) + 0.8 * (hash(cell, 3) - 0.5)) * m.cell;
+        if (bare?.(px, pz)) continue;
+        const k = n++, s = seen?.s ?? (seen && scaleOf ? scaleOf(cell, seen.r * 10) : (v === GARDEN ? 0.62 : tall[v]) * (0.8 + 0.4 * hash(cell, 4))), h = 0.86 + 0.2 * hash(cell, 5);
         off.array[3 * k] = px; off.array[3 * k + 1] = surfaceAt(px, pz); off.array[3 * k + 2] = pz;
         scale.array[k] = s; phase.array[k] = hash(cell, 6);
         colour.array[3 * k] = h; colour.array[3 * k + 1] = h * 1.04; colour.array[3 * k + 2] = h * 0.92;
@@ -130,6 +132,8 @@ export function makeCanopy({ THREE, mask, m, classes, mapped, material, surfaceA
       planted++;
       mesh.visible = n > 0;
     },
+    // Where nothing grows, whatever the mask or the photograph says: on(x, z), the pitches (web/sport.js).
+    bare(on) { bare = on; last = null; },
     // What the gardens are read from, once it is all in: the photograph's means ({ w, h, rgba, x0, z0, cell }) and the streets.
     gardens({ photo, ways, pts }) {
       const street = lane = streetCells(ways, pts, m), known = new Map();
