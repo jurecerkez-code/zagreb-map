@@ -7,7 +7,7 @@ import { WORDS, SHOPS, SHOP_OF, WALLS_GLSL } from '../walls.js';
 import { GRANITE_R, SLAB, STREET_GLSL } from '../carpet.js';
 import { SHADOWMAP_GLSL, REAL_GLSL } from '../real.js';
 import { onSquare, inPit, banStands, parseTrg, BAN, WELL, SEAM } from '../trg.js';
-import { gunzipSync } from 'node:zlib';
+import { gunzipSync } from './unpack.mjs';
 
 const root = new URL('../../', import.meta.url), read = f => readFileSync(new URL(f, root), 'utf8');
 

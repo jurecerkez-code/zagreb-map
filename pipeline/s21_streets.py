@@ -30,7 +30,7 @@ import numpy as np
 import shapely
 from shapely import STRtree
 
-from . import city, compact
+from . import city, compact, dense
 from .s03_tiles import attribution
 from .sources import load_sources
 from .tiles_decode import parse, parts
@@ -585,13 +585,13 @@ def main(argv=None):
     carry = [(s, line) for s, line in zip(after, al, strict=True) if s["cls"] in CARS]
     roads, half = np.array([line for _, line in carry], dtype=object), np.array([s["w"] / 2 for s, _ in carry])
     road_tree = STRtree(roads)
-    trees = np.frombuffer((src / "veg_trees.bin").read_bytes(), "<f4").reshape(-1, 3)[:, [0, 2]].astype(float)
+    trees = np.frombuffer(dense.read(src / "veg_trees.bin"), "<f4").reshape(-1, 3)[:, [0, 2]].astype(float)
     # A crown through a cloth is as wrong as one through a tiled roof.
     firm = np.array([s for b, s in enumerate(shapes) if kinds.get(b) != "gone"], dtype=object)
     shapely.prepare(firm)
     stand, own, stuck = stepped_out(trees, firm, STRtree(firm), roads, half, road_tree, 0.8)
     moves = [[int(i), None] if stuck[i] else [int(i), round(float(stand[i, 0] - trees[i, 0]), 1), round(float(stand[i, 1] - trees[i, 1]), 1)] for i in own]
-    lamps = np.frombuffer(gzip.decompress((src / "lamps.bin.gz").read_bytes()), "<f4").reshape(-1, 2)
+    lamps = np.frombuffer(dense.read(src / "lamps.bin.gz"), "<f4").reshape(-1, 2)
     lit, own_l, dark = stepped_out(lamps, solid, solid_tree, roads, half, road_tree, 0.5)
     # One that finds no kerb stands on the strip between two carriageways that are drawn as one: it stays there, unless
     # that is a lane's middle.

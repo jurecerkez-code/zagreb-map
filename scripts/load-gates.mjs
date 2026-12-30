@@ -6,8 +6,8 @@ export const NETWORK_4MBIT = Object.freeze({
   uploadThroughput: 500_000,
 });
 // The map opens behind a loading bar, whole: city, streets, trees, squares, churches and the photograph (measured
-// 26.9 MB; scripts/perf-budget.json says why).
-export const MAX_REVEAL_BYTES = 29_000_000;
+// 10.1 MB; scripts/perf-budget.json says why).
+export const MAX_REVEAL_BYTES = 11_000_000;
 // What a repeat visit must not do is download the city again. On CI at 4 Mbit/s the second load moved 4,500 bytes:
 // the shell and the four reveal packs came from the HTTP cache, the rest of the city from the service worker.
 export const SECOND_REVEAL_BYTES = 200_000;

@@ -22,6 +22,7 @@ import numpy as np
 import shapely
 from shapely import STRtree
 
+from . import dense
 from .s21_streets import DATA, OVERTURE, PHOTO, houses, local
 
 MOST, LEAST = 9.0, 1.4                     # metres: the widest crown given, and the narrowest
@@ -76,7 +77,7 @@ def main(argv=None):
     args = ap.parse_args(argv)
     current = json.loads((DATA / "current.json").read_text())
     folder = DATA / current["streets_version"]
-    at = np.frombuffer((DATA / current["version"] / "veg_trees.bin").read_bytes(), "<f4").reshape(-1, 3)[:, [0, 2]].astype(float)
+    at = np.frombuffer(dense.read(DATA / current["version"] / "veg_trees.bin"), "<f4").reshape(-1, 3)[:, [0, 2]].astype(float)
     for i, *move in json.loads((folder / "streets.json").read_text(encoding="utf-8"))["trees"]:
         if move[0] is not None:
             at[i] += move

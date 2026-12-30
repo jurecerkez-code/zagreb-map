@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, statSync } from 'node:fs';
-import { gunzipSync } from 'node:zlib';
+import { gunzipSync } from './unpack.mjs';
 import { BONE, CLIPS, parsePeople, poseBones, strideOf } from '../people.js';
 import { parseCars } from '../cars.js';
 import { SEATS, sitsAt } from '../street.js';
@@ -104,7 +104,7 @@ test('the list of known walls names real buildings, each once', () => {
 });
 
 test('who holds a strap in the tram has a hand at it, and stands in the aisle', async () => {
-  const { gunzipSync } = await import('node:zlib');
+  const { gunzipSync } = await import('./unpack.mjs');
   const { parsePeople, gripOf, GRIP } = await import('../people.js');
   const { atStrap, STRAPS } = await import('../street.js');
   const g = gunzipSync(readFileSync(new URL('../models/people.bin.gz', import.meta.url)));

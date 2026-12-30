@@ -15,16 +15,19 @@ Written: shops.webp (the three layers of a room side by side, a room to a row; c
 """
 
 import argparse
-import gzip
 import json
 import math
 import random
 import struct
+import sys
 from pathlib import Path
 
 import bpy
 import numpy as np
 from mathutils import Matrix, Vector
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from pipeline import dense  # noqa: E402
 
 W, H, D, EYE = 3.4, 3.6, 5.2, 4.2          # the box, and how far before the glass the camera stands (web/walls.js SHOP_BOX)
 AT = (0.0, 2.3, 0.55)                       # how deep the middle layer and the display are read
@@ -490,7 +493,7 @@ class Set:
         at, nv, ni = row["lods"][0]
         cols = np.frombuffer(blob, "<i2", nv * 8, at).reshape(8, nv)
         idx = np.cumsum(np.frombuffer(blob, "<i2", ni, at + nv * 16).astype(np.int32)).reshape(-1, 3) & 0xFFFF
-        pos = cols[:3].T / 5000.0
+        pos = cols[:3].T / head["unit"]
         uv = np.stack([cols[4].astype(np.uint16), cols[5].astype(np.uint16)], 1) / 65535.0
         q = cols[6].astype(np.uint16).astype(int)
         b0, b1, kind, share = q & 31, (q >> 5) & 31, (q >> 10) & 7, cols[7].astype(float) / 255
@@ -535,9 +538,9 @@ FOLK = None
 
 def folk(models):
     global FOLK
-    raw = gzip.decompress((models / "people.bin.gz").read_bytes())
+    raw = dense.read(models / "people-winter.bin.gz")
     n = struct.unpack_from("<I", raw)[0]
-    FOLK = json.loads(raw[4:4 + n]), raw[4 + n:], bpy.data.images.load(str((models / "people.webp").resolve()))
+    FOLK = json.loads(raw[4:4 + n]), raw[4 + n:], bpy.data.images.load(str((models / "people-winter.webp").resolve()))
 
 
 def FOLK_MATS(img, plain):

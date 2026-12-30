@@ -15,13 +15,12 @@ from OpenStreetMap's footprints (through Overture); without it the last list sta
 from __future__ import annotations
 
 import argparse
-import gzip
 import json
 import re
 import struct
 from pathlib import Path
 
-
+from . import dense
 
 DATA = Path("web/data")
 OUT = Path("web/models/wall-kinds.json")
@@ -202,7 +201,7 @@ def main(argv: list[str] | None = None) -> None:
     version = json.loads((DATA / "current.json").read_text())["version"]
     root = DATA / version
     stride = json.loads((root / "zagreb.json").read_text())["attrStride"]
-    attrs = gzip.decompress((root / "attrs.bin.gz").read_bytes())
+    attrs = dense.read(root / "attrs.bin.gz")
     found, copper, cards = [], [], {}
     for shard in sorted((root / "cards").glob("*.json")):
         cards.update((int(gid), card) for gid, card in json.loads(shard.read_text()).items())

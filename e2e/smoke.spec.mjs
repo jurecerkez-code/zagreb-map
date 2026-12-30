@@ -488,6 +488,7 @@ test('the title reads "Today" at load when the oldest year is off the timeline g
     let buf = await (await fetch(`data/${version}/attrs.bin.gz`)).arrayBuffer();
     const u8 = new Uint8Array(buf);
     if (u8[0] === 0x1f && u8[1] === 0x8b) buf = await new Response(new Blob([u8]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+    buf = (await import(new URL('dense.js', document.baseURI).href)).undense(buf);
     const v = new DataView(buf);
     let n = 0;
     for (let o = 0; o + stride <= buf.byteLength; o += stride) if (v.getUint8(o + 3) !== 7 && v.getInt16(o + 4, true) < first) n++;
@@ -793,6 +794,7 @@ test('an estimate\'s card says ≈ and ±N years; a private period-only house sh
       let buf = await r.arrayBuffer();
       const u8 = new Uint8Array(buf);
       if (u8[0] === 0x1f && u8[1] === 0x8b) buf = await new Response(new Blob([u8]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+      buf = (await import(new URL('dense.js', document.baseURI).href)).undense(buf);
       // 24-byte records; yflag at 3, year 4, year_from 6, year_to 8 (i16), ysrc 10, private 22
       const v = new DataView(buf), picked = [];
       for (let o = 0; o + 24 <= buf.byteLength && picked.length < 2; o += 24) {

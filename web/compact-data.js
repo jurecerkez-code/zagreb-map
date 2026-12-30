@@ -144,6 +144,44 @@ export function decodeRoads2(doc, bytes) {
   return { ways, pts, xyz: null };
 }
 
+// Some of the ways (pipeline/dense.py roads): `bits` says which of all the ways they are, a bit each, and is empty in the
+// file of those that are left.
+export function decodeRoads3(doc, bytes) {
+  const v = viewOf(bytes, 1);
+  if (v.byteLength < 16 || v.getUint32(0, true) !== 0x3352475a) throw new RangeError('ZGR3 header');
+  const n = v.getUint32(4, true), all = v.getUint32(8, true), nBits = v.getUint32(12, true), clsAt = 16 + nBits, countAt = clsAt + 2 * n, firstAt = countAt + 2 * n;
+  if (n > all || firstAt + 8 * n + 4 * (all - n) !== v.byteLength) throw new RangeError('ZGR3 counts');
+  const ways = new Array(n), pts = new Float32Array(2 * all);
+  let at = firstAt + 8 * n, o = 0;
+  for (let w = 0; w < n; w++) {
+    const c = v.getUint16(countAt + 2 * w, true), cls = doc.classes[v.getUint8(clsAt + w)];
+    if (c < 1 || o + c > all || typeof cls !== 'string') throw new RangeError('ZGR3 way');
+    const own = v.getUint8(clsAt + n + w) / 4, exact = doc.classWidths?.[cls];
+    ways[w] = { o, c, w: Math.abs(exact - own) <= 0.125 ? exact : own, cls };
+    let x = v.getInt32(firstAt + 8 * w, true), z = v.getInt32(firstAt + 8 * w + 4, true);
+    pts[2 * o] = x / 10; pts[2 * o + 1] = z / 10;
+    for (let k = 1; k < c; k++, at += 4) {
+      x += v.getInt16(at, true); z += v.getInt16(at + 2, true);
+      pts[2 * (o + k)] = x / 10; pts[2 * (o + k) + 1] = z / 10;
+    }
+    o += c;
+  }
+  if (o !== all) throw new RangeError('ZGR3 points');
+  return { ways, pts, bits: new Uint8Array(v.buffer, v.byteOffset + 16, nBits) };
+}
+
+// The two files as all the ways in their own order, which the traffic's rules are told by.
+export function joinRoads(near, far) {
+  const pts = new Float32Array(near.pts.length + far.pts.length), n = near.ways.length + far.ways.length, ways = new Array(n);
+  pts.set(near.pts); pts.set(far.pts, near.pts.length);
+  for (let i = 0, a = 0, b = 0; i < n; i++) {
+    if (near.bits[i >> 3] >> (i & 7) & 1) ways[i] = near.ways[a++];
+    else { const w = far.ways[b++]; ways[i] = w && { ...w, o: w.o + near.pts.length / 2 }; }
+    if (!ways[i]) throw new RangeError('the two files of streets are not of one city');
+  }
+  return { ways, pts };
+}
+
 function decodeVeg0(doc, bytes) {
   if (doc?.version !== 2 || doc.format !== VEG2_FORMAT) throw new RangeError('veg2 format/version');
   const v = viewOf(bytes, 18), n = integer(doc.count, 'vegetation count', 0, 0xffffffff);

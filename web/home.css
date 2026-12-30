@@ -43,13 +43,16 @@
 
 /* The two things to do first: get on a tram, and watch the city grow. */
 .home-acts { position: fixed; z-index: 9; left: 50%; bottom: calc(env(safe-area-inset-bottom, 0px) + 34px); transform: translateX(-50%); display: flex; align-items: center; gap: 10px; }
-.home-acts > button { flex: none; white-space: nowrap; }
-.grow-open { display: inline-flex; align-items: center; gap: 9px; min-height: 48px; padding: 0 20px 0 16px; border: 1px solid rgba(255, 255, 255, .2); border-radius: 999px; cursor: pointer;
+.home-acts > button, .home-acts > a { flex: none; white-space: nowrap; }
+.grow-open, .table-open { display: inline-flex; align-items: center; gap: 9px; min-height: 48px; padding: 0 20px 0 16px; border: 1px solid rgba(255, 255, 255, .2); border-radius: 999px; cursor: pointer;
   background: rgba(11, 13, 51, .74); color: #fff; font: 600 15px/1 var(--font, inherit); white-space: nowrap; -webkit-backdrop-filter: blur(14px) saturate(140%); backdrop-filter: blur(14px) saturate(140%); }
-.grow-open:hover { background: rgba(30, 35, 96, .86); }
+.grow-open:hover, .table-open:hover { background: rgba(30, 35, 96, .86); }
 .grow-open svg { width: 14px; height: 14px; fill: currentColor; }
-.grow-open:focus-visible { outline: 3px solid #ffd34d; outline-offset: 2px; }
-body:not(.real) .grow-open { display: none; }
+.home-acts > .table-open { color: #fff; text-decoration: none; }
+.table-open b { padding: 3px 6px; border-radius: 6px; background: rgba(255, 255, 255, .16); font-size: 12px; font-weight: 700; }
+.table-open svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linejoin: round; }
+.grow-open:focus-visible, .table-open:focus-visible { outline: 3px solid #ffd34d; outline-offset: 2px; }
+body:not(.real) .grow-open, body:not(.real) .table-open { display: none; }
 body:not(.real) .home-acts { left: 352px; bottom: calc(env(safe-area-inset-bottom, 0px) + 122px); transform: none; }
 
 .real .panel, .real .timeline, .real .tally, .real .layers-open { display: none !important; }
@@ -57,7 +60,7 @@ body:not(.real) .home-acts { left: 352px; bottom: calc(env(safe-area-inset-botto
 .real .credits { bottom: calc(env(safe-area-inset-bottom, 0px) + 10px); right: 12px; }
 .real .credit-line { background: none; color: rgba(255, 255, 255, .86); text-shadow: 0 1px 3px rgba(5, 8, 30, .8); }
 .real .credit-line a { color: inherit; }
-.real .howto { right: auto; left: 24px; bottom: calc(env(safe-area-inset-bottom, 0px) + 12px); max-width: 27vw; padding: 0; background: none; color: rgba(255, 255, 255, .9); font-size: 13px; line-height: 1.4;
+.real .howto { right: auto; left: 24px; bottom: calc(env(safe-area-inset-bottom, 0px) + 12px); max-width: min(27vw, 50vw - 390px); padding: 0; background: none; color: rgba(255, 255, 255, .9); font-size: 13px; line-height: 1.4;
   text-shadow: 0 1px 3px rgba(5, 8, 30, .8); }
 
 /* The worksheet's own specification, at the foot of the More sheet. */
@@ -85,8 +88,12 @@ body:not(.real) .home-acts { left: 352px; bottom: calc(env(safe-area-inset-botto
   :root[data-ui] .modes { top: calc(env(safe-area-inset-top, 0px) + 72px); right: 10px; bottom: auto; left: 10px; max-width: none; transform: none; }
   :root[data-ui] .modes button { flex: 1 1 0; min-height: 44px; padding: 0 8px; }
   :root[data-ui="lab"] .panel { top: auto; right: 10px; left: 10px; width: auto; bottom: calc(env(safe-area-inset-bottom, 0px) + 104px); max-height: 50dvh; }
-  .home-acts { right: 10px; bottom: calc(env(safe-area-inset-bottom, 0px) + 44px); left: 10px; flex-direction: column; align-items: stretch; transform: none; }
-  .home-acts > button { justify-content: center; min-height: 52px; }
+  .home-acts { right: 10px; bottom: calc(env(safe-area-inset-bottom, 0px) + 44px); left: 10px; flex-wrap: wrap; align-items: stretch; transform: none; }
+  .home-acts > button { flex: 1 1 100%; justify-content: center; min-height: 52px; }
+  /* The film and the table share a row: the table shows its box and AR. */
+  .home-acts > .grow-open { flex: 1 1 0; padding: 0 12px 0 10px; }
+  .home-acts > .table-open { min-height: 52px; padding: 0 18px; }
+  .table-open span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   body:not(.real) .home-acts { display: none; }
   .real .credits { top: auto !important; right: 10px; bottom: calc(env(safe-area-inset-bottom, 0px) + 6px); left: 10px; }
   .real .credit-line { font-size: 10px; line-height: 1.3; }

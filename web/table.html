@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="hr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Zagreb na stolu</title>
+<meta name="description" content="Srce Zagreba kao maketa: zavrti je u pregledniku ili je mobitelom postavi na svoj stol.">
+<link rel="canonical" href="https://jurecerkez-code.github.io/zagreb-map/table.html">
+<meta name="theme-color" content="#e9e4da">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Zagreb na stolu">
+<meta property="og:description" content="Srce Zagreba kao maketa: zavrti je u pregledniku ili je mobitelom postavi na svoj stol.">
+<meta property="og:url" content="https://jurecerkez-code.github.io/zagreb-map/table.html">
+<meta property="og:image" content="https://jurecerkez-code.github.io/zagreb-map/og.jpg">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="modulepreload" href="vendor/three.core.js" crossorigin>
+<link rel="modulepreload" href="vendor/three.module.js" crossorigin>
+<link rel="stylesheet" href="table.css">
+</head>
+<body>
+<canvas id="table" tabindex="0" role="img" aria-label="Maketa središta Zagreba: Gornji grad, Kaptol, Trg bana Jelačića i Donji grad do Glavnog kolodvora"></canvas>
+<a class="back" href="./"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3 5 8l5 5"/></svg><span data-say="back">Karta</span></a>
+<main>
+  <h1 data-say="title">Zagreb na stolu</h1>
+  <p class="lead" data-say="lead">Od Gornjeg grada do Glavnog kolodvora, u mjerilu 1 : 2400.</p>
+  <div class="deed">
+    <button id="room" class="place" type="button" hidden><span data-say="place">Postavi na svoj stol</span></button>
+    <div id="scan" hidden><svg role="img" aria-label="QR" viewBox="0 0 37 37" class="segno"><path class="qrline" stroke="#000" d="M2 2.5h7m4 0h1m1 0h1m2 0h1m1 0h3m2 0h1m2 0h7m-33 1h1m5 0h1m6 0h4m3 0h1m1 0h1m3 0h1m5 0h1m-33 1h1m1 0h3m1 0h1m1 0h1m3 0h2m1 0h2m1 0h7m1 0h1m1 0h3m1 0h1m-33 1h1m1 0h3m1 0h1m1 0h2m1 0h2m1 0h4m1 0h2m1 0h1m1 0h1m1 0h1m1 0h3m1 0h1m-33 1h1m1 0h3m1 0h1m1 0h2m5 0h1m2 0h7m1 0h1m1 0h3m1 0h1m-33 1h1m5 0h1m1 0h4m1 0h1m1 0h2m4 0h2m1 0h1m1 0h1m5 0h1m-33 1h7m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h7m-25 1h1m1 0h1m4 0h1m2 0h1m2 0h2m1 0h1m-25 1h1m1 0h5m6 0h1m1 0h3m1 0h1m2 0h1m1 0h1m1 0h5m-28 1h3m2 0h1m1 0h1m5 0h8m2 0h2m1 0h2m1 0h1m-33 1h2m2 0h1m1 0h1m1 0h1m3 0h1m2 0h1m4 0h3m2 0h1m2 0h1m1 0h1m-27 1h1m2 0h3m4 0h2m3 0h1m1 0h1m3 0h1m2 0h5m-30 1h2m1 0h1m1 0h1m1 0h2m5 0h1m4 0h1m2 0h1m1 0h3m1 0h2m-32 1h2m1 0h2m1 0h1m1 0h1m1 0h1m1 0h4m1 0h4m1 0h1m2 0h1m2 0h1m1 0h2m-33 1h1m2 0h1m2 0h1m1 0h1m2 0h4m10 0h5m1 0h1m-32 1h1m2 0h1m5 0h2m2 0h2m1 0h1m2 0h3m2 0h4m1 0h2m-31 1h1m3 0h1m1 0h3m1 0h1m1 0h1m4 0h3m2 0h1m1 0h2m1 0h3m2 0h1m-33 1h1m4 0h1m4 0h4m2 0h6m1 0h1m2 0h2m1 0h2m1 0h1m-33 1h7m2 0h1m4 0h2m4 0h2m2 0h1m2 0h2m1 0h2m-29 1h1m4 0h4m3 0h2m1 0h1m1 0h5m1 0h6m-32 1h2m3 0h3m1 0h2m1 0h2m1 0h2m1 0h2m2 0h1m1 0h1m3 0h2m2 0h1m-33 1h1m1 0h4m4 0h1m3 0h2m1 0h3m3 0h1m2 0h1m5 0h1m-33 1h1m2 0h2m1 0h1m1 0h4m3 0h3m2 0h1m5 0h1m1 0h1m2 0h1m-32 1h1m1 0h3m5 0h2m1 0h3m2 0h1m1 0h3m3 0h1m2 0h4m-33 1h1m1 0h7m1 0h3m2 0h3m4 0h7m2 0h1m-24 1h1m1 0h2m2 0h1m1 0h1m1 0h2m1 0h1m1 0h2m3 0h1m1 0h1m1 0h1m-33 1h7m3 0h2m3 0h2m1 0h1m4 0h2m1 0h1m1 0h1m1 0h2m-32 1h1m5 0h1m1 0h1m5 0h2m2 0h2m1 0h1m1 0h2m3 0h3m1 0h1m-33 1h1m1 0h3m1 0h1m1 0h1m1 0h3m1 0h1m3 0h2m2 0h1m1 0h6m1 0h2m-33 1h1m1 0h3m1 0h1m1 0h2m1 0h1m1 0h1m1 0h2m1 0h4m1 0h3m2 0h1m1 0h3m-33 1h1m1 0h3m1 0h1m1 0h1m1 0h3m4 0h1m3 0h7m1 0h2m-31 1h1m5 0h1m3 0h1m1 0h1m3 0h1m3 0h3m2 0h2m1 0h3m-31 1h7m1 0h2m1 0h2m1 0h1m2 0h1m1 0h2m1 0h4m1 0h1m3 0h1"/></svg><p data-say="scan">Skeniraj mobitelom i postavi Zagreb na svoj stol.</p></div>
+    <p id="none" hidden data-say="none">Ovaj preglednik nema AR. Na Androidu otvori stranicu u Chromeu, na iPhoneu u Safariju.</p>
+  </div>
+</main>
+<div id="wait" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="Učitavanje makete"><i></i><span>0 %</span></div>
+<p id="lost" role="alert" hidden><span data-say="lost">Maketa se nije učitala.</span> <button type="button" data-say="again">Pokušaj ponovno</button></p>
+<p class="source" data-say="source">Podaci: Grad Zagreb (3D model, ortofoto 2022.), © OpenStreetMap. Pročelja su tipična.</p>
+<div id="over" hidden>
+  <p id="hint" role="status" data-say="look">Polako pomiči mobitel iznad stola ili poda.</p>
+  <button id="out" type="button" data-say="out">Završi</button>
+</div>
+<script type="module" src="table.js"></script>
+</body>
+</html>

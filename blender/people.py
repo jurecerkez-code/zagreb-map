@@ -7,7 +7,8 @@ Hauquier; the double-breasted suits by Margaret Toigo, CC0) in a compact form th
 is a real person: every face is MakeHuman's average with an age, a sex and a skin.
 
 Written: people.bin.gz (each person at three levels of detail, two bones to a vertex) and people.webp (the atlas of
-faces, cloth and hair). The gait and the poses are code, in web/people.js: here are only the joints they turn.
+faces, cloth and hair) in summer's clothes, as the trees of the City's photograph are in leaf; with --season winter
+people-winter.* in coats, scarves and caps, for a day on which it snows. The gait and the poses are code, in web/people.js: here are only the joints they turn.
 """
 
 import argparse
@@ -15,15 +16,20 @@ import gzip
 import json
 import math
 import struct
+import sys
 from pathlib import Path
 
 import bpy
 import numpy as np
 from mathutils import kdtree
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from pipeline import dense  # noqa: E402
+
+UNIT = 2000                                 # half a millimetre
 KINDS = {"Uint32Array": "<u4", "Float32Array": "<f4", "Uint8Array": "u1", "Uint16Array": "<u2"}
-LODS = (3000, 800, 190)                     # triangles of a person at arm's length, across the street and down it
-TILE, COLS, ROWS = 448, 4, 7
+LODS = (4000, 850, 190)                     # triangles of a person at arm's length, across the street and down it
+TILE, COLS, ROWS = 448, 5, 8
 # The joints the gait turns: name, parent, MakeHuman's joint at its head.
 BONES = [("hips", -1, "spine05____head"), ("spine", 0, "spine03____head"), ("chest", 1, "spine01____head"),
          ("neck", 2, "neck01____head"), ("head", 3, "head____head"),
@@ -38,7 +44,39 @@ SKIN, TOP, BOTTOM, HAIR, SHOE, KNIT = range(6)   # what a triangle is, so that a
 SUIT_M, SUIT_F = "outfit_toigo_male_double-breasted_suit", "outfit_toigo_female_double-breasted_suit"
 JEANS_M, JEANS_F = "outfit_male_casualsuit03", "outfit_female_casualsuit01"
 # sex, age 0 young .. 1 old, weight, muscle, height, skin, [(outfit, part, coat length, ease)], hair, shoes, hat
-PEOPLE = [
+TEE_M, TEE_F, SHIRT, STRIPES, JACKET = JEANS_M[:-1] + "4", JEANS_F, JEANS_M[:-1] + "1", JEANS_M, JEANS_M[:-1] + "5"
+SHORTS, BLOUSE, DRESS = "outfit_female_casualsuit02", "outfit_female_elegantsuit01", "outfit_toigo_halter_dress_midi"
+ARMS, LIMBS = (3, 4), (3, 4, 7, 8, 9)       # MakeHuman's regions that summer leaves bare
+# The print on a shirt's chest, in shares of its sheet from the bottom left: covered with the same piece of the shirt's back.
+PRINTS = {f"{TEE_M}.jpg": (0.47, 0.74, 0.65, 0.92, -0.385), f"{TEE_F}.jpg": (0.70, 0.68, 0.88, 0.86, -0.50), f"{SHORTS}.jpg": (0.70, 0.68, 0.88, 0.86, -0.50)}
+FAINT = (f"{STRIPES}.jpg", f"{BLOUSE}.jpg", f"{DRESS}.jpg")   # patterns that would shout in a light colour
+SUMMER = [
+    dict(name="m1", sex="male", age=0.02, weight=0.0, muscle=0.25, height=0.05, skin="young_caucasian_male", bare=ARMS,
+         wear=[(TEE_M, "all", 0, 0.03)], hair="hair_short02", shoes="shoes_shoes02"),
+    dict(name="f1", sex="female", age=0.0, weight=-0.1, muscle=0.0, height=0.2, skin="young_caucasian_female", bare=ARMS,
+         wear=[(TEE_F, "all", 0, 0.03)], hair="hair_long01", shoes="shoes_shoes02"),
+    dict(name="m2", sex="male", age=0.45, weight=0.35, muscle=0.1, height=0.1, skin="middleage_caucasian_male", bare=ARMS,
+         wear=[(SHIRT, "all", 0, 0.03)], hair="hair_short01", shoes="shoes_shoes04"),
+    dict(name="f2", sex="female", age=0.35, weight=0.1, muscle=0.0, height=0.12, skin="middleage_caucasian_female", bare=(2, *LIMBS),
+         wear=[(DRESS, "dress", 0, 0.05)], hair="hair_ponytail01", shoes="shoes_shoes03"),
+    dict(name="m3", sex="male", age=0.95, weight=0.4, muscle=-0.2, height=-0.1, skin="old_caucasian_male", old=1,
+         wear=[(STRIPES, "top", 0, 0.05), (SUIT_M, "bottom", 0, 0)], hair="hair_short01", shoes="shoes_shoes01"),
+    dict(name="f3", sex="female", age=0.95, weight=0.55, muscle=-0.2, height=0.25, skin="old_caucasian_female", bare=LIMBS, old=1,
+         wear=[(BLOUSE, "all", 0, 0.05)], hair="hair_bob02", shoes="shoes_shoes04"),
+    dict(name="m4", sex="male", age=0.1, weight=-0.15, muscle=0.1, height=0.2, skin="young_caucasian_male2", bare=ARMS,
+         wear=[(JACKET, "all", 0, 0.04)], hair="hair_short04", shoes="shoes_shoes02"),
+    dict(name="f4", sex="female", age=0.05, weight=0.0, muscle=0.0, height=0.05, skin="young_caucasian_female2", bare=LIMBS,
+         wear=[(SHORTS, "all", 0, 0.03)], hair="hair_ponytail01", shoes="shoes_shoes02"),
+    dict(name="m5", sex="male", age=0.3, weight=0.15, muscle=0.3, height=0.0, skin="young_caucasian_male2",
+         wear=[(SUIT_M, "bottom", 0, 0), (SUIT_M, "top", 0, 0.05)], hair="hair_short02", shoes="shoes_shoes04"),
+    dict(name="f5", sex="female", age=0.4, weight=0.25, muscle=0.0, height=0.1, skin="middleage_caucasian_female", bare=ARMS,
+         wear=[(JEANS_F, "bottom", 0, 0), (BLOUSE, "top", 0, 0.05)], hair="hair_toigo_blunt_bob", shoes="shoes_shoes03"),
+    dict(name="m6", sex="male", age=0.75, weight=0.6, muscle=0.0, height=0.0, skin="old_caucasian_male", bare=ARMS, old=1,
+         wear=[(TEE_M, "all", 0, 0.04)], hair="hair_short01", shoes="shoes_shoes02"),
+    dict(name="f6", sex="female", age=0.1, weight=-0.05, muscle=0.0, height=0.25, skin="young_caucasian_female2", bare=(2, *LIMBS),
+         wear=[(DRESS, "dress", 0, 0.05)], hair="hair_long01", shoes="shoes_shoes03"),
+]
+WINTER = [
     dict(name="m1", sex="male", age=0.05, weight=0.05, muscle=0.2, height=0.0, skin="young_caucasian_male",
          wear=[(JEANS_M, "bottom", 0, 0), (SUIT_M, "top", 1.35, 0.10)], hair="hair_short02", shoes="shoes_shoes02", scarf=1),
     dict(name="f1", sex="female", age=0.0, weight=-0.1, muscle=0.0, height=0.2, skin="young_caucasian_female",
@@ -48,10 +86,10 @@ PEOPLE = [
     dict(name="f2", sex="female", age=0.45, weight=0.25, muscle=0.0, height=0.12, skin="middleage_caucasian_female",
          wear=[(SUIT_F, "bottom", 0, 0), (SUIT_F, "top", 1.55, 0.11)], hair="hair_bob01", shoes="shoes_shoes03"),
     dict(name="m3", sex="male", age=0.95, weight=0.4, muscle=-0.2, height=-0.1, skin="old_caucasian_male",
-         wear=[(SUIT_M, "bottom", 0, 0), (SUIT_M, "top", 1.8, 0.13)], hair="hair_short01", shoes="shoes_shoes01",
+         wear=[(SUIT_M, "bottom", 0, 0), (SUIT_M, "top", 1.8, 0.13)], hair="hair_short01", shoes="shoes_shoes01", old=1,
          hat="hat_fedora01"),
     dict(name="f3", sex="female", age=0.95, weight=0.55, muscle=-0.2, height=0.25, skin="old_caucasian_female",
-         wear=[(SUIT_F, "bottom", 0, 0), (SUIT_F, "top", 2.2, 0.14)], hair="hair_bob02", shoes="shoes_shoes04", scarf=1),
+         wear=[(SUIT_F, "bottom", 0, 0), (SUIT_F, "top", 2.2, 0.14)], hair="hair_bob02", shoes="shoes_shoes04", scarf=1, old=1),
     dict(name="m4", sex="male", age=0.1, weight=0.1, muscle=0.2, height=0.12, skin="young_caucasian_male2",
          wear=[("outfit_male_casualsuit01", "all", 0, 0.05)], hair="hair_short01", shoes=None),
     dict(name="f4", sex="female", age=0.1, weight=0.0, muscle=0.0, height=0.05, skin="young_caucasian_female2",
@@ -179,11 +217,15 @@ class Atlas:
         bpy.data.images.remove(im)
         return a.reshape(h, w, 4)                               # row 0 at the bottom, as uv's v counts
 
-    def tile(self, name, box, grey):
+    def tile(self, name, box, grey, uvs=None):
         key = (name, tuple(round(b, 3) for b in box), grey)
         if key not in self.tiles:
             a = self.load(name)
             h, w = a.shape[:2]
+            if name in PRINTS:
+                x0, y0, x1, y1, dx = PRINTS[name]
+                rows, cols = slice(int(y0 * h), int(y1 * h)), np.arange(int(x0 * w), int(x1 * w))
+                a[rows, cols[0]:cols[-1] + 1] = a[rows][:, cols + round(dx * w)]
             x0, y0, x1, y1 = box
             n = TILE - 8                                         # a gutter of four texels, filled by the border itself
             # an area average, on a grid fine enough for the largest source
@@ -199,7 +241,10 @@ class Atlas:
                 lum = out[..., :3] @ np.array([0.2126, 0.7152, 0.0722])
                 solid = out[..., 3] > 0.5
                 mean = float(np.median(lum[solid])) if solid.any() else 0.5
-                out[..., :3] = np.clip(0.5 * (lum / max(mean, 0.02)) ** (0.8 if mean > 0.12 else 0.45), 0, 1)[..., None]
+                if uvs is not None:                              # the cloth's own middle, not that of the sheet it lies on
+                    at = a[np.clip(uvs[:, 1] * h, 0, h - 1).astype(int), np.clip(uvs[:, 0] * w, 0, w - 1).astype(int), :3]
+                    mean = float(np.median(at @ np.array([0.2126, 0.7152, 0.0722])))
+                out[..., :3] = np.clip(0.5 * (lum / max(mean, 0.02)) ** (0.22 if name in FAINT else 0.8 if mean > 0.12 else 0.45), 0, 1)[..., None]
             k = len(self.tiles)
             r, c = divmod(k, COLS)
             assert r < ROWS, "the atlas is full"
@@ -304,7 +349,7 @@ def pieces(d: Data, p: dict, atlas: Atlas, wbase: np.ndarray):
         high = {i: pos[isl == i][:, 1].max() for i in np.unique(isl)}
         # trousers reach the ankles and stop at the waist; whatever reaches the shoulders, or sits on it, is the top
         leg = {i for i in low if low[i] < crotch - 3.0 and high[i] < waist + 2.2}
-        sel = [k for k, f in enumerate(faces) if part == "all" or ((isl[f[0]] in leg) == (part == "bottom"))]
+        sel = [k for k, f in enumerate(faces) if part in ("all", "dress") or ((isl[f[0]] in leg) == (part == "bottom"))]
         w = np.clip((wbase[g["ref"]] * g["w"][..., None]).sum(1), 0, None)
         n = vertex_normals(pos, faces)
         pos = pos + n * ease
@@ -326,44 +371,55 @@ def pieces(d: Data, p: dict, atlas: Atlas, wbase: np.ndarray):
             swing[:, 0], swing[:, 11], swing[:, 15] = 1 - 0.75 * t, 0.75 * t * side, 0.75 * t * (1 - side)
             w = np.where((t > 0)[:, None], swing, w)
         m = tex[name.split("_", 1)[1]]
-        place = atlas.tile(m["diffuse"], (0, 0, 1, 1), True)
-        lower = [isl[f[0]] in leg for f in faces]
+        lower = [part != "dress" and isl[f[0]] in leg for f in faces]
         if part == "all":                                        # shirt and trousers in one piece: the cut of the cloth tells them apart
             cut = islands(len(g["uv"]), g["uvf"])
             cut = np.array([cut[u[0]] for u in g["uvf"]])
             mid = np.array([pos[f][:, 1].mean() for f in faces])
             legs = {c for c in np.unique(cut) if mid[cut == c].min() < crotch - 2.0}
             lower = [c in legs for c in cut]
+
+        def sheet(k, g=g, m=m):
+            """The faces' places on a tile of their own: only the part of the sheet that they use, so that it is sharp."""
+            c = np.concatenate([g["uv"][g["uvf"][i]] for i in k])
+            lo, hi = np.floor(np.maximum(c.min(0) - 0.01, 0) * 20) / 20, np.ceil(np.minimum(c.max(0) + 0.01, 1) * 20) / 20
+            place = atlas.tile(m["diffuse"], (*lo, *hi), True, c)
+            return [place(g["uv"][g["uvf"][i]]) for i in k]
         if part != "bottom":
-            at = np.unique(np.concatenate([f for f, b in zip(faces, lower, strict=True) if not b and np.ptp(pos[isl == isl[f[0]], 1]) > 2.0]))
+            loose = [f for f, b in zip(faces, lower, strict=True) if not b and np.ptp(pos[isl == isl[f[0]], 1]) > 2.0]
+            at = np.unique(np.concatenate(loose))
             at = at[w[at, 5:11].sum(1) < 0.5]
             hem = min(hem, np.percentile(pos[at, 1], 2) + (1.5 if coat else 0.35))
         if part == "all":
             for kind in (TOP, BOTTOM):
                 k = [i for i in sel if lower[i] == (kind == BOTTOM)]
-                add(kind, pos, [faces[i] for i in k], [place(g["uv"][g["uvf"][i]]) for i in k], w, 0.24 if kind == TOP else 0.20)
+                add(kind, pos, [faces[i] for i in k], sheet(k), w, 0.24 if kind == TOP else 0.20)
         else:
-            add(TOP if part == "top" else BOTTOM, pos, [faces[i] for i in sel], [place(g["uv"][g["uvf"][i]]) for i in sel], w,
-                0.30 if part == "top" else 0.14)
+            add(BOTTOM if part == "bottom" else TOP, pos, [faces[i] for i in sel], sheet(sel), w, 0.14 if part == "bottom" else 0.30)
         hidden[g["hide"]] = True
     # Trousers under a coat are never seen, and in a stride or on a seat they came through it.
     for o in out:
         if o["kind"] == BOTTOM:
             k = [i for i, f in enumerate(o["faces"]) if o["pos"][f][:, 1].min() * 10 < hem]
             o["faces"], o["uvc"] = [o["faces"][i] for i in k], [o["uvc"][i] for i in k]
+    shod = []
     if p["shoes"]:
         g = fit(d, v, p["shoes"])
         place = atlas.tile(tex[p["shoes"].split("_", 1)[1]]["diffuse"], (0, 0, 1, 1), False)
         w = np.clip((wbase[g["ref"]] * g["w"][..., None]).sum(1), 0, None)
+        shod = g["hide"]
         add(SHOE, g["pos"], g["faces"], [place(g["uv"][u]) for u in g["uvf"]], w, 0.08)
-    hidden[np.isin(region, (2, 3, 4, 7, 8, 9))] = True
+    bare = p.get("bare", ())                                     # arms and legs that a summer's clothes leave open
+    hidden[np.isin(region, [r for r in (2, 3, 4, 7, 8, 9) if r not in bare])] = True
 
     # --- the skin that shows: the head with the neck, and the hands
     m, fv, fu, uv = tex[p["skin"]], d.base["faceVerts"].reshape(-1, 4), d.base["faceUVs"].reshape(-1, 4), d.base["uvs"].reshape(-1, 2)
     hidden[(region == 1) | ((region == 2) & (v[:, 1] > v[region == 1][:, 1].min() - 0.25))] = False   # the neck runs on into the collar
+    hidden[shod] = True
+    hidden[v[:, 1] < v[:, 1].min() + 0.95] = True                # the foot is in its shoe
     show = (~hidden[fv]).any(1) & (fv < 13380).all(1)
     head = face = None                                           # the first round sets them, the hands borrow them
-    for parts, share in (((0, 1, 2), 0.24), ((5, 6), 0.07)):
+    for parts, share in (((0, 1, 2), 0.24), ((5, 6, *bare), 0.22 if bare else 0.07)):
         k = np.where(show & np.isin(region[fv[:, 0]], parts))[0]
         c = uv[fu[k]].reshape(-1, 2)
         place = atlas.tile(m["diffuse"], (*np.maximum(c.min(0) - 0.004, 0), *np.minimum(c.max(0) + 0.004, 1)), False) if 0 in parts else None
@@ -518,7 +574,7 @@ def assemble(ps, budget, far=False):
                 b0, b1 = top[v]
                 a, b = w[v, b0], w[v, b1]
                 share = a / (a + b) if a + b > 0 else 1.0
-                key = (*np.round(co[v] * 5000).astype(int), *np.round(n[v] * 127).astype(int), *np.round(np.clip(c, 0, 1) * 65535).astype(int),
+                key = (*np.round(co[v] * UNIT).astype(int), *np.round(n[v] * 127).astype(int), *np.minimum(np.round(np.clip(c, 0, 1) * 8192).astype(int) * 8, 65535),
                        int(b0), int(b1), int(round(share * 255)), p["kind"])
                 if key not in seen:
                     seen[key] = len(verts)
@@ -534,16 +590,16 @@ def preview(people, atlas_path, path):
     img = bpy.data.images.load(str(atlas_path))
     tints = [(0.05, 0.07, 0.12), (0.30, 0.19, 0.10), (0.06, 0.06, 0.07), (0.22, 0.04, 0.06), (0.10, 0.10, 0.09), (0.12, 0.14, 0.20), (0.16, 0.17, 0.18), (0.10, 0.16, 0.12)]
     for lod in range(3):
-        for k, (_, _, levels) in enumerate(people):
+        for k, (_, _, _, levels) in enumerate(people):
             v, idx = levels[lod]
             me = bpy.data.meshes.new("x")
-            me.from_pydata([(x / 5000, -z / 5000, y / 5000) for x, y, z in v[:, :3]], [], idx.reshape(-1, 3).tolist())
+            me.from_pydata([(x / UNIT, -z / UNIT, y / UNIT) for x, y, z in v[:, :3]], [], idx.reshape(-1, 3).tolist())
             uv = me.uv_layers.new(name="uv")
             uv.data.foreach_set("uv", (v[idx][:, 6:8] / 65535).astype(np.float32).ravel())
             col = me.color_attributes.new("t", "FLOAT_COLOR", "CORNER")
             table = np.ones((6, 4), np.float32) * 0.5
             table[KNIT, :3] = tints[(k + 3) % 8]
-            table[TOP, :3], table[BOTTOM, :3], table[HAIR, :3] = tints[k], (0.045, 0.06, 0.10), ((0.05, 0.03, 0.02), (0.35, 0.33, 0.31))[k in (4, 5)]
+            table[TOP, :3], table[BOTTOM, :3], table[HAIR, :3] = tints[k % 8], (0.045, 0.06, 0.10), ((0.05, 0.03, 0.02), (0.35, 0.33, 0.31))[people[k][1]]
             col.data.foreach_set("color", table[v[idx][:, 11]].ravel())
             me.normals_split_custom_set([(n[0] / 127, -n[2] / 127, n[1] / 127) for n in v[idx][:, 3:6]])
             mat = bpy.data.materials.new("m")
@@ -587,23 +643,25 @@ def main():
     ap.add_argument("--data", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--preview", type=Path)
-    ap.add_argument("--quality", type=int, default=82)
+    ap.add_argument("--quality", type=int, default=68)
+    ap.add_argument("--season", choices=("summer", "winter"), default="summer")
     a = ap.parse_args()
     for o in list(bpy.data.objects):
         bpy.data.objects.remove(o)
     d = Data(a.data)
     atlas, w = Atlas(d), bone_weights(d)
     people = []
-    for p in PEOPLE:
+    for p in SUMMER if a.season == "summer" else WINTER:
         ps, joints = pieces(d, p, atlas, w)
-        people.append((p["name"], joints, [assemble(ps, n, n < 300) for n in LODS]))
-        print(p["name"], "tall %.2f m" % max(q["pos"][:, 1].max() for q in ps), [(len(v), len(i) // 3) for v, i in people[-1][2]], flush=True)
+        people.append((p["name"], bool(p.get("old")), joints, [assemble(ps, n, n < 300) for n in LODS]))
+        print(p["name"], "tall %.2f m" % max(q["pos"][:, 1].max() for q in ps), [(len(v), len(i) // 3) for v, i in people[-1][3]], flush=True)
     a.out.mkdir(parents=True, exist_ok=True)
-    atlas.save(a.out / "people.webp", a.quality)
+    file = "people" if a.season == "summer" else "people-winter"
+    atlas.save(a.out / f"{file}.webp", a.quality)
     # The file: a JSON head, then for each person and level the corners (16 bytes) and the triangles (uint16).
-    blob, head = b"", {"unit": 5000, "bones": [[n, p] for n, p, _ in BONES], "people": []}
-    for name, joints, levels in people:
-        row = {"name": name, "joints": np.round(joints, 4).ravel().tolist(), "lods": []}
+    blob, head = b"", {"unit": UNIT, "bones": [[n, p] for n, p, _ in BONES], "people": []}
+    for name, old, joints, levels in people:
+        row = {"name": name, "old": int(old), "joints": np.round(joints, 4).ravel().tolist(), "lods": []}
         for v, idx in levels:
             b = np.zeros((len(v), 8), np.int16)
             b[:, 0:3] = v[:, 0:3]
@@ -618,10 +676,18 @@ def main():
         head["people"].append(row)
     j = json.dumps(head, separators=(",", ":")).encode()
     j += b" " * (-len(j) % 4)
-    (a.out / "people.bin.gz").write_bytes(gzip.compress(struct.pack("<I", len(j)) + j + blob, 9, mtime=0))
-    print("tiles", len(atlas.tiles), "bin %d KB" % ((a.out / "people.bin.gz").stat().st_size // 1024), "atlas %d KB" % ((a.out / "people.webp").stat().st_size // 1024))
+    raw = struct.pack("<I", len(j)) + j + blob
+    p = dense.Packer(raw)                                        # packed as the city's own files are: web/gz.js undoes it
+    p.raw(4 + len(j))
+    for row in head["people"]:
+        for _, nv, ni in row["lods"]:
+            for c in range(8):
+                p.rows(2, 1, nv, int(c in (0, 1, 2, 4, 5)))
+            p.rows(2, 1, ni, 2)
+    (a.out / f"{file}.bin.gz").write_bytes(gzip.compress(p.done(), 9, mtime=0))
+    print("tiles", len(atlas.tiles), "bin %d KB" % ((a.out / f"{file}.bin.gz").stat().st_size // 1024), "atlas %d KB" % ((a.out / f"{file}.webp").stat().st_size // 1024))
     if a.preview:
-        preview(people, a.out / "people.webp", a.preview)
+        preview(people, a.out / f"{file}.webp", a.preview)
 
 
 if __name__ == "__main__":

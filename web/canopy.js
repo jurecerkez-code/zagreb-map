@@ -134,6 +134,8 @@ export function makeCanopy({ THREE, mask, m, classes, mapped, material, surfaceA
     },
     // Where nothing grows, whatever the mask or the photograph says: on(x, z), the pitches (web/sport.js).
     bare(on) { bare = on; last = null; },
+    // The ground has moved: every tree is put on it anew at the next look.
+    again() { last = null; },
     // What the gardens are read from, once it is all in: the photograph's means ({ w, h, rgba, x0, z0, cell }) and the streets.
     gardens({ photo, ways, pts }) {
       const street = lane = streetCells(ways, pts, m), known = new Map();

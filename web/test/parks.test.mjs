@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { gunzipSync } from 'node:zlib';
+import { gunzipSync } from './unpack.mjs';
 import { parseMeshes } from '../trg.js';
 import { boxesUnder, quads, block, wall, KING, PAVILION, MODEL, FOUNTAINS, BENCH, HIGH, THICK } from '../parks.js';
 

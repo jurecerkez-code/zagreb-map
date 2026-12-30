@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { gunzipSync } from 'node:zlib';
+import { gunzipSync } from './unpack.mjs';
 import { indexWays } from '../carpet.js';
 import { decodeRoads2 } from '../compact-data.js';
 import { parseCars } from '../cars.js';

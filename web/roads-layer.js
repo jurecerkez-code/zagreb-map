@@ -17,7 +17,7 @@ import { REAL_GLSL, SHADOWMAP_GLSL } from './real.js';
 import { MEADOW_GLSL } from './fall.js';
 import { UNDER_CARPET_GLSL } from './carpet.js';
 import { CLIPMAP_GLSL, FAR_GROUND_GLSL } from './ortho-clipmap.js';
-import { chooseDataFile, decodeRoads2, ROADS2_FORMAT } from './compact-data.js';
+import { chooseDataFile, decodeRoads2, decodeRoads3, joinRoads, ROADS2_FORMAT } from './compact-data.js';
 import { allLamps } from './lamps.js';
 
 async function dataJson(url) {
@@ -25,6 +25,13 @@ async function dataJson(url) {
   if (!response.ok) throw new Error(`data ${response.status}: ${url}`);
   return response.json();
 }
+
+const dataFile = async (base, name) => {
+  const response = await steady(`${base}${name}`);
+  if (!response.ok) throw new Error(`data ${response.status}: ${name}`);
+  const bytes = await response.arrayBuffer();
+  return name.endsWith('.gz') ? gunzip(bytes) : bytes;
+};
 
 // Name fetched here, not in a global config pointer: config belongs to this exact version. Old folders make the same
 // requests as before. A v2 index may name only roads0.bin beside itself, never a parent or another version.
@@ -34,13 +41,14 @@ export async function loadStreetData(base, config = null) {
   const meta = packed ?? await dataJson(`${base}${file}`);
   const compact = meta.format === ROADS2_FORMAT;
   if (compact && !['roads0.bin', 'roads2.bin.gz'].includes(meta.file)) throw new Error('roads2: bad sibling file');
-  const [ptsBuf, lampBuf] = await Promise.all([compact ? meta.file : 'roads.bin.gz', 'lamps.bin.gz']
-    .map(async name => {
-      const response = await steady(`${base}${name}`);
-      if (!response.ok) throw new Error(`data ${response.status}: ${name}`);
-      const bytes = await response.arrayBuffer();
-      return name.endsWith('.gz') ? gunzip(bytes) : bytes;
-    }));
+  // In two files (pipeline/s32_dense.py): the opening view's streets now, the others when `rest` is asked for them.
+  const inTwo = compact && meta.near === 'roads-near.bin.gz' && meta.far === 'roads-far.bin.gz';
+  const [ptsBuf, lampBuf] = await Promise.all([inTwo ? meta.near : compact ? meta.file : 'roads.bin.gz', 'lamps.bin.gz'].map(name => dataFile(base, name)));
+  if (inTwo) {
+    const near = decodeRoads3(meta, ptsBuf), kept = { ...near, pts: near.pts.slice() };      // the mesher takes the other's memory with it
+    const rest = async () => { const far = decodeRoads3(meta, await dataFile(base, meta.far)); return { far, all: joinRoads(kept, far) }; };
+    return { meta: { ...meta, ways: near.ways }, pts: near.pts, xyz: null, lampPts: new Float32Array(lampBuf), rest };
+  }
   if (compact) {
     const decoded = decodeRoads2(meta, ptsBuf);
     return { meta: { ...meta, ways: decoded.ways }, pts: decoded.pts, xyz: decoded.xyz, lampPts: new Float32Array(lampBuf) };
@@ -79,9 +87,9 @@ function radialTexture(THREE, stops) {
 // The fetch lands as early as it can (the page hands the layer in at boot); the grid lands when the terrain
 // answers. The worker starts on the later of the two.
 export async function makeRoads({ THREE, base, baseGrid = null, scene, surfaceAt, uniforms, on = true, config = null, compiled = async () => {}, gl }) {
-  const { meta, pts, lampPts } = await loadStreetData(base, config);
+  const { meta, pts, lampPts, rest } = await loadStreetData(base, config);
   // A card may be opened after the mesher transfers pts.buffer. Keep a small CPU copy for that later nearest-street view.
-  const nearestPts = pts.slice();
+  let nearestPts = pts.slice(), ways = meta.ways;
 
   const group = new THREE.Group();
   group.name = 'roads';
@@ -243,7 +251,7 @@ export async function makeRoads({ THREE, base, baseGrid = null, scene, surfaceAt
   // The real look lights the streets whose lamps nobody has mapped as well (web/lamps.js), from its first night on.
   let litPts = null, more = null;
   function lightStreets() {
-    litPts = allLamps(lampPts, meta.ways, nearestPts);
+    litPts = allLamps(lampPts, ways, nearestPts);
     const from = lampPts.length / 2, n = litPts.length / 2 - from, geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
     more = new THREE.Points(geo, glow.material);
@@ -315,10 +323,10 @@ export async function makeRoads({ THREE, base, baseGrid = null, scene, surfaceAt
 
   const api = {
     group, update,
-    ways: meta.ways, points: nearestPts,   // the real look's street is drawn from the same ways (web/carpet.js)
+    ways, points: nearestPts,   // the real look's street is drawn from the same ways (web/carpet.js)
     get drawn() { return { tiles: meshes.length, triangles: drawnTris, lamps: lampPts.length / 2 }; },
     relift,   // the streets ride uRelief like the buildings; only the lamps' seats are one breath of CPU
-    nearestStreet: (x, z) => nearestStreetDirection(x, z, meta.ways, nearestPts),
+    nearestStreet: (x, z) => nearestStreetDirection(x, z, ways, nearestPts),
     setNight(night) { lamps.visible = !!night && on; },
     // Under the real look the ground's own shader holds the lamps' light (web/real.js makeSkyMap), and a lamp is as big
     // as a lamp from the pavement, a spark from the air. dist: from the eye to what it looks at.
@@ -339,15 +347,28 @@ export async function makeRoads({ THREE, base, baseGrid = null, scene, surfaceAt
   // The terrain is in: kick the worker with everything it needs, then build the tile meshes on the main thread.
   // The points transfer; the (t, cut) texture stays put for the ground's own shader, so it goes by clone. The
   // worker's round trip gets its own measure, reachable from perf.json as builders['roads-worker'].
+  // The ribbons of some ways, laid on the ground on the other thread.
+  async function lay(list, points) {
+    const worker = new Worker(new URL('roads-worker.js', import.meta.url), { type: 'module' });
+    try {
+      return await new Promise((resolve, reject) => {
+        worker.onmessage = ({ data }) => resolve(data);
+        worker.onerror = e => reject(e);
+        worker.postMessage({ pts: points.buffer, ways: list, tex: baseGrid.tex, grid: { x0: baseGrid.x0, z0: baseGrid.z0, cell: baseGrid.cell, nx: baseGrid.nx, nz: baseGrid.nz } },
+          [points.buffer]);
+      });
+    } finally { worker.terminate(); }
+  }
+  if (rest) api.rest = async () => {
+    delete api.rest;                                       // once, whoever asks
+    const { far, all } = await rest(), answer = await lay(far.ways, far.pts);
+    for (const t of Object.values(answer.tiles)) { addTile(t); await new Promise(resolve => setTimeout(resolve, 0)); }
+    ways = api.ways = all.ways; nearestPts = api.points = all.pts;
+    if (more) { lamps.remove(more); more.geometry.dispose(); more = litPts = null; }       // the lamps along the mapped ways, anew
+  };
+
   performance.mark('roads-worker-start');
-  const worker = new Worker(new URL('roads-worker.js', import.meta.url), { type: 'module' });
-  const answer = await new Promise((resolve, reject) => {
-    worker.onmessage = ({ data }) => resolve(data);
-    worker.onerror = e => reject(e);
-    worker.postMessage({ pts: pts.buffer, ways: meta.ways, tex: baseGrid.tex, grid: { x0: baseGrid.x0, z0: baseGrid.z0, cell: baseGrid.cell, nx: baseGrid.nx, nz: baseGrid.nz } },
-      [pts.buffer]);
-  });
-  worker.terminate();
+  const answer = await lay(meta.ways, pts);
   performance.measure('roads-worker', 'roads-worker-start');   // fetch + bake on the other thread, wall time
 
   await ready;

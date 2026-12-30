@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { gunzipSync } from 'node:zlib';
+import { tileBytes } from './unpack.mjs';
 import { AWNING, CANOPY, Extra, INSIDE, PORTAL, POST, cutWall, headOf, mouthsOf, notchOf, openRoof, passages, readStreets, tablesUnder } from '../openings.js';
 import { nearest, setting } from '../cafe.js';
 import { offTheRoad } from '../veg.js';
@@ -94,8 +94,8 @@ test('tables stand under their cloth, apart, in rows', () => {
 });
 
 test('the worker draws the open ones without walls, cuts the others and leaves out what is gone, and touches no other', () => {
-  const root = `${current.version}/`, config = JSON.parse(readFileSync(data(`${root}zagreb.json`))), known = readStreets(doc), packs = new Map();
-  const tileOf = t => { if (!packs.has(t.pack)) packs.set(t.pack, gunzipSync(readFileSync(data(root + t.pack)))); const p = packs.get(t.pack).subarray(t.offset, t.offset + t.length); return parse(p.buffer.slice(p.byteOffset, p.byteOffset + p.length)); };
+  const root = `${current.version}/`, config = JSON.parse(readFileSync(data(`${root}zagreb.json`))), known = readStreets(doc);
+  const tileOf = t => parse(tileBytes(data(root), t));
   const near = config.tiles.filter(t => t.pack === config.tiles[0].pack).slice(0, 8), met = { open: 0, cut: 0, gone: 0 };
   for (const t of near) {
     const old = build(tileOf(t)), now = build(tileOf(t), known), gids = [...tileOf(t).gid];

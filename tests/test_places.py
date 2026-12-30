@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 import shapely
 
+from pipeline import dense
 from pipeline import s25_trees as s25
 from pipeline import s26_model as s26
 from pipeline import s27_squares as s27
@@ -86,12 +87,12 @@ def test_cast_trees_keep_their_distance():
 
 def test_the_published_files():
     trees = np.frombuffer(gzip.decompress((STREETS / "trees.bin.gz").read_bytes()), "u1")
-    at = np.frombuffer((DATA / CURRENT["version"] / "veg_trees.bin").read_bytes(), "<f4").reshape(-1, 3)
+    at = np.frombuffer(dense.read(DATA / CURRENT["version"] / "veg_trees.bin"), "<f4").reshape(-1, 3)
     assert len(trees) == len(at)
     zrinjevac = (np.abs(at[:, 0] - 92) < 60) & (np.abs(at[:, 2] - 310) < 120) & (trees > 0)
     assert np.median(trees[zrinjevac]) > 55, "its planes are grown trees"
-    raw = gzip.decompress((STREETS / "squares.bin.gz").read_bytes())
+    raw = dense.read(STREETS / "squares.bin")
     rings, corners = struct.unpack("<2I", raw[4:12])
     assert raw[:4] == b"SQR1" and len(raw) == 12 + -(-rings // 4) * 4 + 4 * rings + 8 * corners
-    assert gzip.decompress((STREETS / "canopy.bin.gz").read_bytes())[:4] == b"CNP1"
-    assert gzip.decompress((STREETS / "model.bin.gz").read_bytes())[:4] == b"TRG1"
+    assert dense.read(STREETS / "canopy.bin")[:4] == b"CNP1"
+    assert dense.read(STREETS / "model.bin")[:4] == b"TRG1"
