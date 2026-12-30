@@ -1,7 +1,7 @@
 """Ban Jelacic Square for the real look: Fernkorn's Ban Jelacic on his pedestal, the Mandusevac fountain in its pit, and
 what the city's 3D model leaves off the two houses behind them: the gable and the oriel of No. 6, the turrets of No. 7.
 
-    $S/bin/python blender/trg.py --out web/models [--preview DIR]
+    python blender/trg.py --out web/models [--preview DIR]
 
 What is measured: the pedestal's height (5.04 m), its length and its turn come from the city's own 3D model, the
 fountain's place and its octagon from OpenStreetMap. The rest is modelled by eye to the photographs the map already
@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import gzip
+import itertools
 import math
 import struct
 import sys
@@ -306,7 +307,24 @@ def lettering(lines):
 
 # ---------- Mandusevac ----------
 RIM, LEDGE, FLOOR_R, DEEP = 7.10, 6.30, 5.50, 0.92             # the octagon's reach at the pavement, at the ledge; the round floor
+FULL = 0.335                                                  # the water over the floor
 SPAN = math.tan(math.pi / 8)
+
+
+def turn_out(stone):
+    """Every face of the pit towards who looks at it: treads and floor up, walls to the middle, the basin's outside and the
+    coping's edge away from it. The light goes by which way a face looks."""
+    for i, q in enumerate(stone.f):
+        p = [Vector(stone.v[k]) for k in q]
+        n = sum(((p[k] - p[0]).cross(p[k + 1] - p[0]) for k in range(1, len(p) - 1)), Vector())
+        c = sum(p, Vector()) / len(p)
+        r = math.hypot(c.x, c.y)
+        if abs(n.z) > 0.6 * n.length:
+            good = n.z > 0
+        else:
+            good = (n.x * c.x + n.y * c.y > 0) == (r > RIM + 0.45 or 2.55 < r < 3.2)
+        if not good:
+            stone.f[i] = q[::-1]
 
 
 def well(stone, water, iron, foam):
@@ -343,19 +361,37 @@ def well(stone, water, iron, foam):
                 s = flight if s0 > 0 else -flight
                 q = [at(RIM, s, top), at(RIM, s, -DEEP), at(LEDGE, s, -DEEP), at(LEDGE, s, mid), at(RIM, s, mid)]
                 stone.add(q, [(4, 3, 2, 1) if s < 0 else (1, 2, 3, 4)])
-        # the floor out to the lowest step
-        o0, o1 = (RIM) * SPAN, 2.3
-        stone.add([at(RIM, -o0, -DEEP), at(RIM, o0, -DEEP), at(o1, o1 * SPAN, -DEEP), at(o1, -o1 * SPAN, -DEEP)], [(0, 1, 2, 3)])
+        # the floor in rings and strips, from under the basin to the lowest step or the seat: the open sky is told at its corners
+        last = RIM - 5 * (RIM - FLOOR_R - 0.02) / 6             # where the lowest riser stands
+        foot = [2.80, 3.14, 3.6, 4.4, 5.1, last, LEDGE]
+        for d0, d1 in itertools.pairwise(foot):
+            if step and d0 >= last:
+                strips = [(-d1 * SPAN, -flight, -d0 * SPAN, -flight), (flight, d1 * SPAN, flight, d0 * SPAN)]
+            else:
+                strips = [(d1 * SPAN * a, d1 * SPAN * b, d0 * SPAN * a, d0 * SPAN * b) for a, b in itertools.pairwise(np.linspace(-1, 1, 7))]
+            for a, b, a0, b0 in strips:
+                stone.add([at(d1, a, -DEEP), at(d1, b, -DEEP), at(d0, b0, -DEEP), at(d0, a0, -DEEP)], [(0, 1, 2, 3)])
     seg = 56
     ring = lambda r, z: [(r * math.cos(math.tau * j / seg), r * math.sin(math.tau * j / seg), z) for j in range(seg)]  # noqa: E731
-    # the basin: a footing, a gutter, and a rim as round as a tyre
-    prof = [(2.62, -0.02), (2.60, 0.05), (2.44, 0.07), (2.36, 0.07), (2.34, 0.16), (2.31, 0.26), (2.24, 0.335), (2.14, 0.365), (2.03, 0.350), (1.95, 0.29), (1.92, 0.20), (1.92, -0.05), (0.01, -0.06)]
+    # the basin: a footing, a gutter, and a rim as round as a tyre, the water nearly at its top
+    prof = [(3.12, -0.02), (3.10, 0.05), (2.94, 0.07), (2.86, 0.07), (2.85, 0.17), (2.80, 0.29), (2.70, 0.375), (2.57, 0.405), (2.45, 0.385), (2.37, 0.32), (2.34, 0.22), (2.34, -0.05), (0.01, -0.06)]
     stone.grid([ring(r, z - DEEP) for r, z in prof], cap=False)
-    water.add([*ring(1.95, 0.265 - DEEP), (0, 0, 0.265 - DEEP)], [(j, (j + 1) % seg, seg) for j in range(seg)])
+    turn_out(stone)
+    # the steps' own ends, where they stand over the seats beside them and out past those
+    run = (RIM - FLOOR_R - 0.02) / 6
+    for k in range(0, 8, 2):
+        for i in range(5):
+            d1, d0, z = RIM - i * run, RIM - (i + 1) * run, 0.03 - (i + 1) * (DEEP + 0.03) / 6
+            for a, b, low in ((max(d0, LEDGE), d1, -DEEP * 0.48), (d0, min(d1, LEDGE), -DEEP)):
+                if b - a > 1e-6 and z > low + 1e-6:
+                    for s in (-1, 1):
+                        q = [turn[k] @ Vector((d, s * 0.80 * RIM * SPAN, h)) for d, h in ((a, low), (b, low), (b, z), (a, z))]
+                        stone.add(q, [(0, 1, 2, 3)[::-s]])
+    water.add([*ring(2.38, FULL - DEEP), (0, 0, FULL - DEEP)], [(j, (j + 1) % seg, seg) for j in range(seg)])
     # the spring in the middle: a hand-high mound and the water thrown up out of it
     jet = lambda r, z, k: [(r * (1 + 0.16 * math.sin(3 * a + 1.7 * k) + 0.10 * math.sin(5 * a - k)) * math.cos(a), r * math.sin(a) * (1 + 0.12 * math.cos(4 * a + k)), z)  # noqa: E731
                            for a in (math.tau * j / 14 for j in range(14))]
-    foam.grid([jet(r, z + 0.265 - DEEP, k) for k, (r, z) in enumerate(((0.20, -0.01), (0.185, 0.05), (0.165, 0.12), (0.145, 0.22), (0.120, 0.33), (0.085, 0.43), (0.045, 0.50), (0.008, 0.54)))], cap=False)
+    foam.grid([jet(r, z + FULL - DEEP, k) for k, (r, z) in enumerate(((0.20, -0.01), (0.185, 0.05), (0.165, 0.12), (0.145, 0.22), (0.120, 0.33), (0.085, 0.43), (0.045, 0.50), (0.008, 0.54)))], cap=False)
     # posts and chains round it, open where the steps are
     r1 = (RIM + 0.42) / math.cos(math.pi / 8)
     posts = [turn[k] @ Vector((r1 * math.cos(math.pi / 8), r1 * math.sin(math.pi / 8) * s, 0)) for k in range(8) for s in (-1, 1)][::1]
@@ -537,13 +573,15 @@ def rays(n):
     return out
 
 
-def assemble(parts, angle, reach=5.0, samples=72, ground=True):
-    """parts: [(object or Mesh, kind)]. Corners split where faces meet hard, each with its normal and its open sky."""
+def assemble(parts, angle, reach=5.0, samples=72, ground=True, turned=(), out=0.0):
+    """parts: [(object or Mesh, kind)]. Corners split where faces meet hard, each with its normal and its open sky. turned: the
+    kinds whose faces look the right way already. out: metres in from its corners where a face looks for the sky; a corner sunk
+    into its neighbour looks from further in, or both ends of a pier under a beam would leave all of it black."""
     pos, nor, kind, tri, faces = [], [], [], [], []
     for part, k in parts:
         o = from_mesh(part, "part") if isinstance(part, Mesh) else part
         me = o.data
-        if k >= YELLOW:                                       # slabs and boxes are set down either way round: turn them all outward
+        if k >= YELLOW and k not in turned:                                       # slabs and boxes are set down either way round: turn them all outward
             b = bmesh.new()
             b.from_mesh(me)
             bmesh.ops.recalc_face_normals(b, faces=b.faces)
@@ -586,11 +624,28 @@ def assemble(parts, angle, reach=5.0, samples=72, ground=True):
         verts, extra = [*map(tuple, p)], []
     tree = BVHTree.FromPolygons(verts, faces + extra)
     dirs, sky = rays(samples), np.zeros(len(p))
+    # In the pit walls and floor meet at every corner: there the sky is looked for a hand's breadth out on the faces themselves.
+    at, way = p.copy(), None
+    if ground == "pit" or out:
+        t = np.array(tri)
+        middle, many = np.zeros_like(p), np.zeros(len(p))
+        for c in range(3):
+            np.add.at(middle, t[:, c], p[t].mean(1))
+            np.add.at(many, t[:, c], 1)
+        way = middle / np.maximum(many, 1)[:, None] - p
+        long = np.linalg.norm(way, axis=1, keepdims=True)
+        at += way * np.minimum(0.25, (out or 0.09) / np.maximum(long, 1e-6))
     for i in range(len(p)):
         v = Vector(n[i]).normalized()
         a = v.orthogonal().normalized()
         b = v.cross(a)
-        o, free = Vector(p[i]) + v * 0.012, 0.0
+        o, free = Vector(at[i]) + v * 0.012, 0.0
+        if out:
+            for share in (0.0, 0.12, 0.25, 0.5, 0.8):
+                o = Vector(at[i] + way[i] * share) + v * 0.012
+                sunk = [tree.ray_cast(o, a * x + b * y + v * z, reach) for x, y, z in dirs[::5]]
+                if sum(h[0] is not None and h[1].dot(h[0] - o) > 0 for h in sunk) * 3 < len(sunk):
+                    break
         for x, y, z in dirs:
             hit = tree.ray_cast(o, a * x + b * y + v * z, reach)
             free += 1 if hit[0] is None else min(1, hit[3] / reach) ** 0.6 * 0.6
@@ -598,15 +653,15 @@ def assemble(parts, angle, reach=5.0, samples=72, ground=True):
     return p, n, sky, np.array(kind), np.array(tri)
 
 
-def write(path, meshes):
+def write(path, meshes, unit=1000):
     blob = MAGIC + struct.pack("<I", len(meshes))
     body = b""
     for p, n, sky, kind, tri in meshes:
-        assert len(p) < 65536 and np.abs(p).max() < 32
+        assert len(p) < 65536 and np.abs(p).max() * unit < 32767
         order = np.c_[p[:, 0], p[:, 2], -p[:, 1]]              # three.js: y up
         normal = np.c_[n[:, 0], n[:, 2], -n[:, 1]]
         blob += struct.pack("<II", len(p), tri.size)
-        body += np.c_[np.round(order * 1000), kind].astype("<i2").tobytes()
+        body += np.c_[np.round(order * unit), kind].astype("<i2").tobytes()
         body += np.c_[np.round(normal * 127), np.round(np.clip(sky, 0, 1) * 127)].astype("<i1").tobytes()
         idx = tri.astype("<u2").tobytes()
         body += idx + b"\0" * (-len(idx) % 4)
@@ -622,7 +677,7 @@ LOOK = {BRONZE: ((0.022, 0.030, 0.027), 0.42, 0.7), STONE: ((0.030, 0.030, 0.031
         GILT: ((0.75, 0.48, 0.12), 0.35, 0.8), PANE: ((0.03, 0.035, 0.04), 0.1, 0.0)}
 
 
-def preview(folder, meshes):
+def preview(folder, meshes, views=None):
     for i, (p, n, sky, kind, tri) in enumerate(meshes):
         me = bpy.data.meshes.new("shown")
         me.from_pydata([tuple(q) for q in p], [], [tuple(t) for t in tri])
@@ -634,7 +689,8 @@ def preview(folder, meshes):
             b.inputs["Roughness"].default_value = rough
             b.inputs["Metallic"].default_value = metal
             me.materials.append(mat)
-        me.polygons.foreach_set("material_index", [int(kind[t[0]]) for t in tri])
+        nth = {k: j for j, k in enumerate(LOOK)}
+        me.polygons.foreach_set("material_index", [nth[int(kind[t[0]])] for t in tri])
         me.polygons.foreach_set("use_smooth", [True] * len(tri))
         me.normals_split_custom_set_from_vertices([tuple(q) for q in n])
         o = bpy.data.objects.new("shown", me)
@@ -655,7 +711,7 @@ def preview(folder, meshes):
     scene.camera, scene.render.engine = cam, "CYCLES"
     scene.cycles.samples, scene.cycles.use_denoising = 24, False
     scene.view_settings.view_transform = "Standard"
-    for name, eye, at, lens, size in (("ban-side", (7.5, -18, 1.7), (0.4, 0, 5.4), 38, (900, 1000)), ("ban-front", (13, -8, 1.7), (0.3, 0, 5.6), 38, (900, 1000)),
+    for name, eye, at, lens, size in views or (("ban-side", (7.5, -18, 1.7), (0.4, 0, 5.4), 38, (900, 1000)), ("ban-front", (13, -8, 1.7), (0.3, 0, 5.6), 38, (900, 1000)),
                                       ("ban-close", (5.6, -11.0, 7.6), (0.5, 0, 8.1), 42, (1000, 1000)), ("well", (31.2, 2.0, 1.65), (40, 0, -0.6), 26, (1200, 800)),
                                       ("houses", (55, -24, 8.5), (82.5, 1.5, 20.3), 52, (1500, 1000)), ("bay", (70, -20, 12), (76.5, 1.0, 17.5), 62, (900, 1100))):
         cam.location = eye

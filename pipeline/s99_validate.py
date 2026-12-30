@@ -1817,7 +1817,10 @@ def _independent_roads(raw, doc):
         cls = raw[20 + wi]
         if cls >= len(doc.get("classes", [])):
             raise ValueError("ZGR2 class index")
-        width = doc.get("classWidths", {}).get(doc["classes"][cls], raw[20 + nw + wi] / 4)
+        width = raw[20 + nw + wi] / 4
+        exact = doc.get("classWidths", {}).get(doc["classes"][cls])
+        if exact is not None and abs(exact - width) <= 0.125:
+            width = exact
         out.append({"offset": offset, "cls": doc["classes"][cls], "w": float(width),
                     "points": np.asarray(points, dtype="<f4")})
         offset += int(count)

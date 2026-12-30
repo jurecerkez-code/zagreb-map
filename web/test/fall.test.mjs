@@ -3,10 +3,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
-import { falling, waved, townMap, FALL_GLSL, LANDS, FALL_S, WAVE_S, TOWN } from '../fall.js';
+import { falling, waved, risen, townMap, FALL_GLSL, LANDS, FALL_S, RISE_S, WAVE_S, TOWN } from '../fall.js';
 import { paceYear, paceTime, pathAt, landsAt } from '../film.js';
 import { FILM_NAMES } from '../film-names.js';
-import { LIVES } from '../dust.js';
 import { readAttrs } from '../tile.js';
 
 test('a building falls ever faster, stops on the ground and settles at its own height', () => {
@@ -22,16 +21,17 @@ test('a building falls ever faster, stops on the ground and settles at its own h
     for (let s = LANDS; s <= 1; s += 0.01) { const [up, tall] = falling(s, seed); assert.equal(up, 0); assert.ok(tall > 0.85 && tall < 1.06, `${tall}`); }
     assert.ok(Math.abs(falling(1, seed)[1] - 1) < 1e-9);
   }
-  assert.ok(FALL_GLSL.includes(LANDS.toFixed(4)) && FALL_GLSL.includes(FALL_S.toFixed(4)), 'the shader has the same numbers');
+  assert.ok(FALL_GLSL.includes(LANDS.toFixed(4)) && FALL_GLSL.includes(RISE_S.toFixed(4)) && FALL_S > 1, 'the shader has the same numbers');
 });
 
-test('the last wave has every building down, and its dust laid, before it ends', () => {
-  assert.ok(waved(0, 0, 0) <= 0, 'nobody is down before it starts');
-  const last = waved(1e6, 1, 1);
-  assert.ok(last >= 1, `the furthest building is at ${last}`);
-  assert.ok((last - LANDS) * FALL_S / LIVES > 0.5, 'and most of the dust it raised is gone');
+test('the last wave has every building at its full height before it ends, and nobody hangs in the air', () => {
+  assert.ok(waved(0, 0, 0) <= 0, 'nobody is up before it starts');
+  assert.ok(waved(1e6, 1, 1) >= 1, `the furthest building is at ${waved(1e6, 1, 1)}`);
   assert.ok(waved(0, 0, 0.3) > waved(1500, 0, 0.3), 'it runs outwards');
   assert.ok(WAVE_S < 6);
+  let was = 0;
+  for (let s = 0; s <= 1; s += 0.02) { const h = risen(s); assert.ok(h >= was && h <= 1); was = h; }
+  assert.deepEqual([risen(-1), risen(0), risen(1), risen(3)], [0, 0, 1, 1]);
 });
 
 test('the film’s clock runs one way, and a paused year finds its place in it again', () => {

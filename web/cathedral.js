@@ -2,6 +2,7 @@
 // its west front to the photographs on its cards: the church as it stood until the earthquake of March 2020, both spires
 // whole. The light mesh (220 KB) comes with the city; the one with every crocket (1 MB) only once someone comes near.
 // The city model's own blank block steps aside for it, and stays what a click finds.
+import { steady } from './net.js';
 import { SHADOWMAP_GLSL, REAL_GLSL, STILL_LAYER } from './real.js';
 import { falling } from './fall.js';
 import { parseMeshes } from './trg.js';
@@ -294,7 +295,7 @@ export function stoneMaterial(THREE, uniforms, pillar = false) {
   return new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, uniforms: own, vertexShader: VERT, fragmentShader: FRAG, side: THREE.DoubleSide });
 }
 export async function loadStone(THREE, material, url, unit = UNIT) {
-  const res = await fetch(url);
+  const res = await steady(url);
   if (!res.ok) throw new Error(`${url}: ${res.status}`);
   const { xyz, kind, dir, idx } = joined(parseMeshes(await gunzip(await res.arrayBuffer())), unit), g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(xyz, 3));

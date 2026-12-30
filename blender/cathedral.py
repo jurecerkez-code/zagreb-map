@@ -1,6 +1,6 @@
 """Zagreb Cathedral for the real look, as Schmidt and Bolle left it and as it stood until the earthquake of 22 March 2020.
 
-    $S/bin/python blender/cathedral.py --out web/models [--preview DIR]
+    python blender/cathedral.py --out web/models [--preview DIR]
 
 What is measured: the plan, every eaves and ridge height, the two spires' height and where they stand come from the
 city's own 3D model (building 92547), which has the walls blank and the spires as blunt shafts. The west front is modelled

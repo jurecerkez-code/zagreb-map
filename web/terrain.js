@@ -22,17 +22,33 @@ export const LOD_TOL = 1.0;
 // How long app.js waits for web/terrain-worker.js. A worker that hangs would leave the map with its water but no land:
 // after this the terrain counts as failed, and the flat land is fetched instead.
 export const WORKER_TIMEOUT_MS = 30_000;
+// Calls give() once `ms` have passed in which this page could have heard an answer; returns how to call it off. The page
+// may itself stand still for longer than that (a software renderer compiles its shaders on this thread: 29 s on a CI
+// machine), and then the deadline's timer would run before the answer that waits behind it. So the time is counted in
+// steps, and a step that comes late counts as no more than two.
+export function deadline(ms, give) {
+  const step = Math.min(1000, ms / 10);
+  let left = ms, last = performance.now(), timer;
+  const tick = () => {
+    const now = performance.now();
+    left -= Math.min(now - last, 2 * step);
+    last = now;
+    if (left <= 0) give(); else timer = setTimeout(tick, Math.min(step, left));
+  };
+  timer = setTimeout(tick, step);
+  return () => clearTimeout(timer);
+}
 // Posts one message to a worker and resolves with its answer ({ok: true, ...}); rejects on {ok: false, error}, on an
 // error event, or with no answer within `ms`. The worker is terminated whichever happens.
 export function askWorker(worker, message, transfer = [], ms = WORKER_TIMEOUT_MS) {
-  let timer;
+  let off;
   return new Promise((resolve, reject) => {
-    timer = setTimeout(() => reject(new Error(`the terrain worker gave no answer in ${ms / 1000} s`)), ms);
+    off = deadline(ms, () => reject(new Error(`the terrain worker gave no answer in ${ms / 1000} s`)));
     worker.onmessage = ({ data }) => (data.ok ? resolve(data) : reject(new Error(data.error)));
     worker.onerror = e => reject(new Error(e.message || 'the terrain worker failed'));
     worker.postMessage(message, transfer);
   }).finally(() => {
-    clearTimeout(timer);
+    off();
     worker.terminate();
   });
 }
@@ -46,18 +62,18 @@ export const FETCH_TIMEOUT_MS = 30_000;
 // aborts (a fetch stops downloading) and the promise rejects, naming `what`.
 export function withTimeout(run, ms, what) {
   const ctl = new AbortController();
-  let timer;
+  let off = () => {};
   return new Promise((resolve, reject) => {
     const alive = () => {
-      clearTimeout(timer);
-      timer = setTimeout(() => {
+      off();
+      off = deadline(ms, () => {
         reject(new Error(`${what} stalled: no data for ${ms / 1000} s`));
         ctl.abort();
-      }, ms);
+      });
     };
     alive();
     run(ctl.signal, alive).then(resolve, reject);
-  }).finally(() => clearTimeout(timer));
+  }).finally(() => off());
 }
 
 // terrain.bin (pipeline/terrain.py pack): a 64-byte header, then levels, the two byte planes of the predicted heights,
@@ -288,12 +304,56 @@ function checkChunkCells(T, chunkCells) {
   }
 }
 
-// The shared vertex grid of chunkIndices: Int16 (x, 0, z) in decimetres from the chunk's corner.
-export function chunkVertices(T, chunkCells) {
+// The shared vertex grid of chunkIndices: Int16 (x, 0, z) in decimetres from the chunk's corner. fine: points a cell's
+// side is cut into (fineIndices).
+export function chunkVertices(T, chunkCells, fine = 1) {
   checkChunkCells(T, chunkCells);
-  const V = chunkCells + 1, pos = new Int16Array(V * V * 3), step = Math.round(T.cell * 10);
+  const V = chunkCells * fine + 1, pos = new Int16Array(V * V * 3), step = Math.round(T.cell * 10 / fine);
   for (let j = 0; j < V; j++) for (let i = 0; i < V; i++) pos.set([i * step, 0, j * step], (j * V + i) * 3);
   return pos;
+}
+
+// The ground close by. Everything that stands on the map (houses, trees, trams, people) stands on the bilinear surface
+// between the grid's nodes, and two flat triangles are not that surface: across a cell of 40 m whose corners do not lie
+// in one plane they pass over or under it by a quarter of its twist, half a metre on many a street of Zagreb and 4.9 m
+// at the worst. A tram sank into the road there, or flew. So a chunk near the eye draws its bent cells in FINE x FINE
+// pieces, which brings the difference down sixteen times. An edge is cut only where the cells on both sides of it are:
+// everywhere else its points move to the nearer corner, so no edge has a point on one side alone (a pinhole).
+// lod0: the chunk's own list (chunkIndices); bent(i, j): how far, in metres, two triangles would miss in that cell of the
+// chunk. Indices are into chunkVertices(T, chunkCells, fine). null: nothing in it is bent.
+export const BENT = 0.06;
+export const fineOf = chunkCells => (chunkCells * 4 + 1 <= 256 ? 4 : chunkCells * 2 + 1 <= 256 ? 2 : 1);
+export function fineIndices(lod0, chunkCells, bent, fine = fineOf(chunkCells)) {
+  const V = chunkCells + 1, W = chunkCells * fine + 1, cells = new Uint8Array(chunkCells * chunkCells);
+  let any = 0;
+  for (let k = 0; k < lod0.length; k += 6) {
+    const i = lod0[k] % V, j = Math.floor(lod0[k] / V), b = fine > 1 && bent(i, j) > BENT;
+    cells[j * chunkCells + i] = b ? 2 : 1;
+    any += b;
+  }
+  if (!any) return null;
+  const out = new Uint16Array((lod0.length / 6 - any) * 6 + any * fine * fine * 6);
+  const isBent = (i, j) => i >= 0 && j >= 0 && i < chunkCells && j < chunkCells && cells[j * chunkCells + i] === 2;
+  const snap = p => (p * 2 < fine ? 0 : fine);
+  let o = 0;
+  for (let j = 0; j < chunkCells; j++) for (let i = 0; i < chunkCells; i++) {
+    const kind = cells[j * chunkCells + i];
+    if (!kind) continue;
+    const s = kind === 2 ? 1 : fine, west = isBent(i - 1, j), east = isBent(i + 1, j), north = isBent(i, j - 1), south = isBent(i, j + 1);
+    const at = (p, q) => {
+      if (kind === 2) {
+        if ((q === 0 && !north) || (q === fine && !south)) p = snap(p);
+        if ((p === 0 && !west) || (p === fine && !east)) q = snap(q);
+      }
+      return (j * fine + q) * W + i * fine + p;
+    };
+    for (let q = 0; q < fine; q += s) for (let p = 0; p < fine; p += s) {
+      const a = at(p, q), b = at(p + s, q), c = at(p, q + s), d = at(p + s, q + s);
+      if (a !== b && a !== c && b !== c) { out[o++] = a; out[o++] = c; out[o++] = b; }
+      if (b !== c && c !== d && b !== d) { out[o++] = b; out[o++] = c; out[o++] = d; }
+    }
+  }
+  return out.slice(0, o);
 }
 
 // Orient a triangle list so every triangle faces up (+y): in x, z (z south), that is a negative cross product.

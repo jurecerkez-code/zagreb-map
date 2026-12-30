@@ -2,17 +2,17 @@
 
 ZET's GTFS shapes are simplified polylines (a point every 30 to 380 m), so a tram following one cut its corners and
 snapped its heading at every vertex. The mapped OpenStreetMap rails (`trams_rails.bin.gz`) have a point every few metres
-and lie 0.6 m from those shapes at the median. This step matches each shape to the rails (a Viterbi pass over the
-nearby rail segments, so a route never hops to the parallel track), smooths the result the way a rail bends, and writes
-a new tram version: same trips, same times, same names; new shape points and new distances for the stop calls.
+and lie 0.6 m from those shapes at the median. This step leads each shape over the network the rails form
+(pipeline/tram_route.py: from one track to another only where they meet), bends the result no tighter than a tram's rail
+bends, and writes a new tram version: same trips, same times, same names; new shape points and new distances for the
+stop calls.
 
-    uv run python -m pipeline.s18_tram_rails --src /tmp/zet --dst v20261227-days
+    uv run python -m pipeline.s18_tram_rails --src /tmp/zet --dst v20261227-rails
 
 Trams repeat themselves: 11,708 trips of ten kinds of day keep to some 350 patterns of stops and seconds. The page gets
 each pattern once, its seconds counted from the trip's start, and every trip's row names its pattern and its days.
 
-Nothing is invented: where no rail lies within SEARCH_M of a shape (a depot loop nobody mapped), the shape's own line is
-kept there. A track newer than the map's rails (line 8 to Kamenarka) is laid along that line, marked `zet` in the index.
+Nothing is invented: where no mapped rail goes on (a depot loop nobody mapped), the shape's own line is kept. A track newer than the map's rails (line 8 to Kamenarka) is laid along that line, marked `zet` in the index.
 """
 from __future__ import annotations
 
@@ -22,15 +22,11 @@ import json
 from pathlib import Path
 
 import numpy as np
-from scipy.ndimage import gaussian_filter1d
 from scipy.spatial import cKDTree
 
+from .tram_route import Rails, bend, dense, route
+
 DATA = Path("web/data")
-STEP_M = 4.0        # metres between two matched samples of a shape
-SEARCH_M = 7.0      # rails further than this from the shape are not candidates
-SIGMA_D = 1.4       # metres: how far a GTFS shape typically lies from its own rail
-SIGMA_A = 0.16      # radians: how much one step may turn away from the rail it is on
-SMOOTH_M = 2.6      # metres: the smoothing kernel, well under the tightest Zagreb curve (about 18 m)
 NEW_M = 12.0        # metres: a route this far from every rail, for NEW_RUN_M of its way, runs on a track not mapped yet
 NEW_RUN_M = 60.0
 TOL_M = 0.035       # metres: how much the thinned line may leave the smoothed one
@@ -38,77 +34,6 @@ TOL_M = 0.035       # metres: how much the thinned line may leave the smoothed o
 
 def read(path: Path) -> np.ndarray:
     return np.frombuffer(gzip.decompress(path.read_bytes()), "<f4").reshape(-1, 2).astype(float)
-
-
-def resample(p: np.ndarray, step: float) -> np.ndarray:
-    d = np.r_[0, np.cumsum(np.hypot(*np.diff(p, axis=0).T))]
-    keep = np.r_[True, np.diff(d) > 1e-6]
-    p, d = p[keep], d[keep]
-    n = max(2, int(round(d[-1] / step)) + 1)
-    s = np.linspace(0, d[-1], n)
-    return np.c_[np.interp(s, d, p[:, 0]), np.interp(s, d, p[:, 1])]
-
-
-def rail_samples(ways: list[np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
-    """Every rail cut to half-metre samples, with the rail's own direction at each."""
-    pts, dirs = [], []
-    for w in ways:
-        r = resample(w, 0.5)
-        t = np.gradient(r, axis=0)
-        t /= np.maximum(np.hypot(*t.T), 1e-9)[:, None]
-        pts.append(r)
-        dirs.append(t)
-    return np.concatenate(pts), np.concatenate(dirs)
-
-
-def match(shape: np.ndarray, tree: cKDTree, pts: np.ndarray, dirs: np.ndarray) -> tuple[np.ndarray, float]:
-    """The shape's samples moved onto the rails, and the share of them that found one."""
-    s = resample(shape, STEP_M)
-    head = np.gradient(s, axis=0)
-    head /= np.maximum(np.hypot(*head.T), 1e-9)[:, None]
-    states: list[tuple[np.ndarray, np.ndarray, np.ndarray]] = []
-    for i, p in enumerate(s):
-        near = np.array(tree.query_ball_point(p, SEARCH_M), dtype=int)
-        # One candidate per rail running by: the samples that lie square across the direction of travel.
-        if len(near):
-            rel = pts[near] - p
-            along = np.abs(rel @ head[i])
-            parallel = np.abs((dirs[near] * head[i]).sum(1)) > 0.72
-            near = near[(along < 0.30) & parallel]
-        if len(near):
-            cand, tang = pts[near], dirs[near] * np.sign((dirs[near] * head[i]).sum(1))[:, None]
-            cost = 0.5 * (np.hypot(*(cand - p).T) / SIGMA_D) ** 2
-        else:
-            cand, tang, cost = p[None], head[i][None], np.array([9.0])
-        states.append((cand, tang, cost))
-    total, back = states[0][2].copy(), []
-    for (a, ta, _), (b, tb, cb) in zip(states[:-1], states[1:], strict=True):
-        step = b[None] - a[:, None]
-        length = np.maximum(np.hypot(step[..., 0], step[..., 1]), 1e-6)
-        u = step / length[..., None]
-        # A tram leaves along the rail it is on and arrives along the next: a sideways hop fails both.
-        out = np.arccos(np.clip((u * ta[:, None]).sum(-1), -1, 1))
-        into = np.arccos(np.clip((u * tb[None]).sum(-1), -1, 1))
-        move = 0.5 * ((out / SIGMA_A) ** 2 + (into / SIGMA_A) ** 2) * 0.5 + ((length - STEP_M) / 1.5) ** 2
-        t = total[:, None] + move
-        back.append(t.argmin(0))
-        total = t.min(0) + cb
-    k = int(total.argmin())
-    path = [k]
-    for b in reversed(back):
-        k = int(b[k])
-        path.append(k)
-    path.reverse()
-    found = np.mean([len(st[0]) > 1 or st[2][0] < 9.0 for st in states])
-    return np.array([st[0][j] for st, j in zip(states, path, strict=True)]), float(found)
-
-
-def smooth(p: np.ndarray) -> np.ndarray:
-    q = resample(p, 0.5)
-    f = gaussian_filter1d(q, SMOOTH_M / 0.5, axis=0, mode="nearest")
-    # The ends stay where they are: ease the filter in over its own width.
-    w = np.clip(np.minimum(np.arange(len(q)), np.arange(len(q))[::-1]) * 0.5 / (3 * SMOOTH_M), 0, 1)[:, None]
-    return q * (1 - w) + f * w
 
 
 def thin(p: np.ndarray, tol: float) -> np.ndarray:
@@ -135,8 +60,8 @@ def thin(p: np.ndarray, tol: float) -> np.ndarray:
 def remap(old: np.ndarray, new: np.ndarray, dists: np.ndarray) -> np.ndarray:
     """Each distance along the old line as the distance along the new one, in order."""
     od = np.r_[0, np.cumsum(np.hypot(*np.diff(old, axis=0).T))]
-    dense = resample(new, 0.5)
-    nd = np.r_[0, np.cumsum(np.hypot(*np.diff(dense, axis=0).T))]
+    way = dense(new, 0.5)
+    nd = np.r_[0, np.cumsum(np.hypot(*np.diff(way, axis=0).T))]
     out, last, ratio = [], 0.0, nd[-1] / max(od[-1], 1e-6)
     for d in dists:
         p = np.array([np.interp(d, od, old[:, 0]), np.interp(d, od, old[:, 1])])
@@ -144,7 +69,7 @@ def remap(old: np.ndarray, new: np.ndarray, dists: np.ndarray) -> np.ndarray:
         guess = d * ratio
         win = np.flatnonzero((np.abs(nd - guess) < 160) & (nd >= last))
         if len(win):
-            k = win[np.hypot(*(dense[win] - p).T).argmin()]
+            k = win[np.hypot(*(way[win] - p).T).argmin()]
             last = float(nd[k])
         else:
             last = max(last, min(guess, nd[-1]))
@@ -156,7 +81,7 @@ def new_track(lines: list[np.ndarray], tree: cKDTree) -> list[np.ndarray]:
     """The stretches the routes drive where no rail is mapped, each track once, from mapped rail to mapped rail."""
     laid: list[np.ndarray] = []
     for line in lines:
-        p = resample(line, 2.0)
+        p = dense(line, 2.0)
         off = tree.query(p)[0]
         at = np.flatnonzero(off > NEW_M)
         for run in np.split(at, np.flatnonzero(np.diff(at) > 30) + 1):
@@ -201,24 +126,24 @@ def main() -> None:
     shapes, rails = read(src / "trams_shapes.bin.gz"), read(src / "trams_rails.bin.gz")
     trips = np.frombuffer(gzip.decompress((src / "trams_trips.bin.gz").read_bytes()), "<i4").reshape(-1, 5)
     stops = np.frombuffer(gzip.decompress((src / "trams_stops.bin.gz").read_bytes()), "<i4").reshape(-1, 5).copy()
-    pts, dirs = rail_samples([rails[w["offset"]:w["offset"] + w["count"]] for w in meta["rails"]["index"]])
-    tree = cKDTree(pts)
+    ways = [rails[w["offset"]:w["offset"] + w["count"]] for w in meta["rails"]["index"]]
+    network, tree = Rails(ways), cKDTree(np.concatenate([dense(w, 0.5) for w in ways]))
 
     lines, index, offset, off_after = [], [], 0, []
     for k, s in enumerate(meta["shapes"]):
         old = shapes[s["offset"]:s["offset"] + s["count"]]
-        on_rail, found = match(old, tree, pts, dirs)
-        new = thin(smooth(on_rail), TOL_M)
+        way, bare = route(old, network)
+        new = thin(bend(way), TOL_M)
         new = np.round(new * 64) / 64            # 1.6 cm: exact in a float32, and its spare bits compress away
         new = new[np.r_[True, np.hypot(*np.diff(new, axis=0).T) > 1e-6]]
-        q = tree.query(resample(new, 2.0))[0]
+        q = tree.query(dense(new, 2.0))[0]
         off_after.append(q)
         length = float(np.hypot(*np.diff(new, axis=0).T).sum())
         index.append({**s, "offset": offset, "count": len(new), "length_m": round(length, 1)})
         offset += len(new)
         lines.append((old, new))
         print(f"{s['shape']:>8}  {s['length_m']:8.0f} -> {length:8.0f} m  {s['count']:4d} -> {len(new):4d} pts  "
-              f"on rails {found:5.1%}  off p95 {np.percentile(q, 95):.2f} m")
+              f"off the map's rails {bare:4.0f} m  off p95 {np.percentile(q, 95):.2f} m")
 
     # The stop calls of a pattern repeat over the day: each distinct run of distances is mapped once.
     cache: dict[tuple[int, bytes], np.ndarray] = {}

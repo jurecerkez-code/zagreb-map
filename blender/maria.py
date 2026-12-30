@@ -1,6 +1,6 @@
 """The column of the Virgin Mary with the fountain and the four angels before Zagreb Cathedral, for the real look.
 
-    $S/bin/python blender/maria.py --data <ara3d-data/assets> --out web/models [--cache DIR] [--only mary,faith] [--preview DIR]
+    python blender/maria.py --data <ara3d-data/assets> --out web/models [--cache DIR] [--only mary,faith] [--preview DIR]
 
 Anton Dominik Fernkorn's gilded figures on Hermann Bolle's column. Modelled by eye to the photograph the map shows on the
 monument's card (LBM1948, CC BY-SA 4.0). Its heights and widths were read off that picture in metres: the octagon of the

@@ -6,6 +6,8 @@
 //
 // pipeline/s17_zagreb_roads.py writes the ways (OpenStreetMap, ODbL): roads.json the index, roads.bin.gz the
 // points, lamps.bin.gz the 5,821 mapped street lamps lit at night.
+import { steady } from './net.js';
+import { shed } from './shed.js';
 import { gunzip } from './veg.js';
 import { TILE, KERB, EDGE_W, LIFT, CLASSES, PAVEMENT } from './roads-worker.js';
 import { nearestStreetDirection } from './monument-forms.js';
@@ -19,7 +21,7 @@ import { chooseDataFile, decodeRoads2, ROADS2_FORMAT } from './compact-data.js';
 import { allLamps } from './lamps.js';
 
 async function dataJson(url) {
-  const response = await fetch(url);
+  const response = await steady(url);
   if (!response.ok) throw new Error(`data ${response.status}: ${url}`);
   return response.json();
 }
@@ -34,7 +36,7 @@ export async function loadStreetData(base, config = null) {
   if (compact && !['roads0.bin', 'roads2.bin.gz'].includes(meta.file)) throw new Error('roads2: bad sibling file');
   const [ptsBuf, lampBuf] = await Promise.all([compact ? meta.file : 'roads.bin.gz', 'lamps.bin.gz']
     .map(async name => {
-      const response = await fetch(`${base}${name}`);
+      const response = await steady(`${base}${name}`);
       if (!response.ok) throw new Error(`data ${response.status}: ${name}`);
       const bytes = await response.arrayBuffer();
       return name.endsWith('.gz') ? gunzip(bytes) : bytes;
@@ -76,7 +78,7 @@ function radialTexture(THREE, stops) {
 
 // The fetch lands as early as it can (the page hands the layer in at boot); the grid lands when the terrain
 // answers. The worker starts on the later of the two.
-export async function makeRoads({ THREE, base, baseGrid = null, scene, surfaceAt, uniforms, on = true, config = null, compiled = async () => {} }) {
+export async function makeRoads({ THREE, base, baseGrid = null, scene, surfaceAt, uniforms, on = true, config = null, compiled = async () => {}, gl }) {
   const { meta, pts, lampPts } = await loadStreetData(base, config);
   // A card may be opened after the mesher transfers pts.buffer. Keep a small CPU copy for that later nearest-street view.
   const nearestPts = pts.slice();
@@ -287,13 +289,10 @@ export async function makeRoads({ THREE, base, baseGrid = null, scene, surfaceAt
 
   function addTile(t) {
     const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(t.pos, 3));
-    geo.setAttribute('aU', new THREE.BufferAttribute(t.aU, 1));
-    geo.setAttribute('aHalf', new THREE.BufferAttribute(t.aHalf, 1));
-    geo.setAttribute('aCls', new THREE.BufferAttribute(t.aCls, 1));
-    geo.setAttribute('aT', new THREE.BufferAttribute(t.aT, 1));
-    geo.setAttribute('aCut', new THREE.BufferAttribute(t.aCut, 1));
-    geo.setIndex(new THREE.BufferAttribute(t.idx, 1));
+    // The chip's copy is the only one (web/shed.js): the city's streets are fifty megabytes.
+    const only = (array, size, index) => shed(new THREE.BufferAttribute(array, size), gl, index);
+    for (const [name, array, size] of [['position', t.pos, 3], ['aU', t.aU, 1], ['aHalf', t.aHalf, 1], ['aCls', t.aCls, 1], ['aT', t.aT, 1], ['aCut', t.aCut, 1]]) geo.setAttribute(name, only(array, size));
+    geo.setIndex(only(t.idx, 1, true));
     // The culling sphere arrives computed (roads-worker.js): the main thread is array wrangling, not scans.
     geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(t.sphere.x, t.sphere.y, t.sphere.z), t.sphere.r);
     geo.userData = { hiCount: t.hiCount, full: t.idx.length };

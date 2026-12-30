@@ -5,7 +5,8 @@ import { readFileSync, statSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { BONE, CLIPS, parsePeople, poseBones, strideOf } from '../people.js';
 import { parseCars } from '../cars.js';
-import { idm, laneOff, busyness, tramAt, stepAside, CLEAR, SEATS } from '../street.js';
+import { SEATS, sitsAt } from '../street.js';
+import { idm, laneOff, busyness, tramAt, stepAside, CLEAR } from '../traffic.js';
 import { layout, CONTACT, SPAN } from '../wires.js';
 import { shownHour } from '../sun.js';
 import { STYLES, PLASTER, HOUSE, styleOf, markLooks, markStoreys, readLooks, KIND_FLOAT, PAINT_FLOAT, STYLE_GLSL } from '../walls.js';
@@ -154,4 +155,17 @@ test('the streets are as busy as the light says: an afternoon in the golden look
   assert.equal(shownHour('live', { hour: 7, minute: 30 }), 7.5);
   assert.equal(shownHour('night', midnight), 0.5);
   assert.equal(shownHour('night', noon), 21);
+});
+
+test('whoever sits by the wall sits inside the car: elbows, knees and feet too', () => {
+  const folk = parsePeople(raw), wall = 1.13 - 0.02;            // the body's half width at the feet (blender/tmk2200.py PROFILE), less the sheet
+  const flesh = { foreL: 0.045, handL: 0.04, thighL: 0.08, shinL: 0.06, footL: 0.045, toeL: 0.045 };
+  const at = Math.max(...SEATS.map(s => Math.abs(sitsAt(s))));
+  for (const p of folk.people) for (const clip of ['sit', 'sitPhone']) for (const t of [0, 0.25, 0.5, 0.75]) {
+    const { rows } = poseBones(p.joints, folk.parents, clip, t);
+    for (const [name, round] of Object.entries(flesh)) {
+      const o = BONE[name] * 12, j = p.joints[BONE[name]], x = Math.abs(rows[o] * j[0] + rows[o + 1] * j[1] + rows[o + 2] * j[2] + rows[o + 3]);
+      assert.ok(at + (x + round) * 1.05 < wall + 0.02, `${p.name} ${clip} ${name}: ${(at + (x + round) * 1.05).toFixed(3)} m from the middle`);
+    }
+  }
 });

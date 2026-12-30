@@ -106,7 +106,7 @@ export const WAVE_S = 300;
 export const FALL_S = 60;
 
 // How many flakes fall: fewer on a phone (a narrow screen or a coarse pointer), half again when the frame rate has
-// stayed under 30 for SLOW_S seconds while they fall.
+// stayed under 24 for SLOW_S seconds while they fall.
 export const FLAKES = { phone: 3500, desktop: 14000 };
 export const flakeCount = ({ small = false, slow = false } = {}) =>
   Math.round((small ? FLAKES.phone : FLAKES.desktop) / (slow ? 2 : 1));
@@ -314,9 +314,9 @@ export function makeWeather(THREE, { uniforms, camera, renderer, reduced = () =>
     points.visible = !!drawn && amount > 0 && !still;
     if (!points.visible) { lowFor = 0; lastSize = 0; return moved; }
     u.uAmount.value = smooth(amount);
-    // Half the flakes when the frame rate stays under 30 for SLOW_S seconds with them falling, once, for the rest of the
+    // Half the flakes when the frame rate stays under 24 (a phone that saves its battery shows 30 and no more) for SLOW_S seconds with them falling, once, for the rest of the
     // visit. One long frame does not count (fps(): frameRate leaves it out), nor a dip shorter than that.
-    lowFor = fps() < 30 ? lowFor + dt : 0;
+    lowFor = fps() < 24 ? lowFor + dt : 0;
     if (lowFor > SLOW_S) slow = true;
     const count = flakeCount({ small: small(), slow });
     if (geo.drawRange.count !== count) geo.setDrawRange(0, count);

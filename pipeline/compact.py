@@ -236,7 +236,10 @@ def read_roads2(doc, blob):
         if class_index >= len(doc["classes"]):
             raise ValueError("roads2: class index outside its table")
         cls_name = doc["classes"][class_index]
-        width = float(doc.get("classWidths", {}).get(cls_name, int(w4[i]) / 4))
+        # The class width is the exact one of the ways that quarter metres round; any other way keeps its own.
+        width = int(w4[i]) / 4
+        exact = doc.get("classWidths", {}).get(cls_name)
+        width = float(exact) if exact is not None and abs(exact - width) <= 0.125 else width
         out.append({"id": i, "name": -1, "cls": cls_name, "w": width,
                     "points": np.asarray(points, dtype="<f4")})
         offset += n

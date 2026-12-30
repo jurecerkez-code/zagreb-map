@@ -157,8 +157,11 @@ export const REAL_GLSL = /* glsl */`
   vec3 aerial(vec3 c, vec3 v) {
     float d = length(v);
     vec3 dir = v / max(d, 1e-3);
-    // The haze lies low: from the air less of the way runs through it.
-    float t = 1.0 - exp(-d * uHaze * mix(1.0, 0.55, smoothstep(60.0, 900.0, cameraPosition.y)));
+    // The haze lies low and thins out with height, to a third every 450 m: along the street the whole way runs through it,
+    // and of the way down from an aeroplane only the last few hundred metres.
+    float hi = max(cameraPosition.y, 0.0) / 450.0, lo = max(cameraPosition.y + v.y, 0.0) / 450.0, down = hi - lo;
+    float thick = abs(down) < 0.01 ? exp(-lo) : (exp(-lo) - exp(-hi)) / down;
+    float t = 1.0 - exp(-d * uHaze * thick);
     return mix(c, skyLin(normalize(vec3(dir.x, max(dir.y, 0.0) * 0.4, dir.z))), t);
   }
 `;

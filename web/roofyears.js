@@ -34,12 +34,10 @@ export function makeRoofYears(THREE, { attrs, stride, count, camera, renderer, u
   const xOf = gid => attrs.getFloat32(gid * stride + 12, true), zOf = gid => attrs.getFloat32(gid * stride + 16, true);
 
   function addTile(m) {
-    const n = m.nB, F = m.attr.length / Math.max(1, n);
-    const local = new Float32Array(n);
-    for (let v = 0; v < m.bld.length; v++) { const y = m.pos[3 * v + 1]; if (y > local[m.bld[v]]) local[m.bld[v]] = y; }
+    const n = m.nB, F = m.floats;
     for (let b = 0; b < n; b++) {
       const gid = m.attr[b * F + 3];
-      if (gid >= 0 && gid < count) { ground[gid] = m.attr[b * F + 8] / 10; top[gid] = local[b] / 10; }
+      if (gid >= 0 && gid < count) { ground[gid] = m.attr[b * F + 8] / 10; top[gid] = m.tops[b] / 10; }
     }
   }
 

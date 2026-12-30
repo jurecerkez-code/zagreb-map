@@ -7,15 +7,22 @@
 import { SEATS } from './street.js';
 
 // x forward and y left of a section's middle, h over the rails; yaw left of forward and pitch up, as first looked.
+// The seats are at the back, the head turned half to the window: so the whole car lies ahead, its roof, its straps and
+// its people, and the street runs past beside it. Turned square to the pane, on a phone nothing of the tram was seen.
 export const PLACES = {
-  right: { s: 0, x: -0.66, y: -0.80, h: 1.64, yaw: -1.02, pitch: 0.10, fov: 62, seat: [0, -0.75, -0.922] },
-  left: { s: 0, x: 0.33, y: 0.80, h: 1.64, yaw: 1.02, pitch: 0.10, fov: 62, seat: [0, 0.35, 0.922] },
-  front: { s: 0, x: 0.98, y: 0.30, h: 1.98, yaw: 0, pitch: -0.045, fov: 62 },
+  right: { s: 4, x: -0.62, y: -0.62, h: 1.64, yaw: -0.42, pitch: 0.07, fov: 60, seat: [4, -0.7, -0.922] },
+  left: { s: 4, x: -0.62, y: 0.62, h: 1.64, yaw: 0.42, pitch: 0.07, fov: 60, seat: [4, -0.7, 0.922] },
+  front: { s: 0, x: 1.18, y: 0.30, h: 1.98, yaw: 0, pitch: -0.045, fov: 62 },
   aisle: { s: 1, x: -2.9, y: 0.02, h: 1.98, yaw: 0, pitch: -0.06, fov: 66 },
   outside: { s: 2, x: -9, y: -7.5, h: 3.1, yaw: 0.42, pitch: -0.05, fov: 46, out: true },
 };
 export const ORDER = ['right', 'front', 'left', 'aisle', 'outside'];
 export const seatOf = place => (PLACES[place]?.seat ? SEATS.findIndex(s => s.s === PLACES[place].seat[0] && Math.abs(s.x - PLACES[place].seat[1]) < 0.01 && Math.abs(s.y - PLACES[place].seat[2]) < 0.01) : -1);
+// The seats kept empty for the view from a place: one's own, and those straight ahead of it whose heads would be all one saw.
+export function freeFor(place) {
+  const own = SEATS[seatOf(place)];
+  return own ? SEATS.map((s, i) => i).filter(i => { const s = SEATS[i], on = (s.x - own.x) * own.f; return s.s === own.s && Math.abs(s.y - own.y) < 0.1 && on > -0.1 && on < 1.7; }) : [];
+}
 
 // The axes of a section's frame { x, y, z, fx, fy, fz }: forward, up and left.
 export function axes(f) {

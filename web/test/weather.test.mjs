@@ -256,13 +256,13 @@ test('reduced motion: the weather is there at once, nothing falls, the water sta
   assert.equal(w.sky(THEMES.arg.sky), weatherSky(THEMES.arg.sky, 'snow'));
 });
 
-test('a phone gets fewer flakes; a frame rate that stays under 30 for two seconds halves them, for good', () => {
+test('a phone gets fewer flakes; a frame rate that stays under 24 for two seconds halves them, for good; 30 is all a phone on low power shows', () => {
   assert.equal(SLOW_S, 2);
   const phone = rig({ small: true });
   phone.w.set('snow', true);
   phone.run(0.1);
   assert.equal(phone.w.state().particles, FLAKES.phone);
-  const slow = rig({ fps: 24 });
+  const slow = rig({ fps: 20 });
   slow.w.set('rain', true);
   slow.run(1);
   assert.equal(slow.w.state().particles, FLAKES.desktop);

@@ -235,3 +235,41 @@ test('one slope a hand above the next is tiled down to it, with no wall between'
   }
   assert.ok(walls.length && walls.every(y => y > 80), `down to ${walls}`);
 });
+
+// How often a level ray along x or z (`way` 0 or 2), at height y and `s` across, passes a triangle at a depth between a and b.
+const passes = (m, way, s, y, a, b) => {
+  let n = 0;
+  for (let k = 0; k < m.idx.length; k += 3) {
+    const p = [0, 1, 2].map(o => { const v = 3 * m.idx[k + o]; return [m.pos[v + 2 - way], m.pos[v + 1], m.pos[v + way]]; });
+    const w = p.map((q, i) => { const [u, v] = [p[(i + 1) % 3], p[(i + 2) % 3]]; return (u[0] - s) * (v[1] - y) - (v[0] - s) * (u[1] - y); }), all = w[0] + w[1] + w[2];
+    if (!all || w.some(v => v * all < 0)) continue;
+    const at = w.reduce((t, v, i) => t + v * p[i][2], 0) / all;
+    if (at >= a && at <= b) n++;
+  }
+  return n;
+};
+
+test('a strip of roof at a knee\'s height before a house is gone, and the wall behind it stands on the ground', () => {
+  // The corner of the main square and Praška: 16 m high, its last 3 m to the street taken for a roof at 1.5 m, and the
+  // house's own height given as 2.6 m.
+  const t = pitched(NONE, [2.6]);
+  t.roofs = [roofOf([[[0, 160, 0], [200, 160, 0], [200, 160, 70]], [[0, 160, 0], [200, 160, 70], [0, 160, 70]], [[0, 15, 70], [200, 15, 70], [200, 15, 100]], [[0, 15, 70], [200, 15, 100], [0, 15, 100]]])];
+  const m = build(t);
+  for (const x of [23, 101, 187]) for (let y = 1; y < 160; y += 6) {
+    assert.ok(passes(m, 2, x, y, 66, 74), `a hole at ${x}, ${y}`);
+    assert.equal(passes(m, 2, x, y, 76, 104), 0, `something before the shops at ${x}, ${y}`);
+  }
+  // A terrace 7 m deep is no slip of the photograph.
+  const deep = pitched(NONE, [2.6]);
+  deep.roofs = [roofOf([[[0, 160, 0], [200, 160, 0], [200, 160, 30]], [[0, 160, 0], [200, 160, 30], [0, 160, 30]], [[0, 15, 30], [200, 15, 30], [200, 15, 100]], [[0, 15, 30], [200, 15, 100], [0, 15, 100]]])];
+  const n = build(deep);
+  for (let y = 1; y < 160; y += 6) assert.ok(passes(n, 2, 101, y, 26, 104), `a hole at ${y}`);
+  assert.ok(passes(n, 2, 101, 7, 96, 104));
+});
+
+test('a gable is closed over a wall that a second part of the house has built', () => {
+  for (const heights of [[9], [2, 6], [2, 9], [6, 6]]) {
+    const m = build(pitched(NONE, heights));
+    for (const [a, b] of [[-4, 4], [196, 204]]) for (const y of [3, 40, 58, 64, 75, 84]) assert.ok(passes(m, 0, 50, y, a, b), `${heights}: open at x ${a + 4}, height ${y}`);
+  }
+});

@@ -7,6 +7,7 @@
 // and its place, and the card still says "year unknown": the facade is a type and never a claim (About says so).
 //
 // Pure: the table, its GLSL and the atlas loader; app.js FRAG calls realWall().
+import { steady } from './net.js';
 
 // blender/facades.py LAYERS, in its order.
 export const LAYER = { histTri: 0, histArc: 1, histShop: 2, histDoor: 3, secession: 4, secBalcony: 5, secShop: 6,
@@ -497,7 +498,7 @@ function signs(THREE) {
 export async function loadFacades(THREE, base, uniforms, { size = 512, anisotropy = 4 } = {}) {
   const G = 4, side = size * G;
   const pixels = async name => {
-    const res = await fetch(`${base}${name}`);
+    const res = await steady(`${base}${name}`);
     if (!res.ok) throw new Error(`${name}: ${res.status}`);
     const bmp = await createImageBitmap(await res.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
     const c = typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(side, side)
@@ -543,7 +544,7 @@ export async function loadFacades(THREE, base, uniforms, { size = 512, anisotrop
 export async function loadShops(THREE, base, uniforms, { size = 512, anisotropy = 4 } = {}) {
   const w = size * 3, h = size * SHOPS.length;
   const pixels = async (name, cols) => {
-    const res = await fetch(`${base}${name}`);
+    const res = await steady(`${base}${name}`);
     if (!res.ok) throw new Error(`${name}: ${res.status}`);
     const bmp = await createImageBitmap(await res.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
     const c = typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(size * cols, h) : Object.assign(document.createElement('canvas'), { width: size * cols, height: h });

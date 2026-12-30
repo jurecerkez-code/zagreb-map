@@ -16,11 +16,12 @@ const unknownNowSource = source('function unknownNow()', 'uniforms.uShowUnknown.
 const stepUnknownSource = source('function stepUnknown(dt)', '// The switch changes in place');
 const flipUnknownSource = source('function flipUnknown()', '// ---------- Facing north');
 const invalidateSource = source('const invalidate = (ms = 0)', '// Something has come in from the network');
-const rateSource = source('  const fast = now < dirtyUntil', '  updateLods();');
+const arriveSource = source('const arrive = (ms = 0)', "controls.addEventListener('change'");
+const rateSource = source('  const moving = cameraMoves(now)', '  updateLods();');
 
 // Drive the actual unknown and rate-decision functions through the production frame order. renderer.render is the
 // observational seam: reaching uShowUnknown = 1 in cheap steps after the last due frame does not satisfy these tests.
-function unknownDrawLifecycle({ playing = true, pref = 'auto', shown = 0 } = {}) {
+function unknownDrawLifecycle({ playing = true, pref = 'auto', shown = 0, settled = true, cost = 16 } = {}) {
   const env = {
     uniforms: { uYearFrom: { value: 1199 }, uYear: { value: 2026 }, uShowUnknown: { value: shown }, uReal: { value: 0 },
       uLast: { value: { x: 0, z: 0, set(x, y, z) { this.x = x; this.y = y; this.z = z; } } } },
@@ -30,20 +31,21 @@ function unknownDrawLifecycle({ playing = true, pref = 'auto', shown = 0 } = {})
     store: {}, writePref() {}, syncUnknownSwitch() {}, drawHist() {},
     clearTimeout() {}, setTimeout() { return 1; },
     postcard: { on: false }, camera: {}, trams: null, ride: null,
-    quality: { frame() {} }, stepHoverTips() {},
+    quality: { frame() {} }, stepHoverTips() {}, cameraMoves: () => false,
     realWant: 0, life: null, mapRevealed: true, loaded: 1, frameMs: [16],
-    draws: [],
+    draws: [], curtain: { up: false },
   };
   const factory = new Function('env', `
     const { uniforms, config, maskTarget, calm, easeShown, prefAfterClick, unknownShown, UNKNOWN_IN_S, WAVE_S, controls, filmNote, T, store, writePref,
-      syncUnknownSwitch, drawHist, clearTimeout, setTimeout, postcard, camera, trams, ride, quality,
-      stepHoverTips, realWant, life, mapRevealed, loaded, frameMs, draws } = env;
+      syncUnknownSwitch, drawHist, clearTimeout, setTimeout, postcard, camera, trams, ride, quality, cameraMoves,
+      stepHoverTips, realWant, life, mapRevealed, loaded, frameMs, draws, curtain } = env;
     let playing = ${playing}, unknownPref = ${JSON.stringify(pref)}, unknownSolo = false, unknownWas = null;
     let arrivalTimer = null, dirtyUntil = 0, frameDue = -1, weatherMoved = false, lastDueAt = 0, due = 0;
-    let arrivedUntil = 0, settled = true, drew = false, drawnMs = 16;
+    let arrivedUntil = 0, settled = ${settled}, drew = false, drewAt = -Infinity, drawnMs = ${cost}, pace = 0;
     let now = 0, lastFrameAt = null;
     const performance = { now: () => now };
     ${invalidateSource}
+    ${arriveSource}
     ${unknownNowSource}
     ${stepUnknownSource}
     ${showArrivalSource}
@@ -65,7 +67,7 @@ function unknownDrawLifecycle({ playing = true, pref = 'auto', shown = 0 } = {})
     }
     let elapsed = 0;
     frame(elapsed);
-    return { uniforms, draws, flipUnknown, invalidate,
+    return { uniforms, draws, flipUnknown, invalidate, arrive, all() { settled = true; },
       run(ms) {
         const end = elapsed + ms;
         while (elapsed < end - 1e-9) { elapsed = Math.min(end, elapsed + 1000 / 60); frame(elapsed); }
@@ -103,6 +105,25 @@ test('a map at rest draws again for a drag, a resize or a tile, and then rests a
   assert.equal(map.frameDue, Infinity);
 });
 
+test('while the city loads on a slow device what arrives waits its turn for a frame, and the hand does not', () => {
+  const load = over => {
+    const map = unknownDrawLifecycle({ playing: false, pref: 'show', shown: 1, settled: false, ...over });
+    map.run(100);
+    // a layer comes in every fifth of a second, and each wants to be seen
+    return { map, drawn(ms) { const before = map.draws.length; for (let t = 0; t < ms; t += 200) { map.arrive(100); map.run(200); } return map.draws.length - before; } };
+  };
+  const slow = load({ cost: 100 });
+  assert.ok(slow.drawn(4000) <= 10, 'a frame that takes 100 ms, and four times that for the city');
+  slow.map.invalidate(500);
+  assert.ok(slow.drawn(400) > 20, 'the hand gets every frame');
+  slow.map.run(200);
+  assert.ok(slow.drawn(2000) <= 6, 'and when it rests the city goes on');
+  const before = slow.map.draws.length;
+  slow.map.arrive(100); slow.map.all(); slow.map.run(50);
+  assert.ok(slow.map.draws.length > before, 'the last layer is drawn at once');
+  assert.ok(load({ cost: 16 }).drawn(1000) > 25, 'a fast device never notices');
+});
+
 test('unknown switches wake an idle map through both the sink and the rise', () => {
   const map = unknownDrawLifecycle({ playing: false, pref: 'show', shown: 1 });
   map.run(100);
@@ -113,4 +134,15 @@ test('unknown switches wake an idle map through both the sink and the rise', () 
   map.flipUnknown();
   map.run(1600);
   assert.equal(map.draws.at(-1).unknown, 1, 'renderer.render draws the fully risen state');
+});
+
+test('the shadows are drawn again for a house near the middle, not for a square at the edge of the city', () => {
+  const run = new Function('THREE', `
+    const ride = null, camera = { position: { distanceTo: () => 1000 } }, controls = { target: {} }, config = { tileSize: 500 }, shadowAt = { x: 100, z: -200 };
+    let housesMoved = 0;
+    ${source('function houseMoved(', '\nlet carpet')}
+    return (x, z) => { const before = housesMoved; houseMoved({ x, z }); return housesMoved > before; };`)({ MathUtils: { clamp: (v, a, b) => Math.min(b, Math.max(a, v)) } });
+  assert.ok(run(0, -500), 'the square one looks at');
+  assert.ok(run(1500, -500) && run(-2000, -500), 'one whose tower throws its shadow in');
+  assert.ok(!run(8000, -500) && !run(0, 6000), 'the edge of the city');
 });
