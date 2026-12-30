@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { aboutHtml, aboutTokens, aboutTarget, pct, SECTIONS } from '../about.js';
 import { makeT } from '../i18n.js';
+import { yearLine } from '../card.js';
+import { YFLAG, YSRC } from '../codes.js';
 
 const load = name => JSON.parse(readFileSync(new URL(name === 'sv' ? './fixtures/sv.json' : `../i18n/${name}.json`, import.meta.url), 'utf8'));
 const TABLES = { en: load('en'), sv: load('sv') };
@@ -215,4 +217,20 @@ test('with boats on the map, the limits say they sail real routes, faster and la
   assert.match(text(aboutHtml(boats, SV)), /Båtarna är en illustration: stadens färjor och de stora Östersjöfartygen följer sina verkliga rutter från OpenStreetMap, flera gånger så fort som i verkligheten och större när kartan är utzoomad, men de visar inte var någon båt är just nu\. Skärgårdsbåtar och sightseeingbåtar är inte med\./);
   assert.doesNotMatch(text(aboutHtml(CONFIG, EN)), /The boats are an illustration/);
   assert.doesNotMatch(text(aboutHtml({ ...CONFIG, features: { ferries: false } }, SV)), /Båtarna/);
+});
+
+// The owner's call of 2026-11-03: a private house keeps the year its source gives (web/card.js yearLine). About promised
+// "only the decade, never the exact year" long after that, in both languages.
+test('About does not promise that a private house hides its year, for its card shows it', () => {
+  const HR = makeT({ en: TABLES.en, hr: load('hr') }, 'hr');
+  const house = { gid: 1, private: 1, year: 1893, yearFrom: 1893, yearTo: 1893, yflag: YFLAG.EXACT, ysrc: YSRC.KD };
+  assert.equal(yearLine(house, '', EN), '1893');
+  const zagreb = { ...CONFIG, about: { ...CONFIG.about, rareArchitect: 0, privateAddresses: true } };
+  for (const [T, shows, promise] of [[EN, 'A private house shows the year its source gives', /decade only|only (its|the) decade|never (its|the) exact year|exact year of a private house/i],
+    [HR, 'Obiteljska kuća prikazuje godinu koju navodi njezin izvor', /samo desetljeće|nikad točn|točnu godinu gradnje/i]]) {
+    const t = text(aboutHtml(zagreb, T));
+    assert.ok(t.includes(shows), T.lang);
+    assert.doesNotMatch(t, promise);
+    assert.doesNotMatch(t, /about\.privacy\.never\.|\{\w+\}/);      // no id or empty place left behind
+  }
 });

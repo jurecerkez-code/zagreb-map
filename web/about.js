@@ -200,7 +200,7 @@ export function aboutHtml(config, T, howto = '') {
     <p class="lead">${esc(T('about.privacy.lead'))}</p>
     ${P('about.privacy.shows')}
     <p>${T('about.privacy.never')}</p>
-    <ul>${['who', 'ids', 'byggherre', 'year'].map(i => `<li>${esc(T(`about.privacy.never.${i}`))}</li>`).join('')}</ul>
+    <ul>${['who', 'ids', 'byggherre'].map(i => `<li>${esc(T(`about.privacy.never.${i}`))}</li>`).join('')}</ul>
     ${has ? P('about.privacy.private') : ''}
     ${a.privateAddresses === false ? P('about.privacy.private.address') : ''}
     ${P('about.privacy.why')}
