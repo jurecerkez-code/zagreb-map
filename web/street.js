@@ -92,7 +92,7 @@ export function atStrap({ s, x, y }, turn, grip, size = 1) {
 }
 export const SEAT_TOP = 0.86, FLOOR = 0.35;
 
-export async function makeStreet({ THREE, renderer, scene, uniforms, surfaceAt, ways, pts, rules = null, trams, before, after, how, small = false, models = 'models/', hour = () => 15, raised = () => 0, things }) {
+export async function makeStreet({ THREE, renderer, scene, uniforms, surfaceAt, ways, pts, rules = null, trams, before, after, how, small = false, models = 'models/', hour = () => 15, raised = () => 0, things, guests = [] }) {
   const winter = uniforms.uSnow?.value > 0;      // it snows as the street opens: coats and scarves, not T-shirts
   const [folk, garage] = await Promise.all([loadPeople(models, winter), loadCars(models)]);
   const wear = (seed, who) => dress(seed, folk.people[who].old, winter);
@@ -130,6 +130,9 @@ export async function makeStreet({ THREE, renderer, scene, uniforms, surfaceAt, 
     wires.build(life.graph.rails, { over: (x, z) => solid.over(x, z), ground: surfaceAt, clear: (x, z) => !onRoad(life.graph, x, z, -0.25) });
   }
 
+  // Who stands where no street leads, on a floor of its own (web/sljeme.js): the same people all day.
+  const still = guests.map((g, i) => { const who = (i * 7 + 3) % folk.people.length; return { ...g, who, look: wear(900 + i * 13, who), at: i * 0.37 }; });
+
   // ---- drawing
   function blob(i, x, y, z, h, a, b, k, slope = 0) {
     blobAt.array.set([x, y, z, h], i * 4); blobHow.array.set([a, b, k, slope], i * 4);
@@ -162,6 +165,12 @@ export async function makeStreet({ THREE, renderer, scene, uniforms, surfaceAt, 
       const d = Math.hypot(m.x - ex, m.y - ey, m.z - ez);
       if (d * zoom > 420 || !see(m, d < 40 ? 6 : 1.2)) continue;
       folkIn.push([d, m]);
+    }
+    for (const g of still) {
+      const d = Math.hypot(g.x - ex, g.z - ez);
+      if (d > 300 || uniforms.uYear.value < g.since) continue;
+      g.y = surfaceAt(...g.foot) + g.up; g.phase = g.at + performance.now() / 1000 / CLIPS[g.clip].s;
+      if (d * zoom < 300 && see(g, 1.2)) folkIn.push([d, g]);
     }
     for (const [d, r] of riders(camera, riding)) folkIn.push([d, r]);
     folkIn.sort((a, b) => a[0] - b[0]);

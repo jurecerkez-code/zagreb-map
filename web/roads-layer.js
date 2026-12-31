@@ -333,10 +333,12 @@ export async function makeRoads({ THREE, base, baseGrid = null, scene, surfaceAt
     drawnTris += t.tris;
   }
 
-  function update(camera) {
+  // reach: metres past which a tile is not drawn at all, for a ride that has the photograph under it.
+  function update(camera, reach = Infinity) {
     for (const m of meshes) {
-      const b = m.geometry.boundingSphere;
-      const far = b && (camera.position.x - b.center.x) ** 2 + (camera.position.z - b.center.z) ** 2 > NEAR_M * NEAR_M;
+      const b = m.geometry.boundingSphere, d2 = b ? (camera.position.x - b.center.x) ** 2 + (camera.position.z - b.center.z) ** 2 : 0;
+      const far = d2 > NEAR_M * NEAR_M;
+      m.visible = d2 < (reach + (b?.radius ?? 0)) ** 2;
       const u = m.geometry.userData;
       const count = far && u.hiCount ? u.hiCount : u.full;
       if (m.geometry.drawRange.count !== count) m.geometry.setDrawRange(0, count);

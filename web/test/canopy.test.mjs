@@ -10,6 +10,7 @@ const classes = ['grass', 'forest', 'park'];
 const m = { w: 40, h: 40, cell: 16, x0: 0, z0: 0 };
 const field = v => new Uint8Array(1600).fill(v);
 const cellsOf = (o = {}) => { const all = woodCells({ mask: field(2), m, classes, x: 320, z: 320, reach: 200, cap: 9999, ...o }); return all.filter((_, i) => i % 2 === 0); };
+const own = cells => cells.filter(c => c < 1600);              // a cell's own tree, without the ones that are strewn between
 
 test('a wood fills up, a lawn stays open, and no cell is given twice', () => {
   const wood = cellsOf();
@@ -20,16 +21,23 @@ test('a wood fills up, a lawn stays open, and no cell is given twice', () => {
   assert.ok(park.length > 60 && park.length < wood.length / 2);
 });
 test('the nearest come first, so a full house leaves out the farthest', () => {
-  const few = cellsOf({ cap: 60 }), far = c => Math.max(Math.abs(c % 40 - 20), Math.abs(Math.floor(c / 40) - 20));
+  const few = own(cellsOf({ cap: 60 })), far = c => Math.max(Math.abs(c % 40 - 20), Math.abs(Math.floor(c / 40) - 20));
   assert.ok(few.length <= 120);
   for (let i = 1; i < few.length; i++) assert.ok(far(few[i]) >= far(few[i - 1]));
 });
 test('no crown at the edge of an area, nor where a mapped tree stands', () => {
   const mask = field(2);
   for (let j = 0; j < 40; j++) mask[j * 40 + 20] = 0;           // a street through the wood
-  for (const c of cellsOf({ mask })) assert.ok(![19, 20, 21].includes(c % 40));
-  const taken = cellsOf()[5];
+  for (const c of cellsOf({ mask })) assert.ok(![19, 20, 21].includes(c % 1600 % 40));
+  const taken = own(cellsOf())[5];
   assert.ok(!cellsOf({ taken: c => c === taken }).includes(taken));
+});
+test('a wood the picture was not read for has a tree every eight metres, a park has not', () => {
+  const all = cellsOf(), more = all.filter(c => c >= 1600), first = own(all);
+  assert.ok(more.length > first.length * 2 && more.length <= first.length * 3);
+  assert.deepEqual([...new Set(more.map(c => Math.floor(c / 1600)))].sort(), [4, 5, 6]);
+  assert.ok(more.every(c => first.includes(c % 1600)), 'only beside a tree that stands');
+  assert.equal(cellsOf({ mask: field(3) }).filter(c => c >= 1600).length, 0);
 });
 test('gardens take trees by their share, off the map\'s green', () => {
   const all = woodCells({ mask: field(0), m, classes, x: 320, z: 320, reach: 200, cap: 9999, garden: c => (c % 2 ? 1 : 0) });

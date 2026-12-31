@@ -28,7 +28,7 @@ import numpy as np
 from PIL import Image
 from scipy import ndimage
 
-from . import city, true_ortho as true
+from . import city, flights, true_ortho as true
 
 RAW = Path("data") / "raw" / "ortho2022"
 WEB = Path("web") / "data"
@@ -46,6 +46,9 @@ AIRPORT, ROUND = (5, 6, 8, 10), (3, 7, 10, 12)                              # it
 SHARP = [(x, z) for z, xs in {-6: (-1, 0), -5: (-1,), -4: (-1,), -3: (-1, 0, 5), -2: (3, 4, 5, 6), -1: (-4, -3, 3, 4), 0: (-9, -3, 3, 4),
                               1: (-8, -7, -5, -4, -3, 3, 5), 2: (-7, -6, -5, -4, -3, -2, -1, 0, 1, 2, 4), 3: (-5, -4, -2, -1, 0, 1),
                               4: (-3, -2, -1, 0, 1, 2), 5: (2,), 6: (5, 6, 7)}.items() for x in xs]          # the last: the airport's north
+# The cable car to Sljeme and the summit: 1 m over it all, and as sharp as beside the rails where it runs, with the pistes.
+SLJEME = (-4, -11, 2, -6)
+UP = [(x, z) for z, xs in {-7: (-1, 0), -8: (-2, -1), -9: (-3, -2, -1), -10: (-4, -3, -2), -11: (-3,)}.items() for x in xs]
 LEVELS = {"q": (0.25, 50), "h": (0.5, 46), "1": (1, 38), "4": (4, 40), "s": (16, 44)}     # name: metres a pixel, AVIF quality
 
 
@@ -145,9 +148,28 @@ def airport(job) -> list[tuple]:
     return cut(a, "h", bx, bz, out)
 
 
+def hills(bx: int, bz: int, metres: int, px: int) -> np.ndarray:
+    """A square of the photograph with its flights evened out. Past the City's border it is blank: the nearest colour goes on there."""
+    a = np.asarray(Image.open(source(bx, bz, metres, px)).convert("RGB"))
+    blank = ndimage.binary_opening(a.min(2) > 249, iterations=4)
+    blank = ndimage.binary_dilation(blank, iterations=8) if blank.any() else blank
+    if blank.any() and not blank.all():
+        near = ndimage.distance_transform_edt(blank, return_distances=False, return_indices=True)
+        soft = np.stack([ndimage.uniform_filter(a[..., c][tuple(near)].astype(np.float32), 41) for c in range(3)], -1)
+        a = np.where(blank[..., None], soft, a).astype(np.uint8)
+    return flights.evened(true.linear(a), bx * metres, bz * metres, metres)
+
+
+def hill(job) -> list[tuple]:
+    bx, bz, _, out = job
+    n = 2048 if (bx, bz) in UP else 1024
+    a = hills(bx, bz, 1024, n)
+    return cut(shrunk(a, n // 1024), "1", bx, bz, out) + (cut(a, "h", bx, bz, out) if n == 2048 else [])
+
+
 def whole(job) -> list[tuple]:
     bx, bz, _, out = job
-    a = true.tone(true.linear(np.asarray(Image.open(source(bx, bz, 4096, 1024)).convert("RGB"))))
+    a = hills(bx, bz, 4096, 1024)
     for z in range(4):
         for x in range(4):
             p = RAW / f"true_{bx * 4 + x}_{bz * 4 + z}.npy"
@@ -181,22 +203,27 @@ def main(argv=None) -> int:
     ap.add_argument("--out", type=Path, default=WEB / "ortho")
     ap.add_argument("--only", help="bx,bz: one block of the centre, to look at")
     ap.add_argument("--more", action="store_true", help="the 5 x 4 km of the centre are cut already: all but them")
+    ap.add_argument("--hills", action="store_true", help="only what lies on Medvednica anew: the summit, the cable car and the 4 m tiles")
     args = ap.parse_args(argv)
     version = WEB / json.loads((WEB / "current.json").read_text())["version"]
     core = [tuple(int(v) for v in args.only.split(","))] if args.only else blocks(CENTRE) + PLACES
-    core = PLACES if args.more else core
-    wide = [] if args.only else [b for b in blocks(TRAMS) if b not in blocks(CENTRE) + PLACES]
-    beyond = [b for b in blocks(ROUND) if b not in blocks(TRAMS)]
+    core = [] if args.hills else PLACES if args.more else core
+    wide = [] if args.only or args.hills else [b for b in blocks(TRAMS) if b not in blocks(CENTRE) + PLACES]
+    beyond = [] if args.hills else [b for b in blocks(ROUND) if b not in blocks(TRAMS)]
     city_ = [] if args.only else blocks(CITY)
     # work, its squares, their metres and pixels, and how many at once: a block of the centre takes some 4 GB while it is
     # worked on, and a process that ends gives all of it back
     jobs = [(centre, core, 1024, 4096, 2), (trams, wide, 1024, 2048, 4), (whole, city_, 4096, 1024, 4)]
     if not args.only:
-        jobs += [(airport, [b for b in blocks(AIRPORT) if b not in blocks(TRAMS)], 1024, 2048, 3), (round_, beyond, 1024, 1024, 4)]
+        jobs += [(airport, [] if args.hills else [b for b in blocks(AIRPORT) if b not in blocks(TRAMS)], 1024, 2048, 3), (round_, beyond, 1024, 1024, 4)]
+        jobs += [(hill, [b for b in blocks(SLJEME) if b not in UP], 1024, 1024, 4), (hill, UP, 1024, 2048, 3)]
     for _, squares, metres, px, _ in jobs:
         for b in squares:
             source(*b, metres, px)
     done = []
+    if args.hills:                                          # all the rest is as it was
+        done = [(v["dir"], x, z, (args.out / v["dir"] / f"{x}_{z}.avif").stat().st_size)
+                for v in json.loads((WEB / "ortho" / "index.json").read_text())["levels"] for x, z in v["tiles"]]
     if args.more:
         have = [(name, round(1024 / res / TILE)) for name, (res, _) in LEVELS.items() if res <= 1]
         done = [(d, bx * n + x, bz * n + z, (args.out / d / f"{bx * n + x}_{bz * n + z}.avif").stat().st_size)

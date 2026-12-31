@@ -8,6 +8,7 @@ const ICON = {
   radio: '<rect x="2" y="6" width="14" height="9" rx="2"/><path d="M5 6 13 2.4"/><circle cx="6.4" cy="10.5" r="2"/><path d="M11 9h2.6M11 12h2.6"/>',
   sound: '<path d="M3 7v4h2.6L9 14V4L5.6 7z"/><path class="waves" d="M11.4 6.6a3.4 3.4 0 0 1 0 4.8M13.4 4.6a6.2 6.2 0 0 1 0 8.8"/><path class="mute" d="m11.6 7 4 4m0-4-4 4"/>',
   weather: '<path d="M5.2 11.4a3 3 0 0 1 .3-6 4 4 0 0 1 7.6 1 2.6 2.6 0 0 1 0 5z"/><path d="m6.4 13.2-.7 1.6M9.4 13.2l-.7 1.6M12.4 13.2l-.7 1.6"/>',
+  pace: '<path d="m3 4 6 5-6 5zM9.5 4l6 5-6 5z"/>',
   out: '<path d="M8 3H4v12h4M8 9h7.5M12.8 6l3 3-3 3"/>',
 };
 const icon = k => `<svg viewBox="0 0 18 18" aria-hidden="true">${ICON[k]}</svg>`;
@@ -29,6 +30,7 @@ export function makeRideHud({ T, on = {}, stations = [] }) {
         <button type="button" data-do="radio" aria-expanded="false">${icon('radio')}<span></span></button>
         <button type="button" data-do="sound" aria-pressed="true">${icon('sound')}<span></span></button>
         <button type="button" data-do="weather">${icon('weather')}<span></span></button>
+        <button type="button" data-do="pace" hidden>${icon('pace')}<span></span></button>
       </div>
     </div>
     <div class="ride-radio" hidden role="group">
@@ -65,23 +67,26 @@ export function makeRideHud({ T, on = {}, stations = [] }) {
       radio.setAttribute('aria-label', T('ui.ride.radio'));
     },
     // { line: '11', colour: '#1c3f94', headsign, next: {name, sec}, standing, speedKmh, live: bool, staleSec, fetchedAt }
-    update({ line: ln, colour, headsign, next: n, standing = false, speedKmh, live, staleSec, fetchedAt }) {
+    update({ line: ln, colour, headsign, next: n, standing = false, speedKmh, live, staleSec, fetchedAt, note = null, noteTitle = '' }) {
       if (words !== T.lang) api.text();
       put(line, ln ?? '');
       line.style.background = colour || '#1c3f94';
       put(dest, headsign || '');
       put(next, !n?.name ? '' : standing ? T('ui.ride.at', { stop: n.name }) : T('ui.ride.next', { stop: n.name, time: fmtMins(n.sec ?? 0) }));
       put(speedEl, speedKmh == null ? '' : `${Math.max(0, Math.round(speedKmh))} km/h`);
-      put(liveEl, live ? T('ui.ride.live') : T('ui.ride.tt'));
+      put(liveEl, note ?? (live ? T('ui.ride.live') : T('ui.ride.tt')));             // a lift has no feed: how high it is, or how old
       liveEl.classList.toggle('ride-live-on', !!live);
       liveEl.classList.toggle('ride-live-stale', !!live && Number.isFinite(staleSec) && staleSec > 600);
       // The feed's own time in the tooltip is the whole story when the feed is old (issue #26's freshness line).
-      liveEl.title = live && Number.isFinite(staleSec) && fetchedAt
+      if (note !== null) liveEl.title = noteTitle;
+      else liveEl.title = live && Number.isFinite(staleSec) && fetchedAt
         ? `${T('ui.ride.snapshot')} ${new Date(fetchedAt * 1000).toLocaleTimeString()} · ${Math.round(staleSec / 60)} min` : live ? '' : T('ui.ride.tt.note');
     },
     seat(place) { label('seat', T(`ui.ride.seat.${place}`), `${T('ui.ride.change')} · ${T(`ui.ride.seat.${place}`)} (V)`); },
     sound(onNow) { const b = $('[data-do="sound"]'); label('sound', T('ui.ride.sound')); b.setAttribute('aria-pressed', String(onNow)); },
     weather(kind) { label('weather', T(kind === 'rain' ? 'ui.weather.rain' : kind === 'snow' ? 'ui.weather.snow' : 'ui.weather.clear'), T('ui.weather')); },
+    // Only what may run ahead of the clock has this key: n times as fast as it really goes; 0 hides it.
+    pace(n) { $('[data-do="pace"]').hidden = !n; if (n) label('pace', `${n}×`, T('ui.lift.pace')); },
     // The building the eye rests on: what it is, and when it was built if a source says so.
     building(b) {
       view.hidden = !b;

@@ -303,7 +303,7 @@ const FRAG = /* glsl */`
   }
   void main() {
     vec3 n = normalize(vN), eye = vW - cameraPosition, c = vC;
-    float d = length(eye), a = 1.0, glow = 0.0, sheen = 0.02, ao = 0.92;
+    float d = length(eye), a = 1.0, glow = 0.0, sheen = 0.02, ao = 0.92, sun = 1.0;
     vec3 dir = eye / max(d, 1e-3);
     // Seen from behind; a turned shape's own edge only bends round.
     float away = dot(n, dir);
@@ -361,7 +361,8 @@ const FRAG = /* glsl */`
       n = normalize(n + (vec3(leaf, h2(floor(vW.yz * 26.0)), h2(floor(vW.zx * 26.0) + 5.0)) - 0.5) * 1.2 * f);
       c = mix(vec3(0.045, 0.085, 0.022), vec3(0.34, 0.018, 0.020), smoothstep(0.42, 0.52, mix(0.52, n2(vec2(vW.x + vW.z, vW.y) * 13.0), f)));
       c *= 0.6 + 0.7 * mix(0.5, leaf, f); ao = 0.75; sheen = 0.0;
-    } else if (vWhat > 14.5) {                                    // a clock's face: vHow.x the minutes since midnight
+    } else if (vWhat > 15.5) { sun = 0.45; ao = 0.62; glow = 0.16 * uNight; c *= vec3(1.12, 1.0, 0.84); }        // inside a cabin: half the sun, and of the sky what the land and the lining send back
+    else if (vWhat > 14.5) {                                      // a clock's face: vHow.x the minutes since midnight
       vec2 q = vUv * 2.0 - 1.0;
       float r = length(q), w = fwidth(r) + 1e-4, a12 = atan(q.x, q.y) / 6.2831853 * 12.0, a60 = a12 * 5.0;
       float hour = max(step(0.74, r) * step(r, 0.92) * (1.0 - smoothstep(0.035 - w, 0.035 + w, abs(fract(a12 + 0.5) - 0.5) * r * 0.5236)),
@@ -386,8 +387,8 @@ const FRAG = /* glsl */`
       c = mix(vec3(0.03) + cover * shelf * 0.34 * back_ * (0.6 + 0.8 * h2(i + 5.0)), vec3(0.095, 0.085, 0.078), far);
       glow = 0.10 + 1.3 * uNight; sheen = 0.45; ao = 0.7;
     }
-    if (n.y > 0.6 && vWhat != 6.0) c = mix(c, vec3(0.84, 0.87, 0.92), uSnow * 0.85);
-    vec3 lit = c * realLight(n, mapShadow(vW, n).x, ao) + c * glow * 1.6;
+    if (n.y > 0.6 && vWhat != 6.0 && vWhat < 15.5) c = mix(c, vec3(0.84, 0.87, 0.92), uSnow * 0.85);
+    vec3 lit = c * realLight(n, mapShadow(vW, n).x * sun, ao) + c * glow * 1.6;
     vec3 r = reflect(dir, n);
     lit += skyLin(vec3(r.x, abs(r.y), r.z)) * sheen * (0.35 + 0.65 * pow(1.0 - clamp(-dot(dir, n), 0.0, 1.0), 4.0)) * ao;
     o = vec4(aerial(lit, eye), a);

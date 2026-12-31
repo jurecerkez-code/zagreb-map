@@ -394,41 +394,6 @@ export async function makeVeg({ THREE, renderer = null, base, scene, uniforms, o
     treeMat.uniforms.uGreen.value = green;
   }
 
-  // ---- the cable car: its mapped line, cabins moving along it, the two mapped stations
-  let cable = null;
-  if (meta.cable && meta.cable.points > 1) {
-    const cb = new Float32Array(await (await steady(`${base}cable.bin`)).arrayBuffer());
-    const pts = [];
-    for (let i = 0; i < cb.length; i += 3) pts.push(new THREE.Vector3(cb[i], cb[i + 1] + 0.6, cb[i + 2]));
-    const lineGeo = new THREE.BufferGeometry().setFromPoints(pts);
-    const lineMat = new THREE.LineBasicMaterial({ color: 0x3a3a3a, transparent: true, opacity: 0.9 });
-    const wire = new THREE.Line(lineGeo, lineMat);
-    wire.frustumCulled = false;
-    group.add(wire);
-    const cabinGeo = new THREE.BoxGeometry(2.2, 2.6, 2.2);
-    const cabinMat = new THREE.MeshBasicMaterial({ color: 0xd8dde1 });
-    const cabins = [];
-    for (let i = 0; i < 6; i++) { const c = new THREE.Mesh(cabinGeo, cabinMat); group.add(c); cabins.push(c); }
-    // cumulative length for even motion; the loop advances them by the mapped trip duration
-    const cum = [0];
-    for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + pts[i].distanceTo(pts[i - 1]));
-    const total = cum[cum.length - 1];
-    const at = u => {
-      const d = u * total;
-      let i = 1;
-      while (i < cum.length - 1 && cum[i] < d) i++;
-      const f = (d - cum[i - 1]) / Math.max(1e-6, cum[i] - cum[i - 1]);
-      return pts[i - 1].clone().lerp(pts[i], f);
-    };
-    cable = { total, at, cabins, meta: meta.cable, phase: 0 };
-    const placeCabins = () => cabins.forEach((c, i) => {
-      const u = (cable.phase + i / cabins.length) % 1;
-      c.position.copy(cable.at(u < 0.5 ? u * 2 : (1 - u) * 2));      // up one way, down the other, as a ropeway runs
-    });
-    cable.place = placeCabins;
-    placeCabins();
-  }
-
   // ---- green cover painted into the terrain
   let greenTexture = null;
   let nightOn = false;                       // the Night mode: unlit materials are not shaded, so they are darkened here
@@ -470,7 +435,7 @@ export async function makeVeg({ THREE, renderer = null, base, scene, uniforms, o
   await compiled(group);
   scene.add(group);
   return {
-    group, trees: nTrees, triangles: nTrees * 2, maskCells: m.w * m.h, classes,
+    group, trees: nTrees, triangles: nTrees * 2, maskCells: m.w * m.h, classes, mask, m,
     setOn(v) {
       show = !!v;
       group.visible = show;
@@ -527,16 +492,11 @@ export async function makeVeg({ THREE, renderer = null, base, scene, uniforms, o
       u.set(from.x, from.z, 0, found.length > cap ? found[cap][0] - 0.01 : NEAR);
       grown.place(found.slice(0, cap).map(([, i]) => { const [x, y, z, s, f] = tree(i); return [x, y, z, s, Math.floor(f * KINDS), f * 97, f, (f * 37) % 1]; }));
     },
-    // the animation a render loop can call: the cabinets move along the mapped line, and the crowns lean in the wind
+    // the animation a render loop can call: the crowns lean in the wind
     step(dt) {
       if (grown) { grown.uniforms.uTime.value = treeMat.uniforms.uTime.value; grown.uniforms.uWind.value = wind * 2; }
       treeMat.uniforms.uTime.value += Math.min(dt, 0.1);   // the wind's clock: it stops when the map stops drawing
-      if (!cable) return;
-      const trip = Math.max(60, (cable.meta.duration_min || 16.5) * 60);
-      cable.phase = (cable.phase + dt / trip) % 1;
-      cable.place();
     },
-    get cable() { return cable; },
     gardens(from) { canopy?.gardens(from); },
     bare(on) { canopy?.bare(on); },
     replant() { canopy?.again(); },

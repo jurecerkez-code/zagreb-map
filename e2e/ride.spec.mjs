@@ -211,3 +211,41 @@ test('a live feed that jumps 150 m never steps the drawn position', async ({ pag
   expect(maxOver, `most-any beat-to-beat step over its dt budget: ${maxOver.toFixed(2)} m`).toBeLessThanOrEqual(0);
   expect(drift, `total drift across the swap: ${drift.toFixed(2)} m`).toBeGreaterThan(5);
 });
+
+test('up to Sljeme by cable car: in from the list, the city below, faster on request, and out at the station', async ({ page }) => {
+  test.setTimeout(420_000);
+  await boot(page);
+  await settled(page);
+  await expect.poll(() => page.evaluate(() => !!window.__dbg?.lifts?.ropeway), { timeout: 180_000 }).toBe(true);
+  await page.locator('.board-open').click();
+  await page.locator('.board-up [data-lift="sljeme"]').click();
+  const hud = page.locator('.ride-hud');
+  await expect(hud.locator('.ride-dest')).toHaveText('Sljeme', { timeout: 60_000 });
+  await expect(hud.locator('.ride-next')).toContainText('Brestovac');
+  const at = () => page.evaluate(() => { const d = window.__dbg, L = d.ride?.lift, p = L && d.lifts.ropeway.pose(L.k); return p && { s: p.s, way: p.way, off: Math.hypot(d.camera.position.x - p.sections[0].x, d.camera.position.z - p.sections[0].z) }; });
+  const first = await at();
+  expect(first.way).toBe(1);
+  expect(first.off, 'the eye is in the cabin').toBeLessThan(2);
+  const pace = hud.locator('[data-do="pace"]');
+  await expect(pace).toHaveText(/1×/);
+  await pace.click();
+  await expect(pace).toHaveText(/4×/);
+  await expect.poll(async () => (await at()).s, { timeout: 120_000 }).toBeGreaterThan(first.s + 60);
+  await page.locator('#ride-exit').click();
+  await expect.poll(() => page.evaluate(() => window.__dbg.ride === null), { timeout: 60_000 }).toBe(true);
+});
+
+test('the funicular leaves as soon as one is in it, and lets one out in the Upper Town', async ({ page }) => {
+  test.setTimeout(420_000);
+  await boot(page);
+  await settled(page);
+  await expect.poll(() => page.evaluate(() => !!window.__dbg?.lifts?.funicular), { timeout: 180_000 }).toBe(true);
+  const low = await page.evaluate(() => { window.__dbg.rideLift('funicular'); return true; });
+  expect(low).toBe(true);
+  await expect(page.locator('.ride-hud .ride-dest')).toHaveText('Upper Town', { timeout: 60_000 });
+  const high = () => page.evaluate(() => window.__dbg.ride && window.__dbg.camera.position.y);
+  const start = await high();
+  await page.evaluate(() => window.__dbg.lifts.funicular.jump(32));
+  await expect.poll(high, { timeout: 60_000 }).toBeGreaterThan(start + 8);
+  await expect.poll(() => page.evaluate(() => window.__dbg.ride === null), { timeout: 180_000 }).toBe(true);
+});
