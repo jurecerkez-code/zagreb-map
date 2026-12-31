@@ -1,4 +1,4 @@
-// The town's great houses, drawn as one mesh: web/theatre.js, galleries.js, academy.js, towers.js, skyline.js, churches.js, corners.js, houses.js, and the set of web/venues.js.
+// The town's great houses, drawn as one mesh: web/theatre.js, galleries.js, academy.js, towers.js, skyline.js, churches.js, corners.js, quarters.js, houses.js, and the set of web/venues.js.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -13,7 +13,7 @@ const reach = (m, k) => { let lo = Infinity, hi = -Infinity; for (let i = k; i <
 
 test('each is as high as the City measured it, stands round its own place, and is cheap', () => {
   // The highest roof of each over its ground in the City's model, metres; masts, domes' lanterns, flags and statues go over it.
-  const high = { hnk: 26, mimara: 22, muo: 21, etno: 13, hazu: 21, moderna: 19, hnb: 22, arhiv: 24, westin: 62, lisinski: 29.7, hall: 28.7, dubrovnik: 37, vjesnik: 61.9, zagrepcanka: 91, cibona: 86, eurotower: 97.3, hoto: 68, kockica: 49.5, ibler: 42.8, station: 23.6, preobrazenje: 32, basilica: 40, blaz: 46.6, katarina: 25.9, mosque: 50, mirogoj: 30.8, teachers: 22.9, starcevic: 23.3, post: 29, sky: 85.4, zagrebtower: 78.9, drazen: 20.4, neboder: 67.2, feller: 32, vrata: 20.6, evangelical: 34.4, cyril: 33.6, vincent: 40.1, kallina: 22.8 };
+  const high = { hnk: 26, mimara: 22, muo: 21, etno: 13, hazu: 21, moderna: 19, hnb: 22, arhiv: 24, westin: 62, lisinski: 29.7, hall: 28.7, dubrovnik: 37, vjesnik: 61.9, zagrepcanka: 91, cibona: 86, eurotower: 97.3, hoto: 68, kockica: 49.5, ibler: 42.8, station: 23.6, preobrazenje: 32, basilica: 40, blaz: 46.6, katarina: 25.9, mosque: 50, mirogoj: 30.8, teachers: 22.9, starcevic: 23.3, post: 29, sky: 85.4, zagrebtower: 78.9, drazen: 20.4, neboder: 67.2, feller: 32, vrata: 20.6, evangelical: 34.4, cyril: 33.6, vincent: 40.1, kallina: 22.8, richter: 68.2, rudolf: 29.9, vojkovic: 14.8, home: 23.5, music: 21, radovan: 35.2, west: 13.7 };
   let all = 0;
   for (const [name, top] of Object.entries(high)) {
     const v = of(name), m = v.build(), [, y] = reach(m, 1), [x0, x1] = reach(m, 0), [z0, z1] = reach(m, 2);
@@ -24,6 +24,18 @@ test('each is as high as the City measured it, stands round its own place, and i
   }
   for (const v of TOWN) all += v.build().idx.length / 3;
   assert.ok(all < 420000, `${all} triangles`);
+});
+test('the parish churches of the quarters are a mesh of their own: each on its place, as high as the City measured it', () => {
+  // The highest step of each tower in the City's model, metres; helm and cross go over it.
+  const high = { stenjevec: 35.8, granesina: 34, vrapce: 35.1, sesvete: 34.3, klara: 27.8, gracani: 20.3, family: 18.9, tavelic: 24.4 }, set = VENUES.filter(v => v.set === 'parish');
+  assert.deepEqual(set.map(v => v.name).sort(), Object.keys(high).sort());
+  let all = 0;
+  for (const v of set) {
+    const m = v.build(), [, y] = reach(m, 1), [x0, x1] = reach(m, 0), [z0, z1] = reach(m, 2);
+    assert.ok(y > high[v.name] && y < high[v.name] + 14, `${v.name}: ${y}`); assert.ok(m.pos.every(Number.isFinite), v.name);
+    assert.ok(x0 < 0 && x1 > 0 && z0 < 0 && z1 > 0 && x1 - x0 < 60 && z1 - z0 < 60 && v.at.gids.length && v.since > 1600, v.name); all += m.idx.length / 3;
+  }
+  assert.ok(all < 40000, `${all} triangles`);
 });
 test('Mirogoj’s arcades follow the street down: a dome between every two stretches, none over a gap', () => {
   assert.equal(PAVILIONS.length, 12); assert.equal(ARCADES.length, 11);
