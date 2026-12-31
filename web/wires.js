@@ -90,7 +90,7 @@ const WIRE_FRAG = /* glsl */`
   out vec4 o;
   void main() {
     float d = length(vEye);
-    o = vec4(aerial(uSkyE * 0.045, vEye), clamp(sqrt(vCover) * 0.95, 0.0, 1.0) * (1.0 - smoothstep(170.0, 330.0, d)));
+    o = vec4(aerial(uSkyE * 0.045, vEye), clamp(sqrt(vCover) * 0.95, 0.0, 1.0) * (1.0 - smoothstep(FADE.x, FADE.y, d)));
     #define gl_FragColor o
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
@@ -155,6 +155,10 @@ const POLE_FRAG = /* glsl */`
   }
 `;
 
+// fade: from where to where, in metres, a wire goes out of sight.
+export const wirePaint = (THREE, uniforms, own, fade = [170, 330]) => new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, uniforms: { ...uniforms, ...own }, vertexShader: WIRE_VERT, fragmentShader: WIRE_FRAG,
+  defines: { FADE: `vec2(${fade.map(v => v.toFixed(1)).join()})` }, transparent: true, depthWrite: false, side: THREE.DoubleSide });
+
 export function makeWires({ THREE, uniforms, cap = 2600, posts = 700 }) {
   const group = new THREE.Group();
   group.name = 'wires';
@@ -162,7 +166,7 @@ export function makeWires({ THREE, uniforms, cap = 2600, posts = 700 }) {
   const inst = (g, name, n, size) => { const a = new THREE.InstancedBufferAttribute(new Float32Array(n * size), size); g.setAttribute(name, a); return a; };
   const wg = new THREE.InstancedBufferGeometry(), from = inst(wg, 'aFrom', cap, 4), to = inst(wg, 'aTo', cap, 3);
   wg.setDrawRange(0, 6); wg.instanceCount = 0;
-  const wire = new THREE.Mesh(wg, new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, uniforms: { ...uniforms, ...own }, vertexShader: WIRE_VERT, fragmentShader: WIRE_FRAG, transparent: true, depthWrite: false, side: THREE.DoubleSide }));
+  const wire = new THREE.Mesh(wg, wirePaint(THREE, uniforms, own));
   const pg = new THREE.InstancedBufferGeometry(), at = inst(pg, 'aAt', posts, 4);
   pg.setDrawRange(0, 72 * 6); pg.instanceCount = 0;
   const post = new THREE.Mesh(pg, new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, uniforms, vertexShader: POLE_VERT, fragmentShader: POLE_FRAG, side: THREE.DoubleSide }));

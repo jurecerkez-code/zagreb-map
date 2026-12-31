@@ -11,7 +11,7 @@ test('optional work really waits for reveal, runs once in order and uses one idl
     idle: () => { events.push('idle'); return Promise.resolve(); },
     onError: (error, key) => { throw error; },
   });
-  for (const name of ['terrain', 'roads', 'trees', 'foto', 'cityHeight', 'monuments', 'facts', 'funicular', 'tour', 'trams']) {
+  for (const name of ['terrain', 'roads', 'trees', 'foto', 'cityHeight', 'monuments', 'facts', 'lifts', 'tour', 'trams']) {
     queue.add(name, () => { events.push(name); });
   }
   await turn();
@@ -19,7 +19,7 @@ test('optional work really waits for reveal, runs once in order and uses one idl
   await queue.release();
   assert.deepEqual(events, [
     'idle', 'terrain', 'idle', 'roads', 'idle', 'trees', 'idle', 'foto', 'idle', 'cityHeight',
-    'idle', 'monuments', 'idle', 'facts', 'idle', 'funicular', 'idle', 'tour', 'idle', 'trams',
+    'idle', 'monuments', 'idle', 'facts', 'idle', 'lifts', 'idle', 'tour', 'idle', 'trams',
   ]);
   assert.equal(queue.add('terrain', () => { events.push('duplicate terrain'); }), queue.add('terrain', () => { events.push('duplicate again'); }));
   queue.add('attributes', () => { events.push('attributes'); });
@@ -48,7 +48,7 @@ test('declared layer order wins over registration order and optional layers take
   const events = [];
   const queue = makeStartupQueue({
     idle: () => { events.push('idle'); },
-    order: ['terrain', 'attributes', 'roads', 'trees', 'foto', 'cityHeight', 'monuments', 'facts', 'funicular', 'tour', 'trams'],
+    order: ['terrain', 'attributes', 'roads', 'trees', 'foto', 'cityHeight', 'monuments', 'facts', 'lifts', 'tour', 'trams'],
   });
   for (const name of ['trams', 'trees', 'roads', 'attributes', 'terrain']) {
     queue.add(name, () => { events.push(name); });
@@ -118,7 +118,7 @@ test('app wires the reveal gate to the specified work and starts the service wor
   const src = fs.readFileSync(new URL('../app.js', import.meta.url), 'utf8');
   const plan = src.slice(src.indexOf('function scheduleDeferredLayers()'), src.indexOf('// ?at=x,z'));
   const names = [...plan.matchAll(/afterReveal\.add\('([^']+)'/g)].map(m => m[1]);
-  assert.deepEqual(names, ['restPacks', 'restStreets', 'terrain', 'openingFacts', 'roads', 'foto', 'trees', 'ortho', 'monuments', 'facts', 'funicular', 'tour', 'trams', 'around']);
+  assert.deepEqual(names, ['restPacks', 'restStreets', 'terrain', 'openingFacts', 'roads', 'foto', 'trees', 'ortho', 'monuments', 'facts', 'lifts', 'tour', 'trams', 'around']);
   assert.ok(plan.indexOf('await loadTerrain(base);') < plan.indexOf("afterReveal.add('roads'"), 'roads wait for the terrain attempt');
   assert.ok(plan.indexOf('askAttrs()') > plan.indexOf('try { await loadTerrain(base); }'), 'attributes wait for terrain');
   assert.match(src, /if \(name === 'foto'\) afterReveal\.add\('foto', loadPhotoColours\);/, 'switching to Foto later still requests its colours');

@@ -1,11 +1,13 @@
 // Great buildings the city's 3D model leaves out or flattens, built here in three.js to their real size, each where the
-// City's photograph shows it: the Arena Zagreb, the airport's terminal, the BIOcentar and the two great malls (web/malls.js). The real look only. Nothing to download: a building is made the
+// City's photograph shows it: the Arena Zagreb, the airport's terminal, the BIOcentar, the two great malls (web/malls.js),
+// the cable car's stations and the tower on Sljeme (web/sljeme.js). The real look only. Nothing to download: a building is made the
 // first time somebody comes within sight of it. Kinds of surface, one shader for them all: see KIND.
 import { SHADOWMAP_GLSL, REAL_GLSL, STILL_LAYER } from './real.js';
 import { CLIPMAP_GLSL } from './ortho-clipmap.js';
 import { CENTAR, AVENUE, centarMesh, avenueMesh } from './malls.js';
+import { LOWER, ANGLE, BRESTOVAC, SUMMIT, TOWER, lowerMesh, angleMesh, brestovacMesh, summitMesh, towerMesh } from './sljeme.js';
 
-export const KIND = { CONCRETE: 0, SKIN: 1, GLASS: 2, MEMBRANE: 3, METAL: 4, SKYLIGHT: 5, PAINT: 6, LAMP: 7, ROOF: 8, PANEL: 9, PHOTO: 10, PANE: 11 };
+export const KIND = { CONCRETE: 0, SKIN: 1, GLASS: 2, MEMBRANE: 3, METAL: 4, SKYLIGHT: 5, PAINT: 6, LAMP: 7, ROOF: 8, PANEL: 9, PHOTO: 10, PANE: 11, FOLD: 12, BEACON: 13, INDOOR: 14, GROUND: 15 };
 const FAR = 12000;                                                     // metres: drawn until, and made within
 
 // Geometry in metres from the building's own middle, y over its ground.
@@ -193,7 +195,9 @@ export function ringMesh() {
 }
 
 export const VENUES = [{ name: 'arena', at: ARENA, since: 2008, build: () => arenaMesh() }, { name: 'terminal', at: TERMINAL, since: 2017, build: terminalMesh }, { name: 'biocentar', at: RING, since: 2015, build: ringMesh },
-  { name: 'centar', at: CENTAR, since: 2010, build: () => centarMesh(mason(), KIND) }, { name: 'avenue', at: AVENUE, since: 2007, build: () => avenueMesh(mason(), KIND) }];
+  { name: 'centar', at: CENTAR, since: 2010, build: () => centarMesh(mason(), KIND) }, { name: 'avenue', at: AVENUE, since: 2007, build: () => avenueMesh(mason(), KIND) },
+  ...[['zicara-lower', LOWER, 2022, lowerMesh], ['zicara-angle', ANGLE, 2022, angleMesh], ['zicara-brestovac', BRESTOVAC, 2022, brestovacMesh], ['zicara-summit', SUMMIT, 2022, summitMesh], ['tv-tower', TOWER, 1976, towerMesh]]
+    .map(([name, at, since, mesh]) => ({ name, at, since, build: () => { const m = mason(); mesh(m, KIND); return m.out(); } }))];
 // The city model's own blocks that go while one of these stands (uGoneMore, from this place on), by their numbers.
 const GONE = 3;
 
@@ -213,7 +217,7 @@ const VERT = /* glsl */`
 const FRAG = /* glsl */`
   precision highp float;
   uniform vec3 uSun;
-  uniform float uSnow, uWet, uNight;
+  uniform float uSnow, uWet, uNight, uNow;
   ${SHADOWMAP_GLSL}
   ${REAL_GLSL}
   ${CLIPMAP_GLSL}
@@ -262,7 +266,33 @@ const FRAG = /* glsl */`
     else if (vKind < 5.5) { c = mix(vec3(0.05, 0.06, 0.07), vec3(0.30), max(every(p.x + p.y, 1.4, 0.10), every(p.x - p.y, 1.4, 0.10))); gloss = 0.5; glow = vec3(1.0, 0.86, 0.62) * uNight * 0.5; }
     else if (vKind < 6.5) { gloss = 0.07; }
     else if (vKind < 7.5) glow = vec3(1.0, 0.95, 0.85) * uNight * 5.0;
-    else if (vKind > 10.5) {
+    else if (vKind > 14.5) {
+      // Made ground: the photograph where it lies level, close by with the grain of gravel; a lawn where it falls away.
+      vec4 ph = uClipOn > 0.5 ? orthoAt(vW.xz, gx, gy) : vec4(0.0);
+      float grain = n2(vW.xz * 9.0) * 0.5 + n2(vW.xz * 31.0) * 0.5, lawn = smoothstep(0.985, 0.93, n.y + 0.03 * (n2(vW.xz * 0.9) - 0.5));
+      c = mix(c, ph.rgb * 0.70, ph.a) * (1.0 + (grain - 0.5) * 0.55 * near);
+      c = mix(c, vec3(0.050, 0.066, 0.022) * (0.75 + 0.35 * n2(vW.xz * 0.35) + 0.45 * grain * near), lawn);
+    } else if (vKind > 13.5) {
+      // Under a roof with its lamps on, by day too: a floor's or a wall's joints, and their even light.
+      vec2 q = abs(n.y) > 0.7 ? vW.xz : vec2(vW.x + vW.z, vW.y);
+      float seam = max(every(q.x, 1.2, 0.012), every(q.y, 1.2, 0.012)) * near;
+      c *= (0.90 + 0.12 * n2(q * 1.7) + 0.05 * n2(q * 9.0)) * (1.0 - 0.35 * seam);
+      c *= 0.66;
+      glow = c * vec3(1.05, 0.98, 0.86);
+      gloss = abs(n.y) > 0.7 ? 0.03 : 0.0;
+    } else if (vKind > 12.5) { c = vec3(0.55, 0.03, 0.02); glow = vec3(3.2, 0.10, 0.05) * (0.25 + uNight) * (0.55 + 0.45 * sin(uNow * 2.6)); }
+    else if (vKind > 11.5) {
+      // White panels folded into triangles, each turned a little another way: the light tells them apart.
+      vec2 g = vec2(p.x + p.y * 0.55, p.y) / vec2(3.3, 2.9), f = fract(g), cell = floor(g);
+      float flip = step(0.5, h2(cell + 3.0));                                     // which way the cell is cut across
+      f.x = mix(f.x, 1.0 - f.x, flip);
+      float half_ = step(1.0, f.x + f.y), id = h2(cell + half_ * 17.0), cut = step(0.62, id);
+      vec3 u = normalize(abs(n.y) > 0.7 ? vec3(1.0, 0.0, 0.0) : cross(vec3(0.0, 1.0, 0.0), n)), v = cross(n, u);
+      n = normalize(n + (u * (h2(cell + half_ * 31.0) - 0.5) + v * (h2(cell + half_ * 47.0) - 0.5)) * (0.10 + 0.55 * cut) * mix(0.4, 1.0, near));
+      float px = max(fwidth(p.x), fwidth(p.y)) / 3.0, seam = min(min(f.y, 1.0 - f.y), min(min(f.x, 1.0 - f.x), abs(f.x + f.y - 1.0) * 0.7));
+      c *= vec3(0.86, 0.86, 0.845) * (1.0 - 0.10 * cut) * (1.0 - 0.18 * (1.0 - smoothstep(0.0, 0.012 + px, seam)) * near);
+      glow = vec3(1.0, 0.92, 0.78) * uNight * 0.10;
+    } else if (vKind > 10.5) {
       // Glass over a hall: panes in white bars, the hall's own light under them.
       float bars = max(every(p.x, 2.3, 0.16), every(p.y, 1.2, 0.07)), pane = h2(floor(p / vec2(2.3, 1.2)));
       c = mix(vec3(0.085, 0.125, 0.135) * (0.8 + 0.4 * pane), vec3(0.52, 0.53, 0.53), bars);
@@ -327,9 +357,10 @@ export function makeVenues({ THREE, uniforms, surfaceAt, ready = async () => {},
     step(camera) {
       const on = uniforms.uReal.value === 1, eye = camera.position;
       group.visible = on;
-      const gone = [];
-      for (const v of venues) {
-        const near = on && Math.hypot(eye.x - v.at.x, eye.z - v.at.z) < FAR && uniforms.uYear.value >= v.since;
+      const gone = [], far = v => Math.hypot(eye.x - v.at.x, eye.z - v.at.z);
+      // The nearest first: there is room for sixteen of the blocks they replace.
+      for (const v of [...venues].sort((a, b) => far(a) - far(b))) {
+        const near = on && far(v) < FAR && uniforms.uYear.value >= v.since;
         if (near && !made.has(v)) make(v).catch(e => console.warn(`${v.name} was not built`, e));
         const mesh = made.get(v);
         if (!mesh) continue;

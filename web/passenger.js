@@ -73,10 +73,11 @@ export function makeHead() {
   };
 }
 
-// Where the eye is and what it sees: { eye, dir, up } in the world, for a pose of the tram, a place in it, the look
+// Where the eye is and what it sees: { eye, dir, up } in the world, for a pose of the tram, a place in it (its name, or a
+// place of another carriage's own, web/lifts.js), the look
 // (yaw, pitch over the place's own) and the head's motion.
 export function eyeOf(pose, place, look, head) {
-  const p = PLACES[place], f = pose.sections[p.s], { f: F, l: L, u: U } = axes(f);
+  const p = PLACES[place] ?? place, f = pose.sections[p.s], { f: F, l: L, u: U } = axes(f);
   const x = p.x + head.fwd, y = p.y + head.left, z = p.h + head.up;
   const eye = [0, 1, 2].map(i => [f.x, f.y, f.z][i] + F[i] * x + L[i] * y + U[i] * z);
   const yaw = look.yaw + head.yaw, pitch = Math.max(-1.35, Math.min(1.35, look.pitch + head.pitch));

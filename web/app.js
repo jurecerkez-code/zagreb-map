@@ -32,6 +32,8 @@ import { makeLandmarks, boxesFor } from './landmarks.js';
 import { makeStadium, boxesOf as boxesOfStadium, inside, BOWL } from './stadium.js';
 import { makeSport } from './sport.js';
 import { makeVenues, AIRFIELD, RING } from './venues.js';
+import { waiting, onYard } from './sljeme.js';
+import { makeWood, woodField } from './wood.js';
 import { makeAround } from './around.js';
 import { makeCathedral, CATHEDRAL } from './cathedral.js';
 import { makeMarko, MARKO } from './marko.js';
@@ -80,7 +82,9 @@ import { curtain, shareOf } from './curtain.js';
 import { makeHand } from './hand.js';
 import { comeBack, cameBackTo } from './comeback.js';
 import { holdsPicture, makeQuality, makeStopwatch, REST_MS, cityFirst, restOf } from './quality.js';
-import { funicularMesh } from './funicular.js';
+import { makeFunicular } from './funicular.js';
+import { makeRopeway } from './ropeway.js';
+import { cabinLift, carLift } from './lifts.js';
 import { mountSearch } from './searchbox.js';
 import { makeHighlight } from './highlight.js';
 import { aboutHtml, aboutTarget } from './about.js';
@@ -126,7 +130,7 @@ const afterReveal = makeStartupQueue({
   // Everything the first picture shows, at once: the picture of the city in front of it goes when they are all in.
   first: ['looksOfReal', 'foto', 'ortho', 'terrain', 'openingFacts', 'attributes', 'roads', 'trees'],
   // The trams come early: the first thing the page offers is a ride on one. Then the city's edge, which nobody sees yet.
-  order: ['trams', 'restPacks', 'restStreets', 'restFacts', 'monuments', 'facts', 'funicular', 'tour'],
+  order: ['trams', 'restPacks', 'restStreets', 'restFacts', 'monuments', 'facts', 'lifts', 'tour'],
   // Neither the line nor the processor has anything else to do until the map is open.
   until: curtain.gone,
   onFirst: part => { net.layers = part; showProgress(); },
@@ -1699,18 +1703,41 @@ async function loadFacts() {
   scene.add(facts.group);
 }
 
-// ---------- The funicular ----------
-// The city model has no railway, so the shortest public funicular in the world was invisible on a map that names it.
-// web/funicular.js draws it, tracks and cars in one mesh.
-const FUNICULAR_FROM = 1890;             // 8 October 1890 (data/facts.json uspinjaca-1890)
-async function loadFunicular() {
-  const { position, color } = funicularMesh(await getJson('data/funicular.json')), geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(position, 3));
-  geo.setAttribute('color', new THREE.BufferAttribute(color, 3));
-  const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }));
-  mesh.name = 'funicular';
-  mesh.onBeforeRender = () => { geo.setDrawRange(0, uniforms.uYear.value < FUNICULAR_FROM ? 0 : Infinity); };
-  scene.add(mesh);
+// ---------- The two that go uphill ----------
+// The cable car to Sljeme (web/ropeway.js) and the funicular to the Upper Town (web/funicular.js): both run by the city's
+// own clock, and one can get into either (web/lifts.js).
+let ropeway = null, funicular = null, ropewayData = null;
+// The lane that is kept clear under the cable car's ropes, metres to either side, and the yards of its stations.
+const LANE = 9;
+const underRope = (x, z) => {
+  const line = ropewayData?.line ?? [];
+  if (line.length && onYard(x, z)) return true;
+  for (let i = 1; i < line.length; i++) {
+    const [a, b] = line[i - 1], [c, d] = line[i], t = Math.max(0, Math.min(1, ((x - a) * (c - a) + (z - b) * (d - b)) / ((c - a) ** 2 + (d - b) ** 2)));
+    if (Math.hypot(x - a - (c - a) * t, z - b - (d - b) * t) < LANE) return true;
+  }
+  return false;
+};
+// The woods' closed roof (web/wood.js), once the map of the woods is in.
+let wood = null;
+function growWood() {
+  if (wood || QUERY.get('wood') === '0') return;
+  wood = makeWood({ THREE, uniforms, field: woodField({ ...veg, bare: underRope }), m: veg.m, surfaceAt, small: phone.matches, glsl: { grid: GRID_GLSL, terrain: TERRAIN_GLSL, fade: FADE_GLSL } });
+  compiled(wood.mesh, 'both').then(() => { scene.add(wood.mesh); arrive(1400); });
+}
+async function loadLifts() {
+  const [cable, rails] = await Promise.all([getJson('data/ropeway.json'), getJson('data/funicular.json')]);
+  const f = makeFunicular({ THREE, uniforms, data: rails, surfaceAt }), w = makeRopeway({ THREE, uniforms, data: cable, surfaceAt, small: phone.matches });
+  await Promise.all([compiled(f.group, 'both'), compiled(w.group, 'both')]);
+  scene.add(f.group, w.group);
+  funicular = f; ropeway = w; ropewayData = cable;
+  veg?.bare(bareOf()); wood?.clear(woodField({ ...veg, bare: underRope }));
+  arrive(300);
+}
+function stepLifts() {
+  const t = Date.now() / 1000;
+  ropeway?.step(t, camera, renderer.domElement.height);
+  funicular?.step(t, camera);
 }
 
 
@@ -1892,8 +1919,8 @@ function addTile(m) {
     flat.visible = false;
     scene.add(flat);
     mesh.userData.flat = flat;
-    mesh.userData.centre = new THREE.Vector3(m.origin[0] + 600, 0, m.origin[1] + 600);
   }
+  mesh.userData.centre = new THREE.Vector3(m.origin[0] + 600, 0, m.origin[1] + 600);
   for (const [k, pass] of ['depth', 'colour'].entries()) {
     const f = new THREE.Mesh(g, makeMaterial(tex, false, born, pass));
     f.renderOrder = 1 + k;
@@ -2163,6 +2190,9 @@ const GROUND_GLSL = /* glsl */`
     // A wood: the ground is crowns, each with a lit and a shaded side; bare oak and beech in winter, a fir among them here
     // and there, green the rest of the year.
     float wood = woodsHere * smoothstep(60.0, 400.0, d);
+    // Near by one stands under them: last year's leaves, and something green where the light comes through.
+    float under = wNoise(p.xz / 3.7) * 0.58 + wNoise(p.xz / 0.8 + 5.0) * 0.42;
+    c = mix(c, mix(vec3(0.062, 0.043, 0.026), vec3(0.034, 0.046, 0.017), smoothstep(0.42, 0.68, under)) * (0.72 + 0.56 * wNoise(p.xz * 6.0)), woodsHere);
     vec2 q = p.xz / 8.5, l = normalize(uSun.xz + 1e-4) * 0.42;
     float h0 = wNoise(q) + 0.5 * wNoise(q * 2.3 + 4.0), h1 = wNoise(q + l) + 0.5 * wNoise((q + l) * 2.3 + 4.0), stand = wNoise(p.xz / 160.0) * 0.6 + wNoise(p.xz / 47.0) * 0.4;
     vec3 bare = mix(vec3(0.088, 0.066, 0.050), vec3(0.128, 0.100, 0.076), stand), leaf = mix(vec3(0.034, 0.058, 0.020), vec3(0.060, 0.088, 0.030), stand);
@@ -2300,7 +2330,7 @@ const TERRAIN_FRAG = /* glsl */`
           if (paved < 1.0) { c = mix(land, c, max(paved, stood)); turfHere = mix(max(open_, 1.0 - then_.z), turfHere, max(paved, stood)); }
           woodsHere = vg.a * (1.0 - smoothstep(0.13, 0.22, dot(vg.rgb, vec3(0.2126, 0.7152, 0.0722)))) * uReal;
         }
-        if (woodsHere > 0.01) c = crowns(c, vWorld, length(eye));
+        if (woodsHere > 0.01) { c = crowns(c, vWorld, length(eye)); turfHere *= 1.0 - woodsHere; }
         vec3 nG = normalize(vNormal);
         float lit = sunShadow(vWorld, nG);
         if (uReal > 0.0) real = underCarpet(vWorld.xz) ? realStreet(c, vWorld, nG, lit, eye) : realGround(c, vWorld, nG, lit, length(eye));
@@ -2661,6 +2691,10 @@ function lodNear(u, { boundingBox, boundingSphere }) {
   if (u.geos[2] === undefined) { u.geos[2] = nearGround?.(u.chunk) ?? null; if (u.geos[2]) Object.assign(u.geos[2], { boundingBox, boundingSphere }); }
   return !!u.geos[2];
 }
+// From a cabin over the hills the whole city lies in the window. What is a pixel high there is on the photograph of the
+// ground already: a ride draws the houses and the roads only this far, in metres.
+const SIGHT = { houses: 9000, roads: 4200 };
+const sightEnd = m => (ride && uniforms.uReal.value > 0.5 && uniforms.uFotoGround.value > 0.5 ? m : Infinity);
 function updateLods() {
   for (const mesh of chunkMeshes) {
     const u = mesh.userData;
@@ -2670,15 +2704,16 @@ function updateLods() {
   }
   // Issue #32: past 3 km a pitched roof is below a pixel; the flat v1 roof is the cheaper index list. Where the processor
   // draws, it is taken from 1.1 km on.
-  const pitched = quality.bare ? 1100 : 3000;
+  const pitched = quality.bare ? 1100 : 3000, end = sightEnd(SIGHT.houses);
   for (const mesh of meshes) {
-    const flat = mesh.userData.flat;
-    if (!flat) continue;
-    const far = camera.position.distanceTo(mesh.userData.centre) > pitched;
+    const flat = mesh.userData.flat, d = camera.position.distanceTo(mesh.userData.centre), out = d > end;
+    if (!flat) { mesh.visible = !out; continue; }
+    const far = d > pitched;
     if (mesh.visible === far) houseMoved(mesh.position);
     mesh.visible = !far;
-    flat.visible = far;
+    flat.visible = far && !out;
   }
+  roads?.update(camera, sightEnd(SIGHT.roads));        // far tiles keep only their tertiary-and-up range
 }
 // After the controls each frame. A hand that moves the map moves it level: the camera does not climb and fall with every
 // rise under the finger, which shook the whole picture. Only the target looks for the ground, along the line of sight, so
@@ -2717,9 +2752,9 @@ function followGround(dist, dt) {
     camera.position.y = Math.max(under + clear * 0.6, camera.position.y + (floor - camera.position.y) * eased(RIDE_S * 2));
     camera.lookAt(t);
   }
-  const near = ride ? (ride.inside && !PLACES[ride.place]?.out ? 0.09 : 0.6) : THREE.MathUtils.clamp(dist * 0.02, Math.min(2, dist / 30), 400);
+  const near = ride ? (ride.inside && !placeIn(ride.place)?.out ? (ride.lift ? 0.24 : 0.09) : 0.6) : THREE.MathUtils.clamp(dist * 0.02, Math.min(2, dist / 30), 400);
   // As far as the clear day's haze (web/weather.js) reaches: what the plane cuts has paled before.
-  const far = ride ? 20000 : terrainState === 'ready' ? THREE.MathUtils.clamp(dist * WEATHER.none.fog[1], 26000, 60000) : 60000;
+  const far = ride && !ride.lift ? 20000 : terrainState === 'ready' ? THREE.MathUtils.clamp(dist * WEATHER.none.fog[1], 26000, 60000) : 60000;
   if (Math.abs(near - camera.near) > 0.1 * camera.near || Math.abs(far - camera.far) > 0.1 * camera.far) {
     camera.near = near;
     camera.far = far;
@@ -4938,7 +4973,8 @@ const radio = makeRadio({ changed: s => { hud.radio(s); invalidate(); } });
 const lineInk = c => (c && !/^#?f{3,6}$/i.test(c) ? c : '#1450b4');
 const RIDE_WEATHER = { none: 'rain', rain: 'snow', snow: 'none' };
 const hud = makeRideHud({ T, stations: STATIONS, on: {
-  seat: () => sitAt(ORDER[(ORDER.indexOf(ride?.place) + 1) % ORDER.length]),
+  seat: () => sitNext(),
+  pace: () => hud.pace(ride?.lift?.faster?.()),
   sound: () => { rideSound.set(!rideSound.on); hud.sound(rideSound.on); },
   weather: () => { looks.atmospheres.set(RIDE_WEATHER[weather.kind] ?? 'none'); hud.weather(weather.kind); },
   station: id => radio.play(id),
@@ -4951,13 +4987,33 @@ rideFrame.hidden = true;
 document.body.append(rideFrame);
 const rideLook = makeLook(canvas, { moved: () => invalidate() });
 let ride = null;
+// A place in what one rides, by its name: the tram's own (web/passenger.js) or a lift's (web/lifts.js).
+const placeIn = name => (ride?.lift ? ride.lift.place(name) : PLACES[name]);
+function sitNext() { const order = ride?.lift?.order ?? ORDER; sitAt(order[(order.indexOf(ride?.place) + 1) % order.length]); }
+// The four ways uphill and down again, as the sheet offers them.
+const LIFTS = {
+  sljeme: () => ropeway && cabinLift(ropeway, ropewayData, { T }), 'sljeme-down': () => ropeway && cabinLift(ropeway, ropewayData, { top: true, T }),
+  funicular: () => funicular && carLift(funicular, { T }), 'funicular-down': () => funicular && carLift(funicular, { top: true, T }),
+};
+// Where one stands on getting out: at the top looking over the town, at the bottom looking up; [from, at], metres over the ground.
+const OUT = { sljeme: [[-2085, 70, -9330], [-2235, 14, -9560]], 'sljeme-down': [[560, 60, -5190], [440, 14, -5330]], funicular: [[-255, 34, -100], [-318, 6, -165]], 'funicular-down': [[-270, 26, -20], [-318, 6, -100]] };
+function rideLift(id) {
+  if (ride) return;
+  stepLifts();                         // where they are at this moment, though the map may have rested
+  const lift = LIFTS[id]?.();
+  if (!lift) return;
+  lift.step(0);
+  startRide({ lift, id });
+}
 function startRide(tram) {
-  if (ride || tram?.trip === undefined || !trams?.on) return;
+  const lift = tram?.lift ?? null;
+  if (ride || (!lift && (tram?.trip === undefined || !trams?.on))) return;
   flight = null;                       // a flight owns the camera until it lands; the ride takes it now
   if (playing) stopPlay();
   pinCard(-1);
   const from = { pos: camera.position.clone(), target: controls.target.clone(), fov: camera.fov, real: realOn() };
   ride = {
+    lift, id: tram.id,                 // the cable car or the funicular, and then no trip
     trip: tram.trip,                   // what the layer's list is looked up by: the feed may move it between frames
     from,                              // where the ride gives the camera back, and the look the map had
     at: performance.now(), inside: calm.matches,
@@ -4974,23 +5030,31 @@ function startRide(tram) {
   tramTip.hide();   // the sheet's own click hides it too; this covers a ride started any other way
   uniforms.uHover.value = -1; card.hidden = true;
   if (!from.real) setReal(true, { remember: false });
-  trams.ride(ride.trip)?.catch(() => {});
-  sitAt(ORDER[0]);
+  if (!lift) trams.ride(ride.trip)?.catch(() => {});
+  hud.pace(lift?.kind === 'cabin' ? 1 : 0);
+  sitAt((lift?.order ?? ORDER)[0]);
   rideSound.start();
-  hud.tip(T(phone.matches || coarse.matches ? 'ui.ride.tip.touch' : 'ui.ride.tip'), 9000);
+  hud.tip(T(lift?.kind === 'cabin' ? 'ui.lift.tip' : phone.matches || coarse.matches ? 'ui.ride.tip.touch' : 'ui.ride.tip'), 9000);
 }
 // Take another place: a seat by a window, behind the driver, the aisle, or a look at the tram from outside.
 function sitAt(place) {
-  if (!ride || !PLACES[place]) return;
+  const p = ride && placeIn(place);
+  if (!p) return;
   ride.place = place;
-  ride.free = freeFor(place);
-  trams?.eyeIn(PLACES[place].s, PLACES[place].x);
-  rideLook.start(PLACES[place].yaw, PLACES[place].pitch);
+  ride.free = ride.lift ? [] : freeFor(place);
+  if (!ride.lift) trams?.eyeIn(p.s, p.x);
+  rideLook.start(p.yaw, p.pitch);
   if (ride.inside && !calm.matches) blink();
   hud.seat(place);
   invalidate();
 }
 function blink() { rideFrame.classList.remove('blink'); void rideFrame.offsetWidth; rideFrame.classList.add('blink'); }
+// A lift is at the other end: out, and there one stands.
+function landRide() {
+  const [from, at] = OUT[ride.id].map(([x, up, z]) => new THREE.Vector3(x, surfaceAt(x, z) + up, z));
+  ride.from.pos.copy(from); ride.from.target.copy(at);
+  endRide();
+}
 function endRide(gone = false) {
   if (!ride) return;
   const { pos, target, fov, real } = ride.from;
@@ -5023,7 +5087,7 @@ const rideEye = new THREE.Vector3(), rideDir = new THREE.Vector3(), rideUp = new
 // The view from outside: a turn about the tram's middle, its course eased so a bend swings the street and not the eye;
 // a house in the way brings it closer.
 function besideTram(pose, dt) {
-  const f = pose.sections[2], course = Math.atan2(f.fz, f.fx);
+  const f = pose.sections[2] ?? pose.sections[0], course = Math.atan2(f.fz, f.fx);
   ride.course = ride.course === null || calm.matches ? course : ride.course + Math.atan2(Math.sin(course - ride.course), Math.cos(course - ride.course)) * (1 - Math.exp(-dt / 0.6));
   const yaw = ride.course - rideLook.at.yaw, pitch = Math.min(0.5, rideLook.at.pitch), back = 23 * rideLook.at.zoom;
   rideDir.set(Math.cos(yaw) * Math.cos(pitch), Math.sin(pitch), Math.sin(yaw) * Math.cos(pitch));
@@ -5039,8 +5103,10 @@ function besideTram(pose, dt) {
   rideUp.set(0, 1, 0);
 }
 function stepRide(dt, now = performance.now()) {
-  if (!trams?.on) { endRide(); return; }        // the trams left the map (a year in the past): so does the ride
-  const o = trams.list.find(t => t.trip === ride.trip);
+  const lift = ride.lift;
+  if (!lift && !trams?.on) { endRide(); return; }        // the trams left the map (a year in the past): so does the ride
+  if (lift?.arrived()) { landRide(); return; }
+  const o = lift ? lift.step(dt) : trams.list.find(t => t.trip === ride.trip);
   if (!o?.pose) {
     // A trip that ended, or one the feed dropped: hold the last view, then give the camera back.
     if (!ride.gone) { ride.gone = now; hud.tip(T('ui.ride.last'), RIDE_GONE_MS); }
@@ -5049,11 +5115,11 @@ function stepRide(dt, now = performance.now()) {
   }
   ride.gone = 0;
   rideLook.step(dt);
-  const place = PLACES[ride.place], f0 = o.pose.sections[place.s], v = o.speed || 0;
-  const head = ride.head.step({ dt, now, speed: v, forward: [f0.fx, f0.fy, f0.fz], along: o.d, still: calm.matches });
+  const place = placeIn(ride.place), f0 = o.pose.sections[place.s], v = o.speed || 0;
+  const head = ride.head.step({ dt, now, speed: lift ? Math.min(v, 1.5) : v, forward: [f0.fx, f0.fy, f0.fz], along: lift ? 0 : o.d, still: calm.matches });
   if (place.out || !ride.inside) besideTram(o.pose, dt);
   else {
-    const e = eyeOf(o.pose, ride.place, rideLook.at, head);
+    const e = eyeOf(o.pose, lift ? place : ride.place, rideLook.at, head);
     rideEye.fromArray(e.eye); rideDir.fromArray(e.dir); rideUp.fromArray(e.up);
   }
   let fov = fovFor(place.fov * (place.out ? 1 : rideLook.at.zoom), camera.aspect);
@@ -5073,8 +5139,14 @@ function stepRide(dt, now = performance.now()) {
   camera.lookAt(controls.target);
   camera.up.set(0, 1, 0);
   if (Math.abs(camera.fov - fov) > 0.01) { camera.fov = fov; camera.updateProjectionMatrix(); }
-  weather.cabin(o.pose.sections);
+  weather.cabin(lift ? null : o.pose.sections);
   stepEye(dt, now);
+  if (lift) {
+    hud.update({ line: lift.badge, colour: lift.colour, headsign: lift.goal, live: false, ...lift.panel() });
+    rideSound.glide({ v, wet: weather.kind === 'rain' ? 1 : 0, outside: !!place.out, low: radio.state === 'playing', ...lift.sound() });
+    lookOut(now);
+    return;
+  }
 
   // The HUD: line, sign, the next stop and when, the speed, and whether the tram's place is live.
   const s = trams.statusOf(o), line = trams.net.lineOf(ride.trip);
@@ -5109,10 +5181,15 @@ rideExit.addEventListener('click', () => endRide());
 addEventListener('keydown', e => {
   if (!ride || (e.target instanceof Element && e.target.closest('dialog, input'))) return;
   if (e.key === 'Escape') { if (pinnedGid >= 0) pinCard(-1); else endRide(); }
-  if (e.key === 'v' || e.key === 'V') sitAt(ORDER[(ORDER.indexOf(ride.place) + 1) % ORDER.length]);
+  if (e.key === 'v' || e.key === 'V') sitNext();
 });
 // The way in (web/boarding.js): the button over the timeline, there once the trams are.
 const boarding = makeBoarding({ T, esc, rows: () => (trams?.on ? trams.boarding().map(r => ({ ...r, colour: lineInk(r.colour) })) : []), board: trip => startRide({ trip }),
+  lift: rideLift, lifts: () => (ropeway && uniforms.uYear.value >= ropewayData.since ? [
+    { id: 'sljeme', up: true, badge: 'Ž', colour: '#d9480f', to: 'Sljeme', name: T('ui.lift.cable'), from: 'Gračansko Dolje', long: '16 min' },
+    { id: 'sljeme-down', badge: 'Ž', colour: '#d9480f', to: 'Gračansko Dolje', name: T('ui.lift.cable'), from: 'Sljeme', long: '16 min' },
+    { id: 'funicular', up: true, badge: 'U', colour: '#0b4ea2', to: T('ui.lift.stross'), name: T('ui.lift.funicular'), from: T('ui.lift.tomiceva'), long: '1 min' },
+    { id: 'funicular-down', badge: 'U', colour: '#0b4ea2', to: T('ui.lift.tomiceva'), name: T('ui.lift.funicular'), from: T('ui.lift.stross'), long: '1 min' }] : []),
   at: () => (camera.position.distanceTo(controls.target) < 2500 ? controls.target : { x: 0, z: 0 }),
   source: () => ({ live: !!trams?.live, time: trams?.liveAt ? new Date(trams.liveAt * 1000).toLocaleTimeString(LANG === 'hr' ? 'hr-HR' : 'en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Zagreb' }) : '' }),
   loading: () => !trams && !tramsFailed, wakes: () => trams?.wakes() ?? null, home: document.querySelector('.home-acts') });
@@ -5453,7 +5530,7 @@ function loadStadium() {
   scene.add(venues.group);
 }
 // Where no tree stands, whatever the picture's green says.
-const bareOf = () => (x, z) => sport.on(x, z) || isWet(x, z) || inside(BOWL, x, z) || inside(AIRFIELD, x, z) || Math.hypot(x - RING.x, z - RING.z) < RING.out + 2;
+const bareOf = () => (x, z) => sport?.on(x, z) || underRope(x, z) || isWet(x, z) || inside(BOWL, x, z) || inside(AIRFIELD, x, z) || Math.hypot(x - RING.x, z - RING.z) < RING.out + 2;
 async function loadSport() {
   sport = await makeSport({ THREE, uniforms, surfaceAt });
   await compiled(sport.group, 'both');
@@ -5584,7 +5661,7 @@ function stepLife(now) {
     // Who may drive where (pipeline/s23_traffic_rules.py). Without it the cars take every street both ways.
     const rules = STREETS ? fetchGz(`${STREETS}rules.bin.gz`).then(b => new Uint8Array(b)).catch(e => (optional('The traffic rules')(e), null)) : null;
     Promise.resolve(rules).then(rules => makeStreet({ THREE, renderer, scene, uniforms, surfaceAt, ways: roads.ways, pts: roads.points, rules, trams: () => trams,
-      before() { tilesAsDepth(); uniforms.uRoofless.value = 1; }, after() { tilesAsDrawn(); uniforms.uRoofless.value = 0; }, how: cityNow, small: phone.matches, raised: (x, z) => furniture?.raised(x, z) ?? 0, things: () => standing(monuments?.list),
+      before() { tilesAsDepth(); uniforms.uRoofless.value = 1; }, after() { tilesAsDrawn(); uniforms.uRoofless.value = 0; }, how: cityNow, small: phone.matches, raised: (x, z) => furniture?.raised(x, z) ?? 0, things: () => standing(monuments?.list), guests: waiting(),
       hour: () => shownHour(sunMode, sunMode === 'live' ? sunState.when : new Date()) }))
       .then(async l => { await compiled(l.group); life = l; arrive(300); }).catch(optional('The life in the streets'));
   }
@@ -5705,7 +5782,8 @@ async function loadTrees() {
       single: STREETS ? fetchGz(`${STREETS}canopy.bin.gz`).catch(e => (optional('The crowns of the picture')(e), null)) : null,
       on: new URLSearchParams(location.search).get('veg') !== '0' });
     performance.measure('veg', 'veg-start');
-    veg = v; paveSquare(); if (sport) veg.bare(bareOf());
+    veg = v; paveSquare(); veg.bare(bareOf());
+    growWood();
     v.retheme(looks.current);
     // #33: the trees are in leaf, as in the City's photograph that the ground is laid with, unless ?month= says otherwise
     // (a winter's bare crowns over a summer's picture made a grey town of a green one), and the wind stills itself
@@ -5805,7 +5883,7 @@ function scheduleDeferredLayers() {
   if (looks.current === 'foto') afterReveal.add('ortho', loadClipmap);
   afterReveal.add('monuments', () => loadMonuments().catch(optional('The monuments')));
   afterReveal.add('facts', () => loadFacts().catch(optional('The history facts')));
-  afterReveal.add('funicular', () => loadFunicular().catch(optional('The funicular')));
+  afterReveal.add('lifts', () => loadLifts().catch(optional('The cable car and the funicular')));
   afterReveal.add('tour', () => loadTour().catch(optional('The sightseeing walk')));
   afterReveal.add('trams', loadTrams);
   if (opensReal()) afterReveal.add('around', () => loadAround().catch(optional('The houses past the border')));
@@ -5972,7 +6050,7 @@ renderer.setAnimationLoop(now => {
   followGround(dist, dt);
   stepReal(dt);
   uniforms.uSkyT.value = uniforms.uSkyT2.value = calm.matches ? 0 : now / 1000;
-  if (ride) { trams?.step(tramsShown()); stepRide(dt, now); }   // the tram first: the seat hangs from where it is this very frame
+  if (ride) { trams?.step(tramsShown()); stepLifts(); stepRide(dt, now); }   // the tram first: the seat hangs from where it is this very frame
   const [fogNear, fogFar] = weather.fog();
   // A ride's target is only its line of sight, so its fog is measured from a street's length.
   uniforms.uFog.value.set((ride ? RIDE_FOG : dist) * fogNear, (ride ? RIDE_FOG : dist) * fogFar);
@@ -6028,7 +6106,6 @@ renderer.setAnimationLoop(now => {
 
   updateLods();
   stepClipmap();   // the tiles follow the camera: this frame draws them and uploads any canvas that changed
-  roads?.update(camera);        // far tiles keep only their tertiary-and-up range
   monuments?.thin();
   if (weather.step(dt, ride ? 26 : dist, ride ? camera.position : controls.target)) applySky();   // the sky moves only while the weather eases
   weatherMoved = weather.kind !== 'none';
@@ -6040,7 +6117,9 @@ renderer.setAnimationLoop(now => {
   roofYears?.step(dueDt);
   ferries?.step(now / 1000, dist, boatsNow());
   veg?.near(ride ? camera.position : controls.target, camera, ride ? 0 : dist);
-  veg?.step(dueDt);       // the Sljeme cable car's cabins along the mapped line
+  veg?.step(dueDt);
+  wood?.step(camera, dueDt, uniforms.uReal.value >= 0.5 && veg.on);
+  if (!ride) stepLifts();
   if (!ride) trams?.step(tramsShown());   // the trams: the timetable now, or ZET's live position where the feed has one
   if (last || due % 30 === 0) offerRide();
   if (!ride) stepEye(dueDt, now, dist);
@@ -6113,13 +6192,13 @@ const scenePlayer = mountScenePlayer({ THREE, scene: storyGroup, faint: setFaint
     set: y => { stopPlay(); setHandle('uYearFrom', FROM_REST); setHandle('uYear', y); },
     restore: ([from, to]) => { stopPlay(); uniforms.uYearFrom.value = from; uniforms.uYear.value = to; drawHist(); if (storyReal) setReal(true, { remember: false }); } } });
 
-window.__dbg = { get settled() { return settled; }, valuesOf,
+window.__dbg = { get settled() { return settled; }, valuesOf, updateLods,
   filmAt(year) { if (reel) reel.seek(year); else { playT0 = playTime(year); playStart = performance.now(); } frameDue = -1; }, get reel() { return reel; }, askGrowth, get veg() { return veg; }, get facts() { return facts; }, pinFact, setFacts, setSun,
   get sun() { return sunState; }, applySunMode, get sunMode() { return sunMode; },
   get monuments() { return monuments; }, pinMonument, setMonuments, scenePlayer, renderer, setReal, sunShadows, skyMap, get life() { return life; }, stepLife, get furniture() { return furniture; }, get posts() { return posts; }, get shopSigns() { return shopSigns; }, stepFurniture, stats, goHome, viewAt, pick, uniforms, camera, controls, setLayer, layers, pinCard, showCard, building, get attrTally() { return attrTally; }, setHideEst, setPhotoOnly, setPlaques, get plaquesOn() { return plaquesOn; }, setMetro, get metroOn() { return metroOn; }, get storyLayers() { return [...storyLayers]; }, metroLayer,
   get ferries() { return ferries; }, setBoats, get boatTip() { return boatTip.shown; }, get boatsOn() { return boatsOn; }, pinStation, plaqueGroup, get photoGids() { return photoGids; }, meshes, labelGroup, get labels() { return labels; }, flyTo, faceNorth, startPlay, questClick, startQuest, get quests() { return quests; },
   get trams() { return trams; }, get roads() { return roads; }, get tramTip() { return tramTip.shown; }, tramOver,
-  get riding() { return ride ? ride.trip : null; }, startRide, endRide, sitAt, get ride() { return ride; }, rideLook, stepRide, stepEye, boarding, radio,
+  get riding() { return ride ? ride.trip : null; }, rideLift, get wood() { return wood; }, get lifts() { return { ropeway, funicular }; }, startRide, endRide, sitAt, get ride() { return ride; }, rideLook, stepRide, stepEye, boarding, radio,
   surfaceAt, setRelief, chooseRelief, get relief() { return relief; }, terrain: () => ({ state: terrainState, source: TERRAIN?.source, relief: uRelief.value, cutK: uCutK.value, chunks: chunkMeshes.length }),
   get timelineLabels() { return placedLabels; }, get pinned() { return pinnedGid; }, districtOf,
   get forced() { return forcedGid; }, force, scene, highlight: () => highlight.state(),

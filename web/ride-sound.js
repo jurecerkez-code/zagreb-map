@@ -34,7 +34,7 @@ export function makeRideSound({ Context = globalThis.AudioContext || globalThis.
     loop(brown, filter('bandpass', 520, 0.35, street), 1.3); loop(white, filter('bandpass', 1500, 0.5, gain(0.10, street)), 0.6);
     const motorA = tone('sawtooth', 128, filter('bandpass', 760, 1.2, motor));
     tone('sine', 2310, squeal); tone('sine', 3170, gain(0.55, squeal)); loop(white, filter('bandpass', 2600, 9, gain(0.8, squeal)));
-    g = { white, master, drive, driveF, gear, roll, rollF, hiss, rain, street, motor, motorA, squeal, a: tone('sawtooth', 70, driveF), b: tone('sawtooth', 70.7, driveF), c: tone('sine', 420, gear), d: tone('sine', 633, gear) };
+    g = { white, master, air, drive, driveF, gear, roll, rollF, hiss, rain, street, motor, motorA, squeal, a: tone('sawtooth', 70, driveF), b: tone('sawtooth', 70.7, driveF), c: tone('sine', 420, gear), d: tone('sine', 633, gear) };
   }
   const to = (p, v, s = 0.12) => p.setTargetAtTime(v, ctx.currentTime, s);
   function clack(v) {
@@ -51,6 +51,15 @@ export function makeRideSound({ Context = globalThis.AudioContext || globalThis.
     n.buffer = g.white; f.type = 'lowpass'; f.frequency.value = 240;
     e.gain.setValueAtTime(0, t); e.gain.linearRampToValueAtTime(loudness, t + 0.006); e.gain.exponentialRampToValueAtTime(0.0005, t + 0.16);
     n.connect(f); f.connect(e); e.connect(g.master); n.start(t, Math.random()); n.stop(t + 0.2);
+  }
+  // A grip runs over a tower's rollers: eight small knocks, one after the other.
+  function rollers(v) {
+    for (let k = 0; k < 8; k++) {
+      const n = ctx.createBufferSource(), f = ctx.createBiquadFilter(), e = ctx.createGain(), t = ctx.currentTime + k * 0.58 / Math.max(v, 1);
+      n.buffer = g.white; f.type = 'bandpass'; f.frequency.value = 118 + 26 * (k % 2); f.Q.value = 2.2;
+      e.gain.setValueAtTime(0, t); e.gain.linearRampToValueAtTime(0.20 * Math.min(1, v / 5) * (k === 0 || k === 7 ? 0.7 : 1), t + 0.008); e.gain.exponentialRampToValueAtTime(0.0005, t + 0.15);
+      n.connect(f); f.connect(e); e.connect(g.master); n.start(t, Math.random()); n.stop(t + 0.18);
+    }
   }
   // Somebody has pressed STOP.
   function bell() {
@@ -82,6 +91,16 @@ export function makeRideSound({ Context = globalThis.AudioContext || globalThis.
     set(v) { on = !!v; if (!on) speech?.cancel?.(); if (ctx && g) to(g.master.gain, on && live ? loud : 0, 0.08); },
     start() { live = true; was = chimed = said = rung = gate = null; build(); ctx?.resume?.().catch(() => {}); if (g) to(g.master.gain, on ? loud : 0, 0.5); },
     stop() { live = false; speech?.cancel?.(); if (g) { to(g.master.gain, 0, 0.15); setTimeout(() => { if (!live) ctx.suspend?.().catch(() => {}); }, 900); } },
+    // A cabin on its rope, or the funicular (web/lifts.js): wind along the panes, rollers under the grip, the winch far below.
+    glide({ v, wind = 0, rollers: over = false, winch = 0, wet = 0, outside = false, low = false }) {
+      if (!live || !g || ctx.state !== 'running') return;
+      const gust = 0.75 + 0.25 * Math.sin(ctx.currentTime * 0.7) * Math.sin(ctx.currentTime * 0.31);
+      for (const k of ['drive', 'gear', 'squeal', 'motor']) to(g[k].gain, 0);
+      to(g.air.gain, 0.006); to(g.street.gain, (outside ? 0.13 : 0.075) * wind * gust, 0.4); to(g.hiss.gain, 0.0035 * wind * gust, 0.4);
+      to(g.rollF.frequency, 96); to(g.roll.gain, 0.10 * winch); to(g.rain.gain, 0.030 * wet);
+      if (over) rollers(v);
+      if (on) to(g.master.gain, low ? loud * 0.5 : loud, 0.4);
+    },
     // v m/s; along: metres run; notch -1..1; wet 0..1; leaves: seconds to the doors, or null; arrives: seconds to the stop;
     // stop: { id, words } next; low: the radio plays; door: 0 shut .. 1 open; bend: one over the bend's radius, in metres.
     step({ v, along, notch = 0, wet = 0, outside = false, leaves = null, arrives = null, stop = null, low = false, door = 0, bend = 0 }) {

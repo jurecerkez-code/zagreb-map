@@ -17,7 +17,7 @@ export function busyStops(rows, { at = { x: 0, z: 0 }, reach = 2600, limit = 6 }
   return [...n].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'hr')).slice(0, limit).map(([s]) => s);
 }
 
-export function makeBoarding({ T, esc, rows, at, board, source, wakes = () => null, loading = () => false, home = document.body }) {
+export function makeBoarding({ T, esc, rows, at, board, source, wakes = () => null, loading = () => false, lifts = () => [], lift = () => {}, home = document.body }) {
   const cta = document.createElement('button');
   cta.type = 'button';
   cta.className = 'board-open';
@@ -38,6 +38,9 @@ export function makeBoarding({ T, esc, rows, at, board, source, wakes = () => nu
       <span><b>${esc(T('ui.board.to', { place: r.to }))}</b><small>${esc(r.stop)} · ${esc(when)}</small></span>
       <em class="${r.standing ? 'here' : ''}">${esc(T(r.standing ? 'ui.board.here' : 'ui.board.soon'))}</em></button></li>`;
   }
+  // What goes uphill, under the trams: the cable car and the funicular (web/lifts.js).
+  const uphill = r => `<li><button type="button" data-lift="${esc(r.id)}"><i style="background:${esc(r.colour)}">${esc(r.badge)}</i>
+      <span><b>${esc(T('ui.board.to', { place: r.to }))}</b><small>${esc(r.name)} · ${esc(r.from)}</small></span><em>${esc(r.long)}</em></button></li>`;
   function draw() {
     const all = rows(), list = boardingList(all, { at: at(), stop }), src = source();
     if (!stops.length) stops = busyStops(all);
@@ -48,14 +51,21 @@ export function makeBoarding({ T, esc, rows, at, board, source, wakes = () => nu
       <p class="board-src ${src.live ? 'live' : ''}">${esc(loading() ? '' : src.live ? T('ui.board.live', { time: src.time }) : T('ui.board.tt'))}</p>
       <div class="board-stops" role="group" aria-label="${esc(T('ui.board.stops'))}">${['', ...stops].map(s => `<button type="button" data-stop="${esc(s)}" aria-pressed="${s === stop}">${esc(s || T('ui.board.all'))}</button>`).join('')}</div>
       ${list.length ? `<ul>${list.map(row).join('')}</ul>` : `<p class="board-none">${esc(all.length ? T('ui.board.none') : wake ? T('ui.board.asleep', { time: wake }) : T(loading() ? 'ui.board.loading' : 'ui.board.none.now'))}</p>`}</article>`;
+    const more = lifts();
+    // The two ways up stand over the trams too: nobody looks for a cable car under twenty of them.
+    if (more.length) dlg.querySelector('.board-src').insertAdjacentHTML('afterend', `<div class="board-stops board-up" role="group" aria-label="${esc(T('ui.lift.title'))}">${more.filter(r => r.up).map(r =>
+      `<button type="button" data-lift="${esc(r.id)}"><i style="background:${esc(r.colour)}">${esc(r.badge)}</i>${esc(r.name)} · ${esc(r.to)}</button>`).join('')}</div>`);
+    if (more.length) dlg.querySelector('article').insertAdjacentHTML('beforeend', `<h3>${esc(T('ui.lift.title'))}</h3><ul>${more.map(uphill).join('')}</ul>`);
     // the list is written anew every second: the key that had the keyboard keeps it
     if (keep?.trip) dlg.querySelector(`[data-trip="${keep.trip}"]`)?.focus();
+    else if (keep?.lift) dlg.querySelector(`[data-lift="${keep.lift}"]`)?.focus();
     else if (keep?.stop !== undefined) [...dlg.querySelectorAll('[data-stop]')].find(b => b.dataset.stop === keep.stop)?.focus();
   }
   dlg.addEventListener('click', e => {
     if (e.target === dlg || e.target.closest('.about-close')) { dlg.close(); return; }
     const b = e.target.closest('button');
     if (b?.dataset.stop !== undefined) { stop = b.dataset.stop; draw(); }
+    else if (b?.dataset.lift) { dlg.close(); lift(b.dataset.lift); }
     else if (b?.dataset.trip) { dlg.close(); board(Number(b.dataset.trip)); }
   });
   dlg.addEventListener('close', () => clearInterval(timer));

@@ -40,6 +40,8 @@ export function woodCells({ mask, m, classes, x, z, reach, cap, taken = () => fa
       if (!v || !per[v - 1]) continue;
       if (hash(cell, 1) >= per[v - 1] || !at(i - 1, j) || !at(i + 1, j) || !at(i, j - 1) || !at(i, j + 1) || taken(cell)) continue;
       out.push(cell, v - 1);
+      // A wood the picture was not read for, near by: a tree every eight metres.
+      if (dense[v] && r <= CLOSE) for (const k of [4, 5, 6]) if (hash(cell, 20 + k) < 0.9) out.push(cell + k * m.w * m.h, v - 1);
     }
   }
   return out;
@@ -98,9 +100,11 @@ export function makeCanopy({ THREE, mask, m, classes, mapped, material, surfaceA
   for (let i = 0; i < mapped.length; i += 3) taken.add(cellOf(mapped[i], mapped[i + 2]));
   const tall = classes.map(c => TALL[c] ?? 1);
   // Under a closed roof of leaves the picture shows no single crown: there the cells' own order would show, so they are strewn.
-  const dense = classes.map(c => c === 'forest' || c === 'wood');
+  const dense = classes.map(c => c === 'forest' || c === 'wood'), apart = v => (dense[v] ? 0.5 : 0.8);
   // The tree in the middle of four that the picture shows, with a crown a little less wide than theirs.
   const bush = (cell, k) => ({ x: m.x0 + (cell % m.w + hash(cell, 7 + k) - 0.5) * m.cell, z: m.z0 + (Math.floor(cell / m.w) + hash(cell, 9 + k) - 0.5) * m.cell, r: 0, s: 0.17 + 0.12 * hash(cell, 11 + k) });
+  // The three more to a cell of a wood that was never read: a quarter on, east, south and both.
+  const more = (cell, k) => ({ x: m.x0 + (cell % m.w + (k === 5 ? 0 : 0.5) + 0.5 * (hash(cell, 21 + k) - 0.5)) * m.cell, z: m.z0 + (Math.floor(cell / m.w) + (k === 4 ? 0 : 0.5) + 0.5 * (hash(cell, 24 + k) - 0.5)) * m.cell, r: 0, s: 1.7 * (0.72 + 0.45 * hash(cell, 27 + k)) });
   const between = cell => {
     const four = [0, 1, m.w, m.w + 1].map(k => crown(cell + k)), mean = f => four.reduce((n, t) => n + f(t), 0) / 4;
     return { x: mean(t => t.x), z: mean(t => t.z), r: 0.8 * mean(t => t.r) };
@@ -122,7 +126,7 @@ export function makeCanopy({ THREE, mask, m, classes, mapped, material, surfaceA
       const cells = woodCells({ mask, m, classes, x, z, reach, cap, taken: c => taken.has(c), garden, lane, crown, share: Math.max(1e-3, Math.min(2, cap / (0.55 * Math.PI * (reach / m.cell) ** 2))) });
       let n = 0;
       for (let i = 0; i < cells.length; i += 2) {
-        const cell = cells[i], v = cells[i + 1], layer = Math.floor(cell / (m.w * m.h)), own = cell % (m.w * m.h), seen = !layer ? crown(cell) : layer < 2 ? between(own) : bush(own, layer), wood = seen && !layer && dense[v] ? 0.55 * m.cell : 0, px = seen ? seen.x + wood * (hash(cell, 2) - 0.5) : m.x0 + (cell % m.w + 0.8 * (hash(cell, 2) - 0.5)) * m.cell, pz = seen ? seen.z + wood * (hash(cell, 3) - 0.5) : m.z0 + (Math.floor(cell / m.w) + 0.8 * (hash(cell, 3) - 0.5)) * m.cell;
+        const cell = cells[i], v = cells[i + 1], layer = Math.floor(cell / (m.w * m.h)), own = cell % (m.w * m.h), seen = !layer ? crown(cell) : layer < 2 ? between(own) : layer < 4 ? bush(own, layer) : more(own, layer), wood = seen && !layer && dense[v] ? 0.55 * m.cell : 0, px = seen ? seen.x + wood * (hash(cell, 2) - 0.5) : m.x0 + (cell % m.w + apart(v) * (hash(cell, 2) - 0.5)) * m.cell, pz = seen ? seen.z + wood * (hash(cell, 3) - 0.5) : m.z0 + (Math.floor(cell / m.w) + apart(v) * (hash(cell, 3) - 0.5)) * m.cell;
         if (bare?.(px, pz)) continue;
         const k = n++, s = seen?.s ?? (seen && scaleOf ? scaleOf(cell, seen.r * 10) : (v === GARDEN ? 0.62 : tall[v]) * (0.8 + 0.4 * hash(cell, 4))), h = 0.86 + 0.2 * hash(cell, 5);
         off.array[3 * k] = px; off.array[3 * k + 1] = surfaceAt(px, pz); off.array[3 * k + 2] = pz;

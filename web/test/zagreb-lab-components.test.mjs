@@ -96,7 +96,7 @@ test('Paper is a quiet, non-translucent alternative and the live truth comes fro
   const pulse = css.match(/@media \(prefers-reduced-motion: no-preference\)[\s\S]*?\.ride-live-on::before\s*\{[^}]*animation:\s*([^;}]+)/);
   assert.ok(pulse, 'only the real live indicator may pulse with motion allowed');
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.ride-live-on::before\s*\{[^}]*animation:\s*none\s*!important/);
-  assert.match(ride, /put\(liveEl, live \? T\('ui\.ride\.live'\) : T\('ui\.ride\.tt'\)\)/);
+  assert.match(ride, /put\(liveEl, note \?\? \(live \? T\('ui\.ride\.live'\) : T\('ui\.ride\.tt'\)\)\)/);
   assert.match(ride, /liveEl\.classList\.toggle\('ride-live-on', !!live\)/);
 });
 
