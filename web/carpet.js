@@ -20,7 +20,7 @@ export const RANGE = { road: 4, walk: 12, rail: 2, paint: 1 };   // metres one c
 export const CELL = 200;
 const FLOATS = 8;
 const KIND = { road: 0, walk: 1, rail: 2, dash: 3, zebra: 4 };
-const LAWN = 0.25, WOODS = 0.12;  // the paint channel's value on a lawn and in a wood: any paint is over it
+const LAWN = 0.25, WOODS = 0.12, SAND = 0.38;  // the paint channel's value on a lawn, in a wood and on sand: any paint is over it
 const DRIVE = 3;                  // metres: a way in to a yard or a garage lies level with the pavement it crosses, with no kerbs of its own
 
 // The mapped ways and tracks newer than they are ([x, z, …] each), as one set of ways and points.
@@ -183,6 +183,14 @@ export const STREET_GLSL = /* glsl */`
   }
   vec3 dirtAt(vec2 p, float span) { return texture(uSt, vec3(p / span, 3.0)).rgb; }
   float lawnIn(float a) { return smoothstep(${(LAWN * 0.25).toFixed(3)}, ${(LAWN * 0.75).toFixed(3)}, a) * (1.0 - smoothstep(${(LAWN * 1.2).toFixed(3)}, ${(LAWN * 1.4).toFixed(3)}, a)); }
+  float sandIn(float a) { return smoothstep(${(SAND - 0.05).toFixed(3)}, ${(SAND - 0.02).toFixed(3)}, a) * (1.0 - smoothstep(${(SAND + 0.02).toFixed(3)}, ${(SAND + 0.05).toFixed(3)}, a)); }
+  // A beach's shingle, a racecourse's sand: pale, raked or trodden in long soft waves, and its grains near the eye.
+  Stuff sandAt(vec2 p, float d) {
+    float close_ = 1.0 - smoothstep(6.0, 26.0, d), grain = wHash(floor(p * 70.0)), clump = wNoise(p * 13.0), wave = wNoise(p / vec2(2.3, 1.7)), wide = wNoise(p / 17.0);
+    vec3 c = vec3(0.330, 0.292, 0.246) * mix(0.84, 1.12, 0.5 * wide + 0.3 * wave + 0.2 * clump);
+    c *= mix(1.0, (0.72 + 0.56 * grain) * (0.92 + 0.16 * clump), close_);
+    return Stuff(c, (vec2(wHash(floor(p * 70.0) + 5.0), wHash(floor(p * 70.0) + 9.0)) - 0.5) * 0.24 * close_ + (vec2(wave, wNoise(p / vec2(1.7, 2.3) + 9.0)) - 0.5) * 0.10 * (1.0 - smoothstep(30.0, 120.0, d)), 0.95);
+  }
   // A town's lawn near the eye: blades, clumps, and the paler patches where people cut across.
   Stuff lawn(vec2 p, vec3 far, float d) {
     vec2 dx = dFdx(p), dy = dFdy(p);
@@ -247,12 +255,14 @@ export const STREET_GLSL = /* glsl */`
     // The polygons are drawn without a soft edge: four looks half a texel out round their steps off.
     vec2 step_ = 0.9 / vec2(textureSize(uCar, 0));
     float plot = lawnIn(T.a) * 0.2;
-    for (int i = 0; i < 4; i++) plot += lawnIn(texture(uCar, uv + step_ * vec2(i < 2 ? 1.0 : -1.0, i % 2 < 1 ? 1.0 : -1.0)).a) * 0.2;
+    float sands = sandIn(T.a) * 0.2;
+    for (int i = 0; i < 4; i++) { float a = texture(uCar, uv + step_ * vec2(i < 2 ? 1.0 : -1.0, i % 2 < 1 ? 1.0 : -1.0)).a; plot += lawnIn(a) * 0.2; sands += sandIn(a) * 0.2; }
+    sands = smoothstep(0.3, 0.7, sands) * (1.0 - smoothstep(-0.8, -0.3, road));
     plot = smoothstep(0.3, 0.7, plot);
     c = mix(c, turfAt(p.xz), plot * (1.0 - turfHere));
     // A wood's floor: last autumn's leaves, bare earth where the slope sheds them, ivy in patches (pipeline/s27_squares.py).
     float under = smoothstep(${(WOODS * 0.35).toFixed(3)}, ${(WOODS * 0.75).toFixed(3)}, T.a) * (1.0 - smoothstep(${(WOODS * 1.25).toFixed(3)}, ${(WOODS * 1.6).toFixed(3)}, T.a));
-    float green = max(max(max(turfHere, plot), under), smoothstep(0.0, 0.05, c.g - max(c.r, c.b)));
+    float green = max(max(max(max(turfHere, plot), under), sands), smoothstep(0.0, 0.05, c.g - max(c.r, c.b)));
     float blot = wNoise(p.xz / 3.1), wide = wNoise(p.xz / 14.0);
     float out_ = length(p.xz);
     // Bare town ground beside a pavement is paved too, up to the walls; grass stays grass.
@@ -264,6 +274,7 @@ export const STREET_GLSL = /* glsl */`
     Stuff s = Stuff(c, vec2(0.0), 0.95);
     if (onWalk < 0.99 && uStOn > 0.5) s = lawn(p.xz, c * mix(1.0, mix(0.86, 1.12, wNoise(p.xz / 9.0) * 0.6 + blot * 0.4), mid), d);
     if (under > 0.0 && onWalk < 0.99) { Stuff u = underTrees(p.xz, d); s = Stuff(mix(s.c, u.c, under), mix(s.g, u.g, under), mix(s.rough, u.rough, under)); }
+    if (sands > 0.0) { Stuff u = sandAt(p.xz, d); s = Stuff(mix(s.c, u.c, sands), mix(s.g, u.g, sands), mix(s.rough, u.rough, sands)); }
     vec2 onMark = p.xz - vec2(${SETTS.x.toFixed(1)}, ${SETTS.z.toFixed(1)});
     onMark = vec2(dot(onMark, vec2(${SETTS.along.join(', ')})), dot(onMark, vec2(${SETTS.along[1]}, ${-SETTS.along[0]})));
     bool cobbled = all(greaterThan(onMark, vec2(${SETTS.from.map(v => v.toFixed(1)).join(', ')}))) && all(lessThan(onMark, vec2(${SETTS.to.map(v => v.toFixed(1)).join(', ')})));
@@ -484,7 +495,7 @@ const FRAG = /* glsl */`
   }
 `;
 
-// The paved squares, the town's lawns and its woods (pipeline/s27_squares.py squares.bin.gz) as polygons: { lawn, wood, rings:
+// The paved squares, the town's lawns and its woods (pipeline/s27_squares.py squares.bin.gz) as polygons, and the sands (s38_green.py sands.bin.gz): { lawn, wood, sand, rings:
 // [Float32Array of x, z in metres: the outline, then its holes], box }.
 export function parseSquares(buf) {
   const v = new DataView(buf);
@@ -500,11 +511,11 @@ export function parseSquares(buf) {
       const a = ring[2 * j] = x / 100, b = ring[2 * j + 1] = z / 100;
       if (a < box[0]) box[0] = a; if (b < box[1]) box[1] = b; if (a > box[2]) box[2] = a; if (b > box[3]) box[3] = b;
     }
-    if (kind[i] === 2) out.at(-1).rings.push(ring); else out.push({ lawn: kind[i] === 1, wood: kind[i] === 3, rings: [ring], box });
+    if (kind[i] === 2) out.at(-1).rings.push(ring); else out.push({ lawn: kind[i] === 1, wood: kind[i] === 3, sand: kind[i] === 4, rings: [ring], box });
   }
   return out;
 }
-// Those that reach into the window: triangles as corners [x, z, 1 for a lawn, 2 for a wood], and the squares' outlines as street pieces.
+// Those that reach into the window: triangles as corners [x, z, 1 for a lawn, 2 for a wood, 3 for sand], and the squares' outlines as street pieces.
 // triangles(rings) cuts one up, once: corner numbers through all its rings.
 export function areaPieces(areas, x, z, R, triangles) {
   const near = areas.filter(({ box: b }) => b[2] > x - R && b[0] < x + R && b[3] > z - R && b[1] < z + R), edges = [];
@@ -512,10 +523,10 @@ export function areaPieces(areas, x, z, R, triangles) {
   for (const a of near) { a.idx ??= triangles(a.rings); n += a.idx.length; }
   const corners = new Float32Array(3 * n);
   let o = 0;
-  for (const { rings, idx, lawn, wood } of near) {
+  for (const { rings, idx, lawn, wood, sand } of near) {
     const all = rings.length === 1 ? rings[0] : Float32Array.from(rings.flatMap(q => [...q]));
-    for (const i of idx) { corners[o++] = all[2 * i]; corners[o++] = all[2 * i + 1]; corners[o++] = wood ? 2 : lawn ? 1 : 0; }
-    if (lawn || wood) continue;
+    for (const i of idx) { corners[o++] = all[2 * i]; corners[o++] = all[2 * i + 1]; corners[o++] = sand ? 3 : wood ? 2 : lawn ? 1 : 0; }
+    if (lawn || wood || sand) continue;
     for (const q of rings) for (let i = 0, j = q.length - 2; i < q.length; j = i, i += 2) edges.push(q[j], q[j + 1], q[i], q[i + 1], 0, KIND.walk, 0, 0);
   }
   return { corners, edges };
@@ -546,7 +557,7 @@ export function makeCarpet({ THREE, renderer, uniforms, ways, pts, size = 2048 }
   };
   const ground = new THREE.BufferGeometry(), fill = new THREE.Mesh(ground, new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, uniforms: { uAt: at },
     vertexShader: 'precision highp float; in vec3 p; uniform vec3 uAt; flat out float vLawn; void main() { vLawn = p.z; gl_Position = vec4((p.xy - uAt.xy) / uAt.z, 0.0, 1.0); }',
-    fragmentShader: `precision highp float; flat in float vLawn; out vec4 o; void main() { o = vLawn > 0.5 ? vec4(0.0, 0.0, 0.0, vLawn > 1.5 ? ${WOODS.toFixed(2)} : ${LAWN.toFixed(2)}) : vec4(0.0, 0.62, 0.0, 0.0); }`,
+    fragmentShader: `precision highp float; flat in float vLawn; out vec4 o; void main() { o = vLawn > 0.5 ? vec4(0.0, 0.0, 0.0, vLawn > 2.5 ? ${SAND.toFixed(2)} : vLawn > 1.5 ? ${WOODS.toFixed(2)} : ${LAWN.toFixed(2)}) : vec4(0.0, 0.62, 0.0, 0.0); }`,
     depthTest: false, depthWrite: false, side: THREE.DoubleSide, transparent: true,
     blending: THREE.CustomBlending, blendEquation: THREE.MaxEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor }));
   fill.frustumCulled = false; fill.visible = false;

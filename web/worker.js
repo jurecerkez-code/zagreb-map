@@ -4,6 +4,7 @@ import { parse, ATTR_FLOATS } from './tile.js';
 import { undense } from './dense.js';
 import { AWNING, CANOPY, Extra, notchOf, cutWall, mouthsOf, passages, openRoof, readStreets } from './openings.js';
 import { graded } from './graded.js';
+import { wingOf, planesOf, pieces, topOf, wingFaces } from './gables.js';
 
 // In decimetres a 500 m block's winding sum can pass 2^31 — always use float doubles here.
 const shoelace2 = (xz, s, e) => {
@@ -106,6 +107,7 @@ function writeAttrs(t, pos, bld, idx, top, streets) {
   for (let b = 0; b < t.nB; b++) {
     attr.set([t.year[b], t.period[b] + 16 * t.yflag[b], t.floors[b], t.gid[b],
       t.lay0[b] & 0xffff, t.lay0[b] >>> 16, t.lay1[b] & 0xffff, t.lay1[b] >>> 16, t.ground[b], 0, kindOf(t, b), 0], b * ATTR_FLOATS);
+    if (t.v === 3) for (let p = t.partStart[b]; p < t.partStart[b + 1]; p++) attr[b * ATTR_FLOATS + 9] = Math.max(attr[b * ATTR_FLOATS + 9], Math.round(t.height[p] * 10));   // its highest wall: all its walls are of one kind (app.js vWall)
     const open = streets?.open.get(t.gid[b]);
     if (open) attr.set([open.cloth ? AWNING : CANOPY, open.paint], b * ATTR_FLOATS + 10);
     gMin = Math.min(gMin, t.ground[b]); gMax = Math.max(gMax, t.ground[b]);
@@ -114,23 +116,56 @@ function writeAttrs(t, pos, bld, idx, top, streets) {
 }
 
 function buildV1(t, streets) {
-  let nVert = 0, nIdx = 0;
+  let nVert = 0, nIdx = 0, top = 0, w0 = 0;
   for (let r = 0; r < t.hole.length; r++) {
     const n = t.vertStart[r + 1] - t.vertStart[r];
     // Walls: 4 vertices and 6 indices per edge. Roof: n vertices and one triangle per vertex, plus 2h - 2 for a
     // ring with h holes, so 3n indices plus 6 per ring always suffice.
     nVert += n * 5; nIdx += n * 9 + 6;
   }
-  const pos = new Int16Array(nVert * 3), bld = new Uint16Array(nVert), idx = new Uint32Array(nIdx), wall = new Int16Array(nVert);
+  let pos = new Int16Array(nVert * 3), bld = new Uint16Array(nVert), idx = new Uint32Array(nIdx), wall = new Int16Array(nVert);
   let v = 0, k = 0;
+  const room = (more, tris) => {                 // what the wings of a roof add nobody has counted beforehand
+    const wider = (a, n) => { const b = new a.constructor(n); b.set(a); return b; };
+    if (v + more > bld.length) { const n = Math.ceil((v + more) * 1.4); pos = wider(pos, 3 * n); bld = wider(bld, n); wall = wider(wall, n); }
+    if (k + 3 * tris > idx.length) idx = wider(idx, Math.ceil((k + 3 * tris) * 1.4));
+  };
   const twice = doubled(t);
+  // A face with its corners in order, as a fan from the first; `up` turns it to the sky, else it is seen as it is wound.
+  const face = (b, pts, up) => {
+    room(pts.length, pts.length - 2);
+    const o = v;
+    for (const [x, y, z] of pts) { point(pos, v, Math.round(x), Math.round(y), Math.round(z)); bld[v++] = b; top = Math.max(top, y); }
+    for (let i = 2; i < pts.length; i++) { const flip = up && !climbs(pos, o, o + i - 1, o + i); idx[k++] = o; idx[k++] = o + (flip ? i : i - 1); idx[k++] = o + (flip ? i - 1 : i); }
+  };
+  // A cover over an outline and its holes, each corner as high as `level` says.
+  const cover = (b, contour, holes, level) => {
+    const tris = ShapeUtils.triangulateShape(contour, holes), all = contour.concat(...holes), o = v;
+    room(all.length, tris.length);
+    for (const p of all) { point(pos, v, Math.round(p.x), Math.round(level(p.x, p.y)), Math.round(p.y)); bld[v++] = b; }
+    for (const [i, j, l] of tris) {
+      // The normals the pick and the sun both read from the winding: the triangulator is free to reverse a ring (it does:
+      // ShapeUtils flips CW contours), so every roof triangle's normal must climb (+y) or it is wound the wrong way once
+      // the map culls back faces (#27).
+      const up = climbs(pos, o + i, o + j, o + l);
+      idx[k++] = o + i; idx[k++] = o + (up ? j : l); idx[k++] = o + (up ? l : j);
+    }
+  };
   for (let b = 0; b < t.nB; b++) {
-    if (twice.has(b) || streets?.gone.has(t.gid[b])) continue;
-    // Every part of building b (its footprint, then any laser tower) gets bld = b: one building to the shader,
+    const gone = twice.has(b) || streets?.gone.has(t.gid[b]), walls = [], first = t.partStart[b];
+    // Every part of building b (its footprint, then any tower) gets bld = b: one building to the shader,
     // the picker and the highlight
-    for (let p = t.partStart[b]; p < t.partStart[b + 1]; p++) {
+    for (let p = first; p < t.partStart[b + 1]; p++) {
       const roof = Math.round(t.height[p] * 10);   // decimetres
-      const r0 = t.ringStart[p], r1 = t.ringStart[p + 1];
+      const r0 = t.ringStart[p], r1 = t.ringStart[p + 1], mine = t.wings?.[p] ?? 0, wings = [];
+      if (mine) {
+        const [x, z] = middle(t, p);
+        for (let i = 0; i < mine; i++) wings.push(wingOf(t.rows, w0 + i, x, z, roof));
+        w0 += mine;
+      }
+      if (gone) continue;
+      top = Math.max(top, roof);
+      const planes = wings[0]?.whole ? planesOf(wings[0]) : null;
       const shapes = []; // one roof per exterior ring: a MultiPolygon part has several
       // Walls
       for (let r = r0; r < r1; r++) {
@@ -140,12 +175,19 @@ function buildV1(t, streets) {
         for (let i = 0; i < n; i++) {
           const a = s + i, c = s + ((i + 1) % n);
           const ax = t.xz[2 * a], az = t.xz[2 * a + 1], cx = t.xz[2 * c], cz = t.xz[2 * c + 1];
-          pos.set([ax, 0, az, cx, 0, cz, cx, roof, cz, ax, roof, az], v * 3);
-          const L = wallLength(ax, az, cx, cz);
-          wall.set([-L, L, L, -L], v);
-          bld.fill(b, v, v + 4);
-          idx.set([v, v + 1, v + 2, v, v + 2, v + 3], k);
-          v += 4; k += 6;
+          const under = planes ? topOf(ax, az, cx, cz, planes, LOWEST) : null, eave = under ? Math.round(Math.min(...under.map(q => q[1]))) : roof;
+          // A tower on its podium often shares a side with it: it stands on the wall that is there, never in it.
+          const have = p > first ? reach(walls, ax, az, cx, cz) : -1, foot = have > 0 && have < eave ? have : 0;
+          if (have < eave) {
+            room(4, 2);
+            point(pos, v, ax, foot, az); point(pos, v + 1, cx, foot, cz); point(pos, v + 2, cx, eave, cz); point(pos, v + 3, ax, eave, az);
+            runs(wall, v, wallLength(ax, az, cx, cz));
+            bld.fill(b, v, v + 4);
+            quad(idx, k, v); k += 6; v += 4;
+            walls.push(ax, az, cx, cz, eave);
+          }
+          // The gable over it, down to where the level wall ends.
+          if (under && Math.max(...under.map(q => q[1])) - eave >= SLIVER) face(b, [[ax, eave, az], [cx, eave, cz], ...under.reverse().filter((q, j, all) => q[1] > eave + 0.5 || (j > 0 && j < all.length - 1))], false);
           ring.push(new Vector2(ax, az));
         }
         if (!t.hole[r]) shapes.push({ contour: ring, holes: [] });
@@ -153,25 +195,26 @@ function buildV1(t, streets) {
       }
       // Roofs
       for (const { contour, holes } of shapes) {
-        const roofStart = v;
-        for (const pt of contour.concat(...holes)) { pos.set([pt.x, roof, pt.y], v * 3); bld[v] = b; v++; }
-        for (const tri of ShapeUtils.triangulateShape(contour, holes)) {
-          // The normals the pick and the sun both read from the winding: with the ring normalised the triangulator
-          // is free to reverse a ring (it does — ShapeUtils flips CW contours), so lose the guess: every roof
-          // triangle's normal must climb (+y) or it is wound the wrong way once the map culls back faces (#27).
-          const [a, b2, c] = tri.map(i => roofStart + i);
-          let [t0, t1, t2] = [a, b2, c];
-          const ux = pos[3 * t1] - pos[3 * t0], uz = pos[3 * t1 + 2] - pos[3 * t0 + 2];
-          const vx = pos[3 * t2] - pos[3 * t0], vz = pos[3 * t2 + 2] - pos[3 * t0 + 2];
-          if (uz * vx - ux * vz < 0) { const d = t1; t1 = t2; t2 = d; }   // wrong way round: flip, not hide
-          idx.set([t0, t1, t2], k); k += 3;
+        if (!planes) { cover(b, contour, holes, () => roof); continue; }
+        for (const { ring, plane } of pieces(contour.map(q => [q.x, q.y]), planes)) {
+          cover(b, ring.map(q => new Vector2(q[0], q[1])), [], (x, z) => { const y = Math.max(LOWEST, plane[0] * x + plane[1] * z + plane[2]); top = Math.max(top, y); return y; });
         }
       }
+      if (!planes) for (const w of wings) { const { slopes, upright } = wingFaces(w); for (const f of slopes) face(b, f, true); for (const f of upright) face(b, f, false); }
     }
   }
-  let top = 0;
-  for (let p = 0; p < t.height.length; p++) top = Math.max(top, Math.round(t.height[p] * 10));
-  return { ...writeAttrs(t, pos.subarray(0, v * 3), bld.subarray(0, v), idx.subarray(0, k), top, null), wall: wall.subarray(0, v) };
+  return { ...writeAttrs(t, pos.subarray(0, v * 3), bld.subarray(0, v), idx.subarray(0, k), Math.ceil(top), null), wall: wall.subarray(0, v) };
+}
+const LOWEST = 18;                                           // decimetres: no roof comes down further than a head's height
+
+// The middle of a part's outline, which its wings are told from (pipeline/s39_roofs.py).
+function middle(t, p) {
+  let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+  for (let i = t.vertStart[t.ringStart[p]], e = t.vertStart[t.ringStart[p + 1]]; i < e; i++) {
+    const x = t.xz[2 * i], z = t.xz[2 * i + 1];
+    x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z);
+  }
+  return [Math.floor((x0 + x1) / 2), Math.floor((z0 + z1) / 2)];
 }
 
 const ENDS = [0.12, 0.88], ALONG = [0.12, 0.5, 0.88];           // where along a wall its neighbours are looked for

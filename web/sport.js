@@ -176,6 +176,7 @@ const FRAG = /* glsl */`
     float grass = smoothstep(0.0, 0.012, c.g - max(c.r, c.b)), near = 1.0 - smoothstep(20.0, 160.0, d);
     vec3 line = vec3(0.80);
     if (kind > 0.5 && kind < 1.5) c = mix(c, c * vec3(1.15, 1.42, 1.0), grass);     // cared for, unlike the meadow beside it
+    c = mix(c, c * vec3(0.64, 0.57, 0.60), smoothstep(0.06, 0.16, c.r - 1.35 * c.g));   // clay: under a full sun the picture's own red turns to salmon
     if (kind > 5.5) {
       float lanes = floor(fract(vSize.z) * 16.0 + 0.5), r = length(vec2(max(abs(p.x) - (size.x - size.y) * 0.5, 0.0), p.y)), t = (size.y * 0.5 - r) / 1.22;
       if (t < 0.0 || t > lanes) discard;

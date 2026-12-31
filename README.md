@@ -23,23 +23,26 @@ No account or application server is required for normal map use. The viewer is `
 
 ## Current data
 
-The checked-in build is `web/data/v20261231-dense/`: the whole city with 3,824 buildings bounded by the cadastre's two registers (before 1968 and before 2007), plus the compact road, tree and gzip layout. It is ~48 MB on disk. `pipeline/s32_dense.py` packs it: the same bytes in an order that gzip takes a third less of, and the files so cut that the opening picture needs about 10 MB. Everything else follows while the map is already in use.
+The checked-in build is `web/data/v20261231-town/`: the whole city with 3,823 buildings bounded by the cadastre's two registers (before 1968 and before 2007), plus the compact road, tree and gzip layout. It is ~50 MB on disk. `pipeline/s32_dense.py` packs it: the same bytes in an order that gzip takes a third less of, and the files so cut that the opening picture needs about 10 MB. Everything else follows while the map is already in use.
 
 | Measure | Count |
 |---|---:|
 | Buildings | 298,675 |
-| Records with a year, range, period or bound | 8,195 |
+| Records with a year, range, period or bound | 10,927 |
 | Bounded before 1968 | 2,769 |
-| Bounded 1968 to 2007 | 1,055 |
-| Explicitly unknown construction years | 290,480 |
+| Built between the City's maps of 2012 and 2018, or after 2018 | 2,701 |
+| Bounded 1968 to 2007 | 1,054 |
+| Explicitly unknown construction years | 287,748 |
 | With a house number | 117,345 (39.3%) |
 | With a number or a street reference | 282,995 (94.75%) |
 
 A period is not an exact construction year. Where reliable records are absent, the building is marked **Unknown** instead of inventing one. The city does not record exact construction years for most buildings.
 
-The streets and the ground under the houses have a small version of their own, `web/data/v20261231-hills/`, made by `pipeline/overture.py`, `pipeline/s21_streets.py` and `pipeline/s22_ground.py`. It keeps the city's houses out of the street: a street moves to the middle of the room the houses leave it, a mapped passage is cut through its house, cafe awnings and roofs on posts lose the walls the city model gives them, and houses that are gone today are not drawn. `pipeline/s23_traffic_rules.py` adds who may go where: one-way streets, streets shut to cars and crosswalks, a byte a street, for the cars and people `web/traffic.js` moves. `pipeline/s24_furniture.py` sets out the stops, benches, bins, kiosks and hedges, `pipeline/s25_trees.py` gives every mapped tree the crown the City's photograph shows, `pipeline/s26_model.py` casts the bronze model by Kaptol from the map's own houses, and `pipeline/s27_squares.py` lays the squares' walks and lawns. The ground runs through the lowest corner of every house. `pipeline/s30_around.py` carries it past the city's border, as far as the City's photograph goes, and `pipeline/s31_around_houses.py` sets the houses the 3D model has not got on it. `pipeline/s35_signs.py` hangs the names over the shops.
+The streets and the ground under the houses have a small version of their own, `web/data/v20261231-grown/`, made by `pipeline/overture.py`, `pipeline/s21_streets.py` and `pipeline/s22_ground.py`. It keeps the city's houses out of the street: a street moves to the middle of the room the houses leave it, a mapped passage is cut through its house, cafe awnings and roofs on posts lose the walls the city model gives them, and houses that are gone today are not drawn. `pipeline/s23_traffic_rules.py` adds who may go where: one-way streets, streets shut to cars and crosswalks, a byte a street, for the cars and people `web/traffic.js` moves. `pipeline/s24_furniture.py` sets out the stops, benches, bins, kiosks and hedges, `pipeline/s25_trees.py` gives every mapped tree the crown the City's photograph shows, `pipeline/s26_model.py` casts the bronze model by Kaptol from the map's own houses, and `pipeline/s27_squares.py` lays the squares' walks and lawns. The ground runs through the lowest corner of every house. `pipeline/s30_around.py` carries it past the city's border, as far as the City's photograph goes, and `pipeline/s31_around_houses.py` sets the houses the 3D model has not got on it. `pipeline/s35_signs.py` hangs the names over the shops.
 
-Heights come from the city's 3D model and OSM attributes. The project uses real roof geometry rather than estimating every building as a box of a single height.
+Heights come from the city's 3D model and OSM attributes. In the centre the roofs are the model's own. Past it, for 228,056 houses, the City published the model only as steps, slices of a metre or so; `pipeline/s39_roofs.py` fits walls, ridges and wings to them. Tried on 3,477 houses of the centre whose real roofs are known, the height comes out within 0.23 m for half of them and within 0.75 m for nine in ten. Where a house has only one step the slope is the usual one of the city, and which way its ridge runs is a guess.
+
+2,701 houses have their years from the City's own maps (`pipeline/s40_years.py`): not there in 2012 and there in 2018, or not in 2018 and there in the model of 2022. Every one of the second kind was looked at in the photographs of both years. `pipeline/s42_town.py` puts roofs and years into the version. For the film of the city's growth, and only for it, the houses nobody dated come in the order the Landsat satellites saw the quarters fill from 1976 to 2011 (`pipeline/s41_satellite.py`, `pipeline/s36_growth.py`).
 
 ## What is real and what is typical
 
@@ -48,6 +51,14 @@ Footprints, heights and roofs are measured. Seen from the air, roofs and ground 
 The tram is a TMK 2200 of the later series, with that series' 41 seats, six doors on the right, seats that face the aisle over the wheels, and cameras in place of mirrors. No drawing says where along the car each seat and pole stands: they are laid out by eye to those numbers, and so are the driver's desk, the colours and the sounds. The map over the doors shows the stops of the very tram you sit in.
 
 The cable car runs where it is mapped, with its 84 cabins, its speed and its some sixteen minutes. How high each tower is, no source says: a rope that clears the ground asks for certain heights, and the lowest that do are drawn (`pipeline/s34_ropeway.py`). Its stations and the television tower are modelled from the City's photograph and 3D model; their insides, the people who wait there and the dishes on the tower are typical. The funicular runs on its two mapped tracks, sixty-four seconds from end to end; its cars are drawn by eye. The woods of Medvednica are a sheet of crowns over the mapped woods, coloured by the photograph, with single trees near the eye.
+
+The City keeps a register of its greenery, and the map stands on it (`pipeline/s38_green.py`): 137,000 trees where they grow, a spruce as a spruce and a poplar as a poplar, 14,000 benches, 14,000 shrubberies and what stands on each of its playgrounds. The register says what a thing is and where; how a swing looks, which way a bench faces, how high a shrub grows and which colour a bed of seasonal flowers has this year are typical. A crown is as wide as the City's photograph of 2022 shows it. Other trees are OpenStreetMap's; where none of them has one, the map plants a crown where the photograph shows one that throws a shade, from the gardens of Trešnjevka to those of Sesvete, and in the woods where it knows a wood, but not on the houses that stand in them. Where the register has no tree, one is drawn only where the City's photograph shows it, and what tells a crown from a dry lawn or a furrow in that photograph is learned from the register itself (`pipeline/crowns.py`): on a quarter of the city kept back from the learning, 98 of 100 of its trees are told as trees, and 7 or 8 of 100 spots on a sports pitch.
+
+The fountains stand where they are measured (`web/fountains.js`): the five before the National Library, the clover on King Tomislav's square, the oval before the Esplanade and five smaller ones. Their outlines come from the City's photographs and OpenStreetMap; how high they throw the water, no source says, and that is typical.
+
+The racecourse with its tracks, stands and white rails, Bundek with its beach and stage and Jarun with its rowers' piers (`web/shores.js`, `web/furniture.js`) lie as the City's photograph and Overture's outlines have them; how high the rows of seats rise is an estimate. So are the towers of the chairlift and the drag lifts on Sljeme (`web/skilifts.js`): their lines are OpenStreetMap's, their towers and seats are typical, and the four-seat chairlift is drawn although it is to open only in January 2027.
+
+The Sabor's two porticoes, the flags on Saint Mark's Square and the President's Office on Pantovčak (`web/government.js`) follow the City's 3D model and its photographs; the sides no photograph shows are typical.
 
 The Art Pavilion, the National Library, the Museum of Contemporary Art, Meštrović's pavilion and the Lotrščak tower are built in the page itself (`web/sights.js`, `web/museums.js`) on the plans and heights of the City's 3D model. What it leaves out, fronts, domes and what is glass and what is stone, is measured on photographs; the sides no photograph shows are like the ones that are seen.
 

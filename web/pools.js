@@ -22,15 +22,16 @@ export function outset(ring, w) {
 
 // One triangle list for all of them: xz, up (metres over the ground at the corner), level (its water), idx. ground(x, z)
 // is the square's height: the water stands K.water over its lowest corner, and raised tells each corner's ("x,z") new
-// level; without it the levels stay. skip(x, z): a basin somebody already modelled.
-export function poolKerbs(polys, levels, { skip = () => false, ground = null, K = KERB } = {}) {
+// level; without it the levels stay. skip(x, z): a basin somebody already modelled. like(x, z): a kerb and a water of its own.
+export function poolKerbs(polys, levels, { skip = () => false, like = () => null, ground = null, K: usual = KERB } = {}) {
   const xz = [], up = [], level = [], idx = [], raised = new Map();
   let pools = 0;
   polys.forEach((poly, p) => {
-    if (!isPool(poly, K)) return;
+    if (!isPool(poly, usual)) return;
     const ring = poly[0], n = ring.length, cx = ring.reduce((s, q) => s + q[0], 0) / n, cz = ring.reduce((s, q) => s + q[1], 0) / n;
     if (skip(cx, cz)) return;
     pools++;
+    const K = { ...usual, ...like(cx, cz) };
     const out = outset(ring, K.width), L = ground ? Math.min(...ring.map(([x, z]) => ground(x, z))) + K.water : levels[p] ?? 0;
     if (ground) for (const [x, z] of ring) raised.set(`${x},${z}`, L);
     const rows = [[ring, K.foot], [ring, K.height], [out, K.height], [out, K.foot]];

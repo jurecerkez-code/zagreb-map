@@ -191,6 +191,59 @@
   modified: true
   status: confirmed
 
+# The City's register of its greenery (Katastar zelenila public WMS): the trees with their species, the benches, what stands on
+# playgrounds and their floors, hedges, shrubs and flower beds. pipeline/s38_green.py read it, whole features at a time, on
+# GetFeatureInfo. The service names no licence: it says "Fees NONE" and "AccessConstraints NONE" (31.12.2026).
+- id: gz_zelenilo
+  url: https://geoportal.zagreb.hr/Public/KatastarZelenila_Public/MapServer/WMSServer
+  local_copy: data/raw/zelenilo
+  downloaded: 2026-12-31
+  publisher: Grad Zagreb
+  product: Katastar zelenila (public WMS)
+  dataset: Grad Zagreb register of greenery
+  licence: LicenseRef-NoConstraints
+  licence_url: https://geoportal.zagreb.hr/Public/KatastarZelenila_Public/MapServer/WMSServer
+  licence_note: {en: "public service, no constraints stated", sv: "javna usluga, bez navedenih ograničenja"}
+  credit_as: {en: "Grad Zagreb", sv: "Grad Zagreb"}
+  terms: "The service's own capabilities state Fees NONE and AccessConstraints NONE and name no licence; the City's open data are otherwise under the Croatian Open Licence. To be asked of opendata@zagreb.hr before a release"
+  attribution: "Grad Zagreb register of greenery (Katastar zelenila), © Grad Zagreb; trees, benches, playgrounds, hedges and flower beds derived from it (modified)"
+  modified: true
+  status: pending-O1   # the service states no licence; ask the City before a release
+
+# The City's basic topographic map as surveyed in 2012 and in 2018 (two public WMS): the outlines of the buildings that stood
+# at each time. pipeline/s40_years.py compares them with the model of 2022: built between the two, or after the second. The
+# services name no licence: "Fees NONE" and "AccessConstraints NONE" (31.12.2026).
+- id: gz_topo
+  url: https://geoportal.zagreb.hr/Public/TopoOsnovna2018_Public/MapServer/WMSServer
+  local_copy: data/raw/topo
+  downloaded: 2026-12-31
+  publisher: Grad Zagreb
+  product: Topografska osnovna karta 2012 and 2018 (public WMS)
+  dataset: Grad Zagreb basic topographic maps of 2012 and 2018
+  licence: LicenseRef-NoConstraints
+  licence_url: https://geoportal.zagreb.hr/Public/TopoOsnovna2018_Public/MapServer/WMSServer
+  licence_note: {en: "public service, no constraints stated", sv: "javna usluga, bez navedenih ograničenja"}
+  credit_as: {en: "Grad Zagreb", sv: "Grad Zagreb"}
+  terms: "The services' own capabilities state Fees NONE and AccessConstraints NONE and name no licence; the City's open data are otherwise under the Croatian Open Licence. To be asked of opendata@zagreb.hr before a release"
+  attribution: "Grad Zagreb basic topographic maps of 2012 and 2018, © Grad Zagreb; which houses stood at either time derived from them (modified)"
+  modified: true
+  status: pending-O1   # the services state no licence; ask the City before a release
+
+# Landsat scenes of 1976 to 2011 (pipeline/s41_satellite.py), read from Google's public copy: how much of each quarter stood
+# when, for the order of the film of the city's growth and for nothing else.
+- id: landsat
+  url: https://www.usgs.gov/landsat-missions
+  local_copy: data/raw/landsat
+  downloaded: 2026-12-31
+  publisher: U.S. Geological Survey
+  product: Landsat 1 to 5, Collection 1 Level-1, path 189/190 and 203/204, row 28
+  dataset: Landsat 1976-2011
+  licence: LicenseRef-PublicDomain
+  licence_url: https://www.usgs.gov/faqs/are-there-any-restrictions-use-or-redistribution-landsat-data
+  attribution: "Landsat images courtesy of the U.S. Geological Survey (modified; the share of each quarter built by 1976 to 2011, for the film's order)"
+  modified: true
+  status: confirmed
+
 # The national Registar kulturnih dobara (Ministry of Culture and Media) on data.gov.hr: fills KD_pojedinacna's
 # empty dating by registration number (Oznaka_dobra = registarski_broj).
 - id: rkd

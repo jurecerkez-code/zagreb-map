@@ -2,6 +2,7 @@
 
 export const MAGIC = 0x31484648; // 'HFH1', little-endian
 export const MAGIC2 = 0x32484648; // 'HFH2': v1 plus each building's real roof triangles (issue #32)
+export const MAGIC3 = 0x33484648; // 'HFH3': v1 plus the wings of the roofs over its parts (web/gables.js)
 
 // Tile v1 (pipeline/s03_tiles.py pack_tile). Every array starts on a 4-byte boundary.
 // header  u32 magic, nB, nP, nR, nV; f32 originX, originZ
@@ -15,13 +16,13 @@ export const MAGIC2 = 0x32484648; // 'HFH2': v1 plus each building's real roof t
 export function parse(buf) {
   const h = new DataView(buf);
   const magic = h.getUint32(0, true);
-  if (magic !== MAGIC && magic !== MAGIC2) throw new Error(`not a v1 or v2 tile (magic 0x${magic.toString(16)})`);
+  if (magic !== MAGIC && magic !== MAGIC2 && magic !== MAGIC3) throw new Error(`not a v1, v2 or v3 tile (magic 0x${magic.toString(16)})`);
   const nB = h.getUint32(4, true), nP = h.getUint32(8, true), nR = h.getUint32(12, true), nV = h.getUint32(16, true);
   const origin = [h.getFloat32(20, true), h.getFloat32(24, true)];
   let o = 28;
   const take = (Type, n) => { const a = new Type(buf, o, n); o += Math.ceil(n * Type.BYTES_PER_ELEMENT / 4) * 4; return a; };
   const t = {
-    v: magic === MAGIC2 ? 2 : 1,
+    v: magic === MAGIC2 ? 2 : magic === MAGIC3 ? 3 : 1,
     nB, nP, nR, nV, origin,
     gid: take(Uint32Array, nB), year: take(Int16Array, nB), yflag: take(Uint8Array, nB),
     period: take(Uint8Array, nB), floors: take(Uint8Array, nB), ground: take(Int16Array, nB),
@@ -29,6 +30,11 @@ export function parse(buf) {
     height: take(Float32Array, nP), ringStart: take(Uint32Array, nP + 1),
     vertStart: take(Uint32Array, nR + 1), hole: take(Uint8Array, nR), xz: take(Int16Array, 2 * nV),
   };
+  if (t.v === 3) {
+    // u8 wings[nP], how many wings each part's roof has; i16 rows[8 * sum]: web/gables.js wingOf
+    t.wings = take(Uint8Array, nP);
+    t.rows = take(Int16Array, 8 * t.wings.reduce((n, k) => n + k, 0));
+  }
   if (t.v === 2) {
     const roofStart = take(Uint32Array, nB + 1);
     const base = o;
@@ -59,7 +65,7 @@ export function parse(buf) {
 
 // The per-building lookup texture web/worker.js builds from a tile and app.js's vertex shader reads: floats per
 // building, three RGBA texels: [year, period + 16*yflag, floors, global id], [layer bits in four 16-bit words],
-// [ground (decimetres, RH 2000), 0, 0, 0].
+// [ground (decimetres above the sea), the highest wall of a house on steps or 0, kind and paint (web/walls.js)].
 export const ATTR_FLOATS = 12;
 
 // attrs.bin: one fixed 24-byte record per gid.

@@ -191,6 +191,7 @@ export function makeRopeway({ THREE, uniforms, data, surfaceAt, small = false })
   for (const mesh of [shafts, heads, feet]) mesh.layers.enable(STILL_LAYER);
   const m = new THREE.Matrix4(), turn = new THREE.Matrix4(), q = new THREE.Quaternion(), tilt = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), side = new THREE.Vector3(0, 0, 1), one = new THREE.Vector3(1, 1, 1), size = new THREE.Vector3(), p = new THREE.Vector3();
   const lift = () => uniforms.uRelief?.value ?? 1;
+  const tops = [];                                       // where each tower's head is, x, y, z
   // Towers, again whenever the hills are drawn higher or lower.
   function stand() {
     const k = lift(), all = [...posts.map(([s, , , down]) => [s, down, 1]), ...frames.map(s => [s, 0, 0.8])];
@@ -202,6 +203,7 @@ export function makeRopeway({ THREE, uniforms, data, surfaceAt, small = false })
       feet.setMatrixAt(i, m.compose(p.set(x, g, z), q, size.set(wide, 1, wide)));
       tilt.setFromAxisAngle(side, Math.atan2((b[1] - a[1]) * k, 12));
       heads.setMatrixAt(i, m.compose(p.set(x, top, z), q.multiply(tilt), size.set(1, down ? -1 : 1, 1)));
+      tops[i] = [x, top, z];
     });
     for (const mesh of [shafts, heads, feet]) { mesh.count = all.length; mesh.instanceMatrix.needsUpdate = true; }
     rope();
@@ -242,6 +244,8 @@ export function makeRopeway({ THREE, uniforms, data, surfaceAt, small = false })
       clock = t += ahead;
       own.uPx.value = height / 2 / Math.tan(camera.fov * Math.PI / 360);
       const eye = camera.position;
+      // The wheels on the towers and the blocks they stand on, while a head five metres wide covers more than a pixel and a half.
+      heads.visible = feet.visible = tops.some(([x, y, z]) => Math.hypot(x - eye.x, y - eye.y, z - eye.z) < own.uPx.value * 5 / 1.5);
       near.length = 0;
       for (let k = 0; k < N; k++) {
         const pose = course.at(course.u(t + k * course.time / N), poses[k]);

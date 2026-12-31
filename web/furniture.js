@@ -5,13 +5,16 @@
 // Things come as instances, the nearest of each kind; platforms, hedges and fences are cut into squares of the city, built
 // when the eye first comes near and kept while it stays about.
 import { SHADOWMAP_GLSL, REAL_GLSL, STILL_LAYER } from './real.js';
+import { shoresInto } from './shores.js';
 
-export const KIND = { shelter: 0, tramSign: 1, busSign: 2, bench: 3, seat: 4, bin: 5, bollard: 6, cycles: 7, postBox: 8, recycling: 9, kiosk: 10 };
+export const KIND = { shelter: 0, tramSign: 1, busSign: 2, bench: 3, seat: 4, bin: 5, bollard: 6, cycles: 7, postBox: 8, recycling: 9, kiosk: 10,
+  table: 11, swing: 12, spring: 13, carousel: 14, seesaw: 15, climber: 16, slide: 17, fitness: 18, tower: 19, sandbox: 20, hoop: 21, playhouse: 22, hurdle: 23 };
+export const LINE = { hedge: 0, fence: 1, shrubs: 2, flowers: 3, floor: 4, rail: 5 };
 // A kiosk's length and depth, metres, out of its number (pipeline/s24_furniture.py).
 export const kioskSize = number => [1.6 + 0.8 * (number >> 4), 1.4 + 0.3 * (number & 15)];
 export const RAISED = 0.17;                                  // metres: a platform over the street
 const NEAR = 190, TILE = 120, SINCE = 1995;                  // metres seen, a square's side, the year from which it is this street
-const MOST = [36, 60, 60, 220, 70, 110, 260, 160, 8, 60];    // of each kind at once
+const MOST = [36, 60, 60, 220, 90, 110, 260, 160, 8, 60, 0, 40, 24, 24, 16, 16, 16, 12, 24, 16, 6, 16, 8, 8];    // of each kind at once
 
 // furniture.bin (pipeline/s24_furniture.py).
 export function parseFurniture(buf) {
@@ -28,16 +31,33 @@ export function parseFurniture(buf) {
   const at = points(n), turn = Float32Array.from(take(Uint8Array, n), t => t / 128 * Math.PI), kind = take(Uint8Array, n), number = take(Uint8Array, n);
   const cut = (pts, counts) => { let k = 0; return Array.from(counts, c => pts.subarray(2 * k, 2 * (k += c))); };
   const lp = points(linePts), lines = cut(lp, take(Uint16Array, nLines)), lineKind = take(Uint8Array, nLines);
-  const ip = points(isleePts), isles = cut(ip, take(Uint16Array, nIsles));
+  const ip = points(isleePts), isles = cut(ip, take(Uint16Array, nIsles)), about = o < buf.byteLength ? take(Uint8Array, 4 * nLines) : null;       // the City's: a colour and a height
   if (o !== buf.byteLength) throw new Error(`the furniture is ${buf.byteLength} bytes, its head says ${o}`);
-  return { n, at, turn, kind, number, lines, lineKind, isles };
+  return { n, at, turn, kind, number, lines, lineKind, isles, about };
+}
+// The streets' furniture and what the City's own register has in its parks (pipeline/s38_green.py) as one: a bench of the
+// older map gives way to the City's within a few metres.
+export function withParks(a, b) {
+  if (!b) return a;
+  const sits = k => k === KIND.bench || k === KIND.seat, C = 5, key = (x, z) => Math.floor(x / C) * 65536 + Math.floor(z / C), there = new Map();
+  for (let i = 0; i < b.n; i++) if (sits(b.kind[i])) { const k = key(b.at[2 * i], b.at[2 * i + 1]); (there.get(k) ?? there.set(k, []).get(k)).push(i); }
+  const own = i => {
+    const x = a.at[2 * i], z = a.at[2 * i + 1];
+    for (const dx of [-C, 0, C]) for (const dz of [-C, 0, C]) for (const j of there.get(key(x + dx, z + dz)) ?? []) if (Math.hypot(b.at[2 * j] - x, b.at[2 * j + 1] - z) < 4) return true;
+    return false;
+  };
+  const keep = []; for (let i = 0; i < a.n; i++) if (!sits(a.kind[i]) || !own(i)) keep.push(i);
+  const join = (Type, k, w = 1) => { const out = new Type(w * (keep.length + b.n)); keep.forEach((i, j) => { for (let q = 0; q < w; q++) out[w * j + q] = a[k][w * i + q]; }); out.set(b[k], w * keep.length); return out; };
+  const about = new Uint8Array(4 * (a.lines.length + b.lines.length)); if (a.about) about.set(a.about); if (b.about) about.set(b.about, 4 * a.lines.length);
+  return { ...a, n: keep.length + b.n, at: join(Float32Array, 'at', 2), turn: join(Float32Array, 'turn'), kind: join(Uint8Array, 'kind'), number: join(Uint8Array, 'number'),
+    lines: [...a.lines, ...b.lines], lineKind: Uint8Array.from([...a.lineKind, ...b.lineKind]), about };
 }
 
 // ---------- the models ----------
 // A thing's own frame, metres: x the way it faces, z along it, y up. what: 0 paint, 1 wood, 2 zinc, 3 a lit poster,
 // 4 glass, 5 a container in the colour of what it takes, 6 a lamp, 12 a kiosk's window full of papers.
 const STEEL = [0.050, 0.055, 0.060], ZINC = [0.42, 0.44, 0.45], WOOD = [0.27, 0.135, 0.062], BLUE = [0.010, 0.085, 0.36], WHITE = [0.80, 0.81, 0.80], GREEN = [0.030, 0.075, 0.050],
-  YELLOW = [0.86, 0.52, 0.015], IRON = [0.035, 0.037, 0.040];
+  YELLOW = [0.86, 0.52, 0.015], IRON = [0.035, 0.037, 0.040], RED = [0.52, 0.030, 0.022], SKY = [0.02, 0.22, 0.52], LEAF = [0.07, 0.30, 0.06], ROPE = [0.30, 0.24, 0.16];
 export function builder() {
   const pos = [], nor = [], col = [], what = [], uv = [];
   const quad = (p, n, c, w, t = [[0, 0], [1, 0], [1, 1], [0, 1]]) => { for (const k of [0, 1, 2, 0, 2, 3]) { pos.push(...p[k]); nor.push(...n); col.push(...c); what.push(w); uv.push(...t[k]); } };
@@ -135,6 +155,85 @@ const MODELS = {
     for (const x of [-0.4, 0.4]) for (const z of [-0.5, 0.5]) b.box([x, 0.09, z], [0.18, 0.18, 0.06], IRON);
     b.box([0.495, 0.86, 0], [0.006, 0.26, 0.36], WHITE);
   },
+  // What stands on a playground, each of the usual make: which make the City's register does not say.
+  table(b) {
+    for (const x of [-0.26, 0, 0.26]) b.box([x, 0.745, 0], [0.24, 0.045, 1.7], WOOD, 1);
+    for (const z of [-0.6, 0.6]) { b.box([0, 0.36, z], [0.09, 0.72, 0.09], IRON); b.box([0, 0.04, z], [0.62, 0.05, 0.09], IRON); b.box([0, 0.70, z], [0.66, 0.05, 0.07], IRON); }
+  },
+  swing(b) {
+    const H = 2.25, L = 1.75;
+    b.bar([0, H, -L], [0, H, L], 0.05, SKY, 0, 8);
+    for (const z of [-L, L]) for (const x of [-0.8, 0.8]) b.bar([x, -0.1, z * 1.08], [0, H, z], 0.045, YELLOW, 0, 8);
+    for (const c of [-0.82, 0.82]) { for (const e of [-0.21, 0.21]) b.bar([0, H, c + e], [0, 0.47, c + e], 0.008, ZINC, 2, 3); b.box([0, 0.45, c], [0.19, 0.045, 0.46], IRON); }
+  },
+  spring(b) {
+    b.tube(0, 0, 0, 0.36, 0.085, ZINC, 2, 0.085, 10, false); b.box([0, 0.40, 0], [0.62, 0.04, 0.24], YELLOW);
+    for (const z of [-0.14, 0.14]) { b.box([0, 0.56, z], [0.82, 0.30, 0.025], RED); b.box([0.34, 0.76, z], [0.26, 0.26, 0.025], RED); b.box([0.47, 0.74, z], [0.14, 0.08, 0.026], YELLOW); }
+    b.box([-0.08, 0.62, 0], [0.34, 0.03, 0.26], IRON); b.bar([0.2, 0.86, -0.24], [0.2, 0.86, 0.24], 0.016, IRON); b.box([0.34, 0.80, 0.156], [0.04, 0.04, 0.006], WHITE); b.box([0.34, 0.80, -0.156], [0.04, 0.04, 0.006], WHITE);
+  },
+  carousel(b) {
+    b.turned(0, 0.08, 0, [[0.05, 0], [0.86, 0], [0.90, 0.03], [0.90, 0.07], [0.86, 0.09], [0.01, 0.09]], RED, 0, 24); b.tube(0, 0, 0, 0.86, 0.045, ZINC, 2);
+    b.turned(0, 0.84, 0, [[0.01, 0], [0.26, 0], [0.28, 0.025], [0.26, 0.05], [0.01, 0.05]], YELLOW, 0, 16);
+    for (let k = 0; k < 5; k++) { const a = k * 1.2566, c = Math.cos(a), s = Math.sin(a); b.bar([0.8 * c, 0.15, 0.8 * s], [0.8 * c, 0.72, 0.8 * s], 0.018, ZINC, 2); b.bar([0.8 * c, 0.72, 0.8 * s], [0.06 * c, 0.72, 0.06 * s], 0.018, ZINC, 2); b.box([0.52 * c, 0.42, 0.52 * s], [0.26, 0.035, 0.26], SKY); }
+  },
+  seesaw(b) {
+    b.box([0, 0.26, 0], [0.16, 0.52, 0.22], IRON); b.bar([0, 0.36, -1.5], [0, 0.72, 1.5], 0.055, YELLOW, 0, 8);
+    for (const e of [-1, 1]) { const y = 0.54 + e * 0.156; b.box([0, y + 0.07, e * 1.3], [0.26, 0.04, 0.36], RED); b.bar([-0.2, y + 0.34, e * 1.02], [0.2, y + 0.34, e * 1.02], 0.017, IRON); b.bar([0, y, e * 1.02], [0, y + 0.34, e * 1.02], 0.02, IRON); b.tube(0, e * 1.38, 0, 0.16, 0.15, IRON, 0, 0.15, 10); }
+  },
+  climber(b) {                                                  // a dome of bars
+    const ring = (y, r, n, off) => Array.from({ length: n }, (_, k) => [r * Math.cos((k + off) / n * 6.2832), y, r * Math.sin((k + off) / n * 6.2832)]), rows = [ring(0, 1.45, 8, 0), ring(0.85, 1.3, 8, 0.5), ring(1.5, 0.78, 8, 0)], T = [RED, YELLOW, SKY];
+    rows.forEach((row, j) => row.forEach((p, k) => { if (j) b.bar(p, row[(k + 1) % 8], 0.02, T[j], 0, 5); if (j < 2) for (const q of [rows[j + 1][k], rows[j + 1][(k + (j ? 1 : 7)) % 8]]) b.bar(p, q, 0.02, T[j], 0, 5); }));
+    for (const p of rows[2]) b.bar(p, [0, 1.68, 0], 0.02, SKY, 0, 5);
+  },
+  slide(b) {
+    const H = 1.45;
+    for (const x of [-0.24, 0.24]) { b.bar([x, 0, -1.75], [x, H + 0.55, -1.05], 0.022, ZINC, 2); b.bar([x, H + 0.5, -1.05], [x, H + 0.2, -0.4], 0.018, ZINC, 2); b.bar([x, 0, -0.45], [x, H, -0.45], 0.03, ZINC, 2); }
+    for (let k = 1; k < 6; k++) b.bar([-0.24, H * k / 6, -1.75 + 0.5 * k / 6], [0.24, H * k / 6, -1.75 + 0.5 * k / 6], 0.017, ZINC, 2);
+    b.box([0, H, -0.8], [0.52, 0.05, 0.8], RED);
+    const at = [[-0.4, H + 0.02], [0.2, 1.02], [0.9, 0.52], [1.5, 0.26], [1.95, 0.24]];
+    for (let k = 0; k + 1 < at.length; k++) {
+      const [z0, y0] = at[k], [z1, y1] = at[k + 1], l = Math.hypot(z1 - z0, y1 - y0);
+      b.quad([[-0.24, y0, z0], [-0.24, y1, z1], [0.24, y1, z1], [0.24, y0, z0]], [0, (z1 - z0) / l, (y0 - y1) / l], ZINC, 2);
+      for (const e of [-1, 1]) b.quad([[e * 0.25, y0 - 0.03, z0], [e * 0.25, y1 - 0.03, z1], [e * 0.25, y1 + 0.17, z1], [e * 0.25, y0 + 0.17, z0]], [e, 0, 0], RED);
+    }
+    for (const x of [-0.2, 0.2]) b.bar([x, 0, 1.5], [x, 0.26, 1.5], 0.025, ZINC, 2);
+  },
+  fitness(b) {                                                  // two swinging footplates under a bar to hold on to
+    b.tube(0, 0, 0, 1.45, 0.055, LEAF); b.bar([0, 1.4, -0.75], [0, 1.4, 0.75], 0.04, LEAF, 0, 8); b.bar([0.16, 1.25, -0.42], [0.16, 1.25, 0.42], 0.018, YELLOW);
+    for (const z of [-0.5, 0.5]) { b.bar([0, 1.4, z], [z * 0.3, 0.24, z], 0.026, YELLOW); b.box([z * 0.3, 0.22, z], [0.34, 0.035, 0.17], IRON); }
+    b.box([-0.02, 1.62, 0], [0.03, 0.34, 0.26], LEAF); b.box([0.0, 1.62, 0], [0.004, 0.28, 0.21], WHITE, 7);
+  },
+  tower(b) {                                                    // a roofed deck, a slide off one side, a ladder and a net off the others
+    const H = 1.2, R = 0.62;
+    for (const x of [-R, R]) for (const z of [-R, R]) b.box([x, 1.2, z], [0.10, 2.4, 0.10], WOOD, 1);
+    b.box([0, H, 0], [1.3, 0.06, 1.3], WOOD, 1);
+    for (const x of [-1, 1]) b.box([x * R, H + 0.42, 0], [0.03, 0.62, 1.14], x < 0 ? SKY : YELLOW);
+    for (const e of [-1, 1]) { const l = Math.hypot(0.9, 0.62); b.quad([[e * 0.86, 2.28, -0.86], [e * 0.86, 2.28, 0.86], [0, 2.92, 0.86], [0, 2.92, -0.86]], [e * 0.62 / l, 0.9 / l, 0], RED); }
+    for (const z of [-0.8, 0.8]) b.quad([[-0.8, 2.3, z], [0.8, 2.3, z], [0, 2.88, z], [0, 2.88, z]], [0, 0, Math.sign(z)], YELLOW);
+    const at = [[R, H + 0.02], [1.3, 0.72], [2.0, 0.34], [2.6, 0.26]];
+    for (let k = 0; k + 1 < at.length; k++) {
+      const [z0, y0] = at[k], [z1, y1] = at[k + 1], l = Math.hypot(z1 - z0, y1 - y0);
+      b.quad([[-0.25, y0, z0], [-0.25, y1, z1], [0.25, y1, z1], [0.25, y0, z0]], [0, (z1 - z0) / l, (y0 - y1) / l], ZINC, 2);
+      for (const e of [-1, 1]) b.quad([[e * 0.26, y0 - 0.03, z0], [e * 0.26, y1 - 0.03, z1], [e * 0.26, y1 + 0.17, z1], [e * 0.26, y0 + 0.17, z0]], [e, 0, 0], RED);
+    }
+    for (const x of [-0.3, 0.3]) b.bar([x, 0, -1.45], [x, H + 0.7, -R], 0.025, ZINC, 2);
+    for (let k = 1; k < 5; k++) b.bar([-0.3, H * k / 5, -1.45 + 0.37 * k / 5 * 1.4], [0.3, H * k / 5, -1.45 + 0.37 * k / 5 * 1.4], 0.02, ZINC, 2);
+    for (let k = -2; k <= 2; k++) b.bar([-1.7, 0, k * 0.26], [-R, H, k * 0.26], 0.012, ROPE, 0, 3);
+    for (let k = 1; k < 5; k++) { const t = k / 5; b.bar([-1.7 + (1.7 - R) * t, H * t, -0.52], [-1.7 + (1.7 - R) * t, H * t, 0.52], 0.012, ROPE, 0, 3); }
+  },
+  sandbox(b) { for (const e of [-1, 1]) { b.box([e * 1.3, 0.13, 0], [0.16, 0.30, 2.76], WOOD, 1); b.box([0, 0.13, e * 1.3], [2.44, 0.30, 0.16], WOOD, 1); } b.box([0, 0.08, 0], [2.46, 0.16, 2.46], [0.56, 0.45, 0.28]); },
+  hoop(b) {
+    b.tube(0, 0, 0, 2.9, 0.06, ZINC, 2); b.bar([0, 2.85, 0], [0.95, 3.35, 0], 0.05, ZINC, 2, 8); b.bar([0, 2.4, 0], [0.95, 3.05, 0], 0.03, ZINC, 2);
+    b.box([1.0, 3.43, 0], [0.04, 1.05, 1.8], WHITE); for (const [y, z, h, w] of [[3.22, 0, 0.05, 0.59], [3.66, 0, 0.05, 0.59], [3.44, 0.27, 0.45, 0.05], [3.44, -0.27, 0.45, 0.05]]) b.box([1.022, y, z], [0.004, h, w], RED);
+    const P = k => [1.25 + 0.225 * Math.cos(k / 12 * 6.2832), 3.05, 0.225 * Math.sin(k / 12 * 6.2832)]; for (let k = 0; k < 12; k++) { b.bar(P(k), P(k + 1), 0.010, RED, 0, 4); const q = P(k), r = P(k + 1.5); b.bar(q, [1.25 + (r[0] - 1.25) * 0.55, 2.62, r[2] * 0.55], 0.004, WHITE, 0, 3); }
+  },
+  playhouse(b) {
+    for (const x of [-0.6, 0.6]) for (const z of [-0.6, 0.6]) b.box([x, 0.65, z], [0.09, 1.3, 0.09], WOOD, 1);
+    b.box([0, 0.14, 0], [1.3, 0.06, 1.3], WOOD, 1); b.box([-0.62, 0.72, 0], [0.04, 1.1, 1.2], WOOD, 1);
+    for (const z of [-1, 1]) { b.box([0, 0.42, z * 0.62], [1.2, 0.5, 0.04], z < 0 ? SKY : YELLOW); b.quad([[-0.66, 1.28, z * 0.64], [0.66, 1.28, z * 0.64], [0, 1.82, z * 0.64], [0, 1.82, z * 0.64]], [0, 0, z], WOOD, 1); }
+    for (const e of [-1, 1]) { const l = Math.hypot(0.8, 0.62); b.quad([[e * 0.8, 1.2, -0.76], [e * 0.8, 1.2, 0.76], [0, 1.86, 0.76], [0, 1.86, -0.76]], [e * 0.62 / l, 0.8 / l, 0], RED); }
+  },
+  hurdle(b) { for (const z of [-0.7, 0.7]) { b.box([0, 0.45, z], [0.06, 0.9, 0.06], YELLOW); b.box([0, 0.03, z], [0.5, 0.05, 0.07], YELLOW); } for (const y of [0.35, 0.62]) b.bar([0, y, -0.7], [0, y, 0.7], 0.025, y < 0.5 ? RED : WHITE, 0, 8); },
 };
 
 // The main square's two kiosks have a flat roof on posts before their window, six metres by four, as the photograph of 2022
@@ -253,6 +352,52 @@ function hedgeInto(b, line, ground) {
   }
   for (const e of [at[0], at[at.length - 1]]) for (let j = 1; j + 2 < HEDGE.length; j++) b.quad([e.ring[0], e.ring[j], e.ring[j + 1], e.ring[j + 1]], [e.nz, 0, -e.nx], GREEN, 10);
 }
+export const ringArea = r => { let a = 0; for (let k = 0, n = r.length; k < n; k += 2) a += r[k] * r[(k + 3) % n] - r[(k + 2) % n] * r[k + 1]; return a / 2; };
+// Whether triangles fill the ring they were made of, no more and no less.
+export const covers = (r, tris) => Math.abs(tris.reduce((s, t) => s + Math.abs(ringArea(t.flatMap(i => [r[2 * i], r[2 * i + 1]]))), 0) - Math.abs(ringArea(r))) <= 0.03 * Math.abs(ringArea(r));
+// A bed of shrubs or flowers: its edge, a shoulder and a top, as high as its species grows; and a playground's floor, a hand's
+// breadth of kerb round a sheet of one colour. ring: against the clock seen from above, as the register's are packed.
+function bedInto(b, ring, ground, triangulate, kind, tone, high) {
+  const n = ring.length / 2, flat = kind === LINE.floor;
+  let area = 0, round = 0;
+  for (let k = 0; k < n; k++) { const q = (k + 1) % n; area += ring[2 * k] * ring[2 * q + 1] - ring[2 * q] * ring[2 * k + 1]; round += Math.hypot(ring[2 * q] - ring[2 * k], ring[2 * q + 1] - ring[2 * k + 1]); }
+  const deep = Math.abs(area) / Math.max(round, 0.1), what = flat ? 9 : kind === LINE.flowers ? 18 : 17, H = flat ? 0.07 : high;           // half the area by the edge: how far in the middle is
+  const rows = flat ? [[0, -0.25], [0, H], [Math.min(0.06, 0.2 * deep), H]] : [[Math.min(0.05, 0.1 * deep), -0.2], [0, 0.45 * H], [Math.min(0.12, 0.25 * deep), 0.85 * H], [Math.min(0.35, 0.6 * deep), H]];
+  const rings = rows.map(([d]) => (d ? insetRing(ring, d) : ring)), top = rows.length - 1;
+  // A border half a metre wide round an island may cross itself on the way inwards, and its triangles would close over the
+  // island: such a one keeps upright sides.
+  let tris = triangulate(rings[top]);
+  if (!covers(rings[top], tris) || Math.abs(ringArea(rings[top])) > Math.abs(area / 2)) { rings.fill(ring); tris = triangulate(ring); if (!covers(ring, tris)) tris = []; }
+  const g = Array.from({ length: n }, (_, k) => ground(ring[2 * k], ring[2 * k + 1])), low = flat ? levelled(ring, ground) : null;
+  const P = (j, k) => [rings[j][2 * k], (low ? low(rings[j][2 * k], rings[j][2 * k + 1]) : g[k]) + rows[j][1], rings[j][2 * k + 1]];
+  for (let k = 0; k < n; k++) {
+    const [p, q] = area > 0 ? [(k + 1) % n, k] : [k, (k + 1) % n], dx = ring[2 * q] - ring[2 * p], dz = ring[2 * q + 1] - ring[2 * p + 1], l = Math.hypot(dx, dz) || 1;
+    for (let j = 0; j + 1 < rows.length; j++) {
+      const inwards = rows[j + 1][0] - rows[j][0], up = rows[j + 1][1] - rows[j][1], m = Math.hypot(inwards, up) || 1, s = up / m;
+      b.quad([P(j, p), P(j, q), P(j + 1, q), P(j + 1, p)], [-dz / l * s, Math.max(0, inwards / m), dx / l * s], tone, flat ? 8 : what);
+    }
+  }
+  for (const t of tris) {
+    const v = t.map(k => P(top, k)), up = (v[1][2] - v[0][2]) * (v[2][0] - v[0][0]) - (v[1][0] - v[0][0]) * (v[2][2] - v[0][2]);
+    for (const q of up > 0 ? v : [v[0], v[2], v[1]]) { b.pos.push(...q); b.nor.push(0, 1, 0); b.col.push(...tone); b.what.push(what); b.uv.push(0, 0); }
+  }
+}
+// A racecourse's rail: a white tube on posts that lean out from under it, a post every 2.7 m as the City's photograph shows.
+function railInto(b, line, ground, high = 1.1) {
+  let last = null, next = 0, s = 0;
+  const up = (x, z) => { const p = [x, ground(x, z) + high, z]; if (last) b.bar(last, p, 0.045, WHITE, 0, 6); last = p; };
+  for (let k = 0; k + 3 < line.length; k += 2) {
+    const [x0, z0, x1, z1] = line.slice(k, k + 4), l = Math.hypot(x1 - x0, z1 - z0) || 1, ux = (x1 - x0) / l, uz = (z1 - z0) / l;
+    if (!k) up(x0, z0);
+    for (; next < s + l; next += 2.7) {
+      const t = next - s, x = x0 + ux * t, z = z0 + uz * t, g = ground(x, z);
+      if (next) up(x, z);
+      b.bar([x - uz * 0.32, g - 0.1, z + ux * 0.32], [x - uz * 0.32, g + 0.72, z + ux * 0.32], 0.035, WHITE, 0, 5); b.bar([x - uz * 0.32, g + 0.70, z + ux * 0.32], [x, g + high, z], 0.03, WHITE, 0, 5);
+    }
+    s += l;
+    up(x1, z1);
+  }
+}
 function fenceInto(b, line, ground) {
   const p = alongLine(line, 3);
   for (let k = 0; k + 1 < p.length; k++) {
@@ -361,6 +506,18 @@ const FRAG = /* glsl */`
       n = normalize(n + (vec3(leaf, h2(floor(vW.yz * 26.0)), h2(floor(vW.zx * 26.0) + 5.0)) - 0.5) * 1.2 * f);
       c = mix(vec3(0.045, 0.085, 0.022), vec3(0.34, 0.018, 0.020), smoothstep(0.42, 0.52, mix(0.52, n2(vec2(vW.x + vW.z, vW.y) * 13.0), f)));
       c *= 0.6 + 0.7 * mix(0.5, leaf, f); ao = 0.75; sheen = 0.0;
+    } else if (vWhat > 18.5) {                                    // a deck: boards 14 cm wide laid across vUv.x, each with its own years
+      float w = fwidth(vUv.x) / 0.14, i = floor(vUv.x / 0.14), f = 1.0 - smoothstep(0.18, 0.45, w);
+      c *= mix(0.86, (0.80 + 0.36 * h2(vec2(i, floor(vUv.y / 3.0 + h2(vec2(i, 3.0)))))) * (0.86 + 0.28 * n2(vec2(vUv.x * 60.0, vUv.y * 2.5))), f) * (0.90 + 0.20 * n2(vW.xz * 0.7));
+      c *= 1.0 - 0.60 * smoothstep(0.43, 0.48, abs(fract(vUv.x / 0.14) - 0.5)) * f;
+      c *= 1.0 - 0.35 * uWet; sheen = 0.02 + 0.18 * uWet;
+    } else if (vWhat > 16.5) {                                    // shrubs in the colour of their leaves; flowers over them
+      float f = 1.0 - smoothstep(15.0, 60.0, d), k = n2(vW.xz * 21.0 + vW.y * 17.0), big = n2(vW.xz * 1.3 + vW.y);
+      n = normalize(n + (vec3(h2(floor(vW.xy * 30.0)), h2(floor(vW.yz * 30.0) + 7.0), h2(floor(vW.zx * 30.0) + 3.0)) - 0.5) * 1.1 * f);
+      vec3 leaf = vWhat > 17.5 ? vec3(0.045, 0.085, 0.025) : vC;
+      c = leaf * (0.55 + 0.75 * k + 0.35 * big);
+      if (vWhat > 17.5) c = mix(c, vC * (0.8 + 0.5 * h2(floor(vW.xz * 18.0))), smoothstep(0.50, 0.60, mix(0.56, n2(vW.xz * 11.0 + vW.y * 5.0), f)));
+      ao = 0.45 + 0.5 * k; sheen = 0.0;
     } else if (vWhat > 15.5) { sun = 0.45; ao = 0.62; glow = 0.16 * uNight; c *= vec3(1.12, 1.0, 0.84); }        // inside a cabin: half the sun, and of the sky what the land and the lining send back
     else if (vWhat > 14.5) {                                      // a clock's face: vHow.x the minutes since midnight
       vec2 q = vUv * 2.0 - 1.0;
@@ -387,7 +544,7 @@ const FRAG = /* glsl */`
       c = mix(vec3(0.03) + cover * shelf * 0.34 * back_ * (0.6 + 0.8 * h2(i + 5.0)), vec3(0.095, 0.085, 0.078), far);
       glow = 0.10 + 1.3 * uNight; sheen = 0.45; ao = 0.7;
     }
-    if (n.y > 0.6 && vWhat != 6.0 && vWhat < 15.5) c = mix(c, vec3(0.84, 0.87, 0.92), uSnow * 0.85);
+    if (n.y > 0.6 && vWhat != 6.0 && vWhat != 16.0) c = mix(c, vec3(0.84, 0.87, 0.92), uSnow * 0.85);
     vec3 lit = c * realLight(n, mapShadow(vW, n).x * sun, ao) + c * glow * 1.6;
     vec3 r = reflect(dir, n);
     lit += skyLin(vec3(r.x, abs(r.y), r.z)) * sheen * (0.35 + 0.65 * pow(1.0 - clamp(-dot(dir, n), 0.0, 1.0), 4.0)) * ao;
@@ -410,7 +567,7 @@ export function geometryOf(THREE, b) {
   return g;
 }
 
-export function makeFurniture({ THREE, uniforms, data, surfaceAt, small = false }) {
+export function makeFurniture({ THREE, uniforms, data, surfaceAt, waterAt = surfaceAt, small = false }) {
   const group = new THREE.Group(), near = small ? 130 : NEAR;
   group.name = 'furniture';
   group.visible = false;
@@ -475,7 +632,13 @@ export function makeFurniture({ THREE, uniforms, data, surfaceAt, small = false 
   function buildTile(a, b) {
     const solid = builder(), sheer = builder(), out = [];
     for (const i of isleAt.get(key(a, b)) ?? []) if (Math.floor(data.isles[i][0] / TILE) === a && Math.floor(data.isles[i][1] / TILE) === b) isleInto(solid, data.isles[i], flatOf(i), triangulate);
-    for (const i of lineAt.get(key(a, b)) ?? []) (data.lineKind[i] ? fenceInto : hedgeInto)(data.lineKind[i] ? sheer : solid, data.lines[i], surfaceAt);
+    for (const i of lineAt.get(key(a, b)) ?? []) {
+      const kind = data.lineKind[i];
+      if (kind === LINE.rail) railInto(solid, data.lines[i], surfaceAt, data.about[4 * i + 3] / 10);
+      else if (kind < LINE.shrubs) (kind ? fenceInto : hedgeInto)(kind ? sheer : solid, data.lines[i], surfaceAt);
+      else bedInto(solid, data.lines[i], surfaceAt, triangulate, kind, [0, 1, 2].map(k => (data.about[4 * i + k] / 255) ** 2.2), data.about[4 * i + 3] / 10);
+    }
+    shoresInto(solid, a, b, TILE, surfaceAt, triangulate, waterAt);
     for (const i of stalls) if (Math.floor(data.at[2 * i] / TILE) === a && Math.floor(data.at[2 * i + 1] / TILE) === b) kioskInto(solid, [data.at[2 * i], data.at[2 * i + 1]], data.turn[i], data.number[i], place);
     for (const [g, material, order] of [[solid, ground, 0], [sheer, wires, 38]]) if (g.what.length) {
       const mesh = new THREE.Mesh(geometryOf(THREE, g), material);

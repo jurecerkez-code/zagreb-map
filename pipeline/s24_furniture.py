@@ -127,6 +127,19 @@ def by_place(points: np.ndarray, cell: float = 100.0) -> np.ndarray:
     return np.lexsort((points[:, 1], points[:, 0], c[:, 0], c[:, 1]))
 
 
+def ways_of(folder: Path, doc: dict):
+    """The middle lines of the streets' rails, carriageways and footways, and half the width of each carriageway."""
+    lines = {k: [] for k in ("rail", "car", "walk")}
+    for w in compact.read_roads2(doc["roads2"], gzip.decompress((folder / "roads2.bin.gz").read_bytes())):
+        if len(w["points"]) < 2:
+            continue
+        line = shapely.LineString(np.asarray(w["points"], float)[:, [0, 2]])
+        kind = "rail" if w["cls"] == "tram" else "car" if w["cls"] in CARS else "walk" if w["cls"] in ("footway", "pedestrian", "path", "steps", "cycleway") else None
+        if kind:
+            lines[kind].append((line, w["w"] / 2))
+    return *(np.array([a for a, _ in lines[k]], dtype=object) for k in ("rail", "car", "walk")), np.array([b for _, b in lines["car"]])
+
+
 def main(argv=None):
     import pyarrow.parquet as pq
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -136,17 +149,7 @@ def main(argv=None):
     current = json.loads((DATA / "current.json").read_text())
     folder = DATA / current["streets_version"]
     doc = json.loads((folder / "streets.json").read_text(encoding="utf-8"))
-    ways = compact.read_roads2(doc["roads2"], gzip.decompress((folder / "roads2.bin.gz").read_bytes()))
-    lines = {k: [] for k in ("rail", "car", "walk")}
-    for w in ways:
-        if len(w["points"]) < 2:
-            continue
-        line = shapely.LineString(np.asarray(w["points"], float)[:, [0, 2]])
-        kind = "rail" if w["cls"] == "tram" else "car" if w["cls"] in CARS else "walk" if w["cls"] in ("footway", "pedestrian", "path", "steps", "cycleway") else None
-        if kind:
-            lines[kind].append((line, w["w"] / 2))
-    rails, cars, walks = (np.array([a for a, _ in lines[k]], dtype=object) for k in ("rail", "car", "walk"))
-    half = np.array([b for _, b in lines["car"]])
+    rails, cars, walks, half = ways_of(folder, doc)
     rail_tree, car_tree, walk_tree = STRtree(rails), STRtree(cars), STRtree(walks)
     roads = shapely.buffer(cars, half - 0.05)
     road_tree = STRtree(roads)

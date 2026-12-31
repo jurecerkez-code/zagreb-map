@@ -161,10 +161,10 @@ MIN_PRIVATE_OVERLAP = 2  # years a private row's decade must share with its peri
 YFLAGS = (codes.EXACT, codes.RANGE, codes.LONG, codes.AREA, codes.ESTIMATE, codes.PERIOD, codes.UNKNOWN, codes.BOUND)
 YSRCS = (codes.SRC_NONE, codes.SRC_CURATED, codes.SRC_RAA, codes.SRC_RAA_AREA, codes.SRC_WIKIDATA, codes.SRC_ESTIMATE,
          codes.SRC_RAA_OLD, codes.SRC_OSM, codes.SRC_READER, codes.SRC_ZBSM, codes.SRC_KD, codes.SRC_ZG_HER,
-         codes.SRC_ZG_FACADE, codes.SRC_ZG_AREA, codes.SRC_ZG_TIPO)
+         codes.SRC_ZG_FACADE, codes.SRC_ZG_AREA, codes.SRC_ZG_TIPO, codes.SRC_ZG_TOPO)
 # The codes.py pairing: the yflags a source may carry.
 PAIRS = {codes.SRC_NONE: (codes.UNKNOWN,), codes.SRC_RAA_AREA: (codes.AREA,),
-         codes.SRC_ZG_AREA: (codes.AREA,), codes.SRC_ZG_TIPO: (codes.AREA,),
+         codes.SRC_ZG_AREA: (codes.AREA,), codes.SRC_ZG_TIPO: (codes.AREA,), codes.SRC_ZG_TOPO: (codes.RANGE,),
          codes.SRC_ESTIMATE: (codes.ESTIMATE, codes.PERIOD),
          codes.SRC_ZBSM: (codes.EXACT, codes.RANGE, codes.LONG, codes.BOUND)}
 DATED_FLAGS = (codes.EXACT, codes.RANGE, codes.LONG)

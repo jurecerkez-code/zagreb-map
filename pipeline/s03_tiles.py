@@ -73,7 +73,7 @@ assert ATTR_DTYPE.itemsize == 24
 FLAG_NAMES = {codes.EXACT: "exact", codes.RANGE: "range", codes.LONG: "long", codes.AREA: "area",
               codes.ESTIMATE: "estimate", codes.PERIOD: "period", codes.UNKNOWN: "unknown", codes.BOUND: "bound"}
 SRC_NAMES = ["none", "curated", "raa", "raa_area", "wikidata", "estimate", "raa_old", "osm", "reader", "zbsm",
-             "kd", "zg_her", "zg_facade", "zg_area", "zg_tipo"]  # index = codes ysrc
+             "kd", "zg_her", "zg_facade", "zg_area", "zg_tipo", "zg_topo"]  # index = codes ysrc
 # histogram holds the building-level years; histogramEst the area and kNN years (PERIOD rows are kNN products too).
 KNOWN_FLAGS = (codes.EXACT, codes.RANGE, codes.LONG, codes.BOUND)  # bounded classes join the film at their bound
 ESTIMATED_FLAGS = (codes.AREA, codes.ESTIMATE, codes.PERIOD)

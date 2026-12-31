@@ -4,10 +4,10 @@
 // opens it at a section for a link to #about/<section>.
 
 export const SECTIONS = ['years', 'accuracy', 'limits', 'privacy', 'sources', 'contact'];
-const RECORD = ['curated', 'kd', 'zg_her', 'zg_facade', 'zbsm', 'raa', 'raa_old', 'wikidata', 'osm', 'reader'];
+const RECORD = ['curated', 'kd', 'zg_her', 'zg_facade', 'zbsm', 'raa', 'raa_old', 'wikidata', 'osm', 'reader', 'zg_topo'];
 const AREA = ['raa_area', 'zg_area', 'zg_tipo'];
 // Zagreb: rows with no buildings are left out (the Stockholm-only registers stay at 0)
-const SOURCE_ROWS = ['curated', 'kd', 'zg_her', 'zg_facade', 'zbsm', 'raa', 'raa_old', 'wikidata', 'osm', 'reader', 'raa_area', 'zg_area', 'zg_tipo', 'estimate', 'none'];
+const SOURCE_ROWS = ['curated', 'kd', 'zg_her', 'zg_facade', 'zbsm', 'raa', 'raa_old', 'wikidata', 'osm', 'reader', 'zg_topo', 'raa_area', 'zg_area', 'zg_tipo', 'estimate', 'none'];
 const AMSTERDAM = 'https://github.com/alexbarakov/amsterdam-by-building';
 const PARIS = 'https://paris.bogachev.fr/';
 const REPO = 'https://github.com/jurecerkez-code/zagreb-map';

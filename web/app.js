@@ -22,11 +22,12 @@ import { makeDust } from './dust.js';
 import { OPEN_GLSL } from './openings.js';
 import { makeCafes } from './cafe.js';
 import { makeDolac } from './dolac.js';
-import { makeFurniture, parseFurniture } from './furniture.js';
+import { makeFurniture, parseFurniture, withParks } from './furniture.js';
 import { makePosts } from './posts.js';
 import { makeSigns } from './signs.js';
 import { makeTrg, onSquare, BAN, WELL, PIT_GLSL } from './trg.js';
 import { makeParks, boxesUnder, FOUNTAINS } from './parks.js';
+import { makeFountains, plainOf } from './fountains.js';
 import { makeStatues, PLOTS, benchesRight } from './statues.js';
 import { makeLandmarks, boxesFor } from './landmarks.js';
 import { makeStadium, boxesOf as boxesOfStadium, inside, BOWL } from './stadium.js';
@@ -85,6 +86,7 @@ import { comeBack, cameBackTo } from './comeback.js';
 import { holdsPicture, makeQuality, makeStopwatch, REST_MS, cityFirst, restOf } from './quality.js';
 import { makeFunicular } from './funicular.js';
 import { makeRopeway } from './ropeway.js';
+import { makeSkiLifts, underLift } from './skilifts.js';
 import { cabinLift, carLift } from './lifts.js';
 import { mountSearch } from './searchbox.js';
 import { makeHighlight } from './highlight.js';
@@ -101,7 +103,7 @@ import { mountPostcard } from './postcard.js';
 import { makeRoofYears, roofYearsOnFrom, ROOF_YEARS_KEY } from './roofyears.js';
 import { makeMonuments, monumentsOnFrom, monumentCard, MONUMENTS_KEY } from './monuments.js';
 import { nextMonumentMediaTab } from './monument-preview.js';
-import { makeVeg, PHOTO_MONTH } from './veg.js';
+import { makeVeg, parseCityTrees, PHOTO_MONTH } from './veg.js';
 import { makeSkyDome } from './air.js';
 import { ERA_GLSL, FACADE_GLSL, SKIN_GLSL } from './facade.js';
 import { makePosterPass, posterInks, posterColours, posterYear, nearestIndex } from './poster.js';
@@ -131,7 +133,7 @@ const afterReveal = makeStartupQueue({
   // Everything the first picture shows, at once: the picture of the city in front of it goes when they are all in.
   first: ['looksOfReal', 'foto', 'ortho', 'terrain', 'openingFacts', 'attributes', 'roads', 'trees'],
   // The trams come early: the first thing the page offers is a ride on one. Then the city's edge, which nobody sees yet.
-  order: ['trams', 'restPacks', 'restStreets', 'restFacts', 'monuments', 'facts', 'lifts', 'tour'],
+  order: ['trams', 'restPacks', 'restStreets', 'restTrees', 'restFacts', 'monuments', 'facts', 'lifts', 'tour'],
   // Neither the line nor the processor has anything else to do until the map is open.
   until: curtain.gone,
   onFirst: part => { net.layers = part; showProgress(); },
@@ -1183,7 +1185,7 @@ const VERT = /* glsl */`
     float lift = groundDm * uRelief;
     vRel = p.y * 0.1;
     vWallS = wall * 0.1;
-    vWall = vec4(abs(wall) * 0.1, position.y * 0.1, styleOf(yflag == 7 ? 0.0 : year, position.y * 0.1,
+    vWall = vec4(abs(wall) * 0.1, position.y * 0.1, styleOf(yflag == 7 ? 0.0 : year, max(position.y, texelFetch(uAttr, tc + ivec2(2, 0), 0).y) * 0.1,   // a house on steps is one house
       length((modelMatrix * vec4(position, 1.0)).xz), share(uint(a.w + 0.5), ${DRAW.style}u)), texelFetch(uAttr, tc + ivec2(2, 0), 0).z);
     vPaint = texelFetch(uAttr, tc + ivec2(2, 0), 0).w;
     vFoot = uReal > 0.0 && wall != 0.0 && uRelief > 0.0 ? hEff((modelMatrix * vec4(position, 1.0)).xz) - lift * 0.1 : 0.0;
@@ -1707,12 +1709,12 @@ async function loadFacts() {
 // ---------- The two that go uphill ----------
 // The cable car to Sljeme (web/ropeway.js) and the funicular to the Upper Town (web/funicular.js): both run by the city's
 // own clock, and one can get into either (web/lifts.js).
-let ropeway = null, funicular = null, ropewayData = null;
+let ropeway = null, funicular = null, skilifts = null, ropewayData = null, underSeats = () => false;
 // The lane that is kept clear under the cable car's ropes, metres to either side, and the yards of its stations.
 const LANE = 9;
 const underRope = (x, z) => {
   const line = ropewayData?.line ?? [];
-  if (line.length && onYard(x, z)) return true;
+  if (line.length && (onYard(x, z) || underSeats(x, z))) return true;
   for (let i = 1; i < line.length; i++) {
     const [a, b] = line[i - 1], [c, d] = line[i], t = Math.max(0, Math.min(1, ((x - a) * (c - a) + (z - b) * (d - b)) / ((c - a) ** 2 + (d - b) ** 2)));
     if (Math.hypot(x - a - (c - a) * t, z - b - (d - b) * t) < LANE) return true;
@@ -1730,10 +1732,10 @@ let liftsAsked = null;
 const loadLifts = () => (liftsAsked ??= bringLifts().catch(e => { liftsAsked = null; throw e; }));
 async function bringLifts() {
   const [cable, rails] = await Promise.all([getJson('data/ropeway.json'), getJson('data/funicular.json')]);
-  const f = makeFunicular({ THREE, uniforms, data: rails, surfaceAt }), w = makeRopeway({ THREE, uniforms, data: cable, surfaceAt, small: phone.matches });
+  const f = makeFunicular({ THREE, uniforms, data: rails, surfaceAt }), w = makeRopeway({ THREE, uniforms, data: cable, surfaceAt, small: phone.matches }), k = makeSkiLifts({ THREE, uniforms, lifts: cable.lifts, surfaceAt });
   await Promise.all([compiled(f.group, 'both'), compiled(w.group, 'both')]);
-  scene.add(f.group, w.group);
-  funicular = f; ropeway = w; ropewayData = cable;
+  scene.add(f.group, w.group, k.group);
+  funicular = f; ropeway = w; skilifts = k; ropewayData = cable; underSeats = underLift(cable.lifts);
   veg?.bare(bareOf()); wood?.clear(woodField({ ...veg, bare: underRope }));
   arrive(300);
 }
@@ -1741,6 +1743,7 @@ function stepLifts() {
   const t = Date.now() / 1000;
   ropeway?.step(t, camera, renderer.domElement.height);
   funicular?.step(t, camera);
+  skilifts?.step(t, camera, renderer.domElement.height, weather.kind === 'snow');
 }
 
 
@@ -1977,7 +1980,8 @@ function sendAhead() {
   const D = DATA, M = 'models/', real = opensReal(), foto = looks.current === 'foto';
   const files = [...[...revealNames].map(n => D + n), `${D}${config.opening ?? 'attrs.bin.gz'}`, `${D}water.bin.gz`, `${D}labels.json`, `${D}veg_trees.bin${config.treesGz ? '.gz' : ''}`, `${D}veg_mask.bin.gz`,
     ...(foto ? [...(config.opening ? [] : [`${D}roof_rgb.bin.gz`]), `${D}ground_rgb.${config.groundWebp ? 'webp' : 'bin.gz'}`] : []),
-    ...(STREETS ? ['terrain.bin.gz', 'lamps.bin.gz', 'trees.bin.gz', 'canopy.bin.gz', ...(real ? ['squares.bin.gz'] : [])].map(n => STREETS + n) : []),
+    ...(STREETS ? ['terrain.bin.gz', 'lamps.bin.gz', 'trees.bin.gz', ...(real ? ['squares.bin.gz'] : [])].map(n => STREETS + n) : []),
+    'data/city_trees.bin.gz', 'data/canopy.bin.gz', 'data/clearings.bin.gz',
     ...(real ? ['trg.bin.gz', 'cathedral.bin.gz', 'marko.bin.gz', 'maria.bin.gz', 'parks.bin.gz', 'landmarks.bin.gz', 'wall-kinds.json', 'street-colour.webp', 'street-relief.webp',
       'shops.webp', 'shops-alpha.webp', 'facade-colour.webp', 'facade-normal.webp', 'facade-mask.webp'].map(n => M + n) : [])];
   const send = list => {
@@ -2507,9 +2511,11 @@ function stepClipmap() {
 function rimPools(polys, m, geometryOf) {
   // Zrinjevac's have kerbs of their own in the real look (web/parks.js): theirs here are a mesh apart.
   const modelled = (x, z) => FOUNTAINS.some(f => Math.hypot(x - f.x, z - f.z) < 3), at = (x, z) => ground.surfaceAt(x, z, 1, uCutK.value);
-  for (const own of [false, true]) rimSome(poolKerbs(polys, m.levels, { ground: at, skip: (x, z) => modelled(x, z) !== own || Math.hypot(x - COLUMN.x, z - COLUMN.z) < COLUMN.r }), own, geometryOf);
+  // So do the others of web/fountains.js; theirs lie as level with the paving as they do there.
+  const whose = (x, z) => (modelled(x, z) ? 'parks' : plainOf(x, z) ? 'fountains' : 'all');
+  for (const own of ['all', 'parks', 'fountains']) rimSome(poolKerbs(polys, m.levels, { ground: at, like: plainOf, skip: (x, z) => whose(x, z) !== own || Math.hypot(x - COLUMN.x, z - COLUMN.z) < COLUMN.r }), own, geometryOf);
 }
-let plainKerbs = null;      // hidden while web/parks.js draws the three
+const plainKerbs = {};      // hidden while web/parks.js and web/fountains.js draw theirs
 function rimSome(rim, own, geometryOf) {
   if (!rim.pools) return;
   const water = waterLevels.geometry, at = water.attributes.position, level = water.attributes.aLevel;
@@ -2520,7 +2526,7 @@ function rimSome(rim, own, geometryOf) {
   kerbs.geometry.boundingBox = water.boundingBox;
   kerbs.geometry.boundingSphere = water.boundingSphere;
   waterLevels.add(kerbs);   // drawn, and hidden in the pick pass, with their water
-  if (own) plainKerbs = kerbs;
+  plainKerbs[own] = kerbs;
 }
 async function loadTerrain(base) {
   performance.mark('terrain-start');
@@ -5485,7 +5491,7 @@ scene.add(sky.mesh);
 // ---------- The real look (web/real.js) ----------
 // Plaster, stone and glass under the light over Zagreb now, or the colours of the periods: uReal dissolves between the
 // two. The facades' atlas (200 KB) is fetched the first time it is asked for.
-let realWant = 0, facadesAsked = false, marko = null, dolac = null, cafes = null, trg = null, parks = null, statues = null, statuesAsked = false, landmarks = null, banBox = -1, cathedral = null, column = null, churchBox = -1;
+let realWant = 0, facadesAsked = false, marko = null, dolac = null, cafes = null, trg = null, parks = null, fountains = null, statues = null, statuesAsked = false, landmarks = null, banBox = -1, cathedral = null, column = null, churchBox = -1;
 const realOn = () => realWant === 1;
 // Ban Jelačić Square's own models (web/trg.js) in place of the city model's box and the small figures. Only the piece of
 // ground with the spring in it gets the shader that opens: a discard would cost the rest its early depth test.
@@ -5561,6 +5567,11 @@ async function loadParks() {
   monuments?.cede(parks.stands);
   arrive(300);
 }
+// The other fountains of the City's list (web/fountains.js): their stone and water are the parks', and so is their shader.
+function loadFountains() {
+  fountains = makeFountains({ THREE, uniforms, surfaceAt, ready: mesh => mesh.layers.enable(SOLID_LAYER) });
+  scene.add(fountains.group);
+}
 // The main station and the Hotel Esplanade (web/landmarks.js).
 function loadLandmarks() {
   landmarks = makeLandmarks({ THREE, uniforms, surfaceAt, invalidate: () => arrive(300),
@@ -5627,7 +5638,7 @@ function setReal(on, { remember = true, now = false } = {}) {
       dolac = makeDolac({ THREE, uniforms }); compiled(dolac.mesh, 'both').then(() => { scene.add(dolac.mesh); arrive(300); });
       if (STREETS) { cafes = makeCafes({ THREE, uniforms, surfaceAt, tables: cafeTables }); compiled(cafes.mesh, 'both').then(() => { scene.add(cafes.mesh); arrive(300); }); }
     }).catch(optional('The looks')),
-    loadTrg().catch(optional('The square')), loadCathedral().catch(optional('The cathedral')), loadMarko().catch(optional('St Mark’s')), loadColumn().catch(optional('The column')), loadParks().catch(optional('The parks')), loadLandmarks(), loadStadium(), loadSport().catch(optional('The pitches'))]));
+    loadTrg().catch(optional('The square')), loadCathedral().catch(optional('The cathedral')), loadMarko().catch(optional('St Mark’s')), loadColumn().catch(optional('The column')), loadParks().catch(optional('The parks')), loadFountains(), loadLandmarks(), loadStadium(), loadSport().catch(optional('The pitches'))]));
   }
   wantStatues();
   if (now || calm.matches) uniforms.uReal.value = realWant;
@@ -5694,7 +5705,8 @@ function layCarpet() {
   carpet ??= makeCarpet({ THREE, renderer, uniforms, ways: roads.ways, pts: roads.points, size: phone.matches ? 1024 : 2048 });
   if (STREETS && !squaresAsked) {
     squaresAsked = true;
-    alsoFirst.push(fetchGz(`${STREETS}squares.bin.gz`).then(b => { carpet.pave([...parseSquares(b), ...PLOTS]); arrive(300); }).catch(optional('The squares')));
+    const sands = fetchGz('data/sands.bin.gz').then(parseSquares).catch(e => (optional('The beaches')(e), []));
+    alsoFirst.push(fetchGz(`${STREETS}squares.bin.gz`).then(async b => { carpet.pave([...parseSquares(b), ...await sands, ...PLOTS]); arrive(300); }).catch(optional('The squares')));
   }
   const at = ride ? camera.position : controls.target;
   carpet.update(at.x, at.z, ride ? 130 : THREE.MathUtils.clamp(dist * 1.15, 130, 1400));
@@ -5732,9 +5744,10 @@ function stepFurniture() {
   if (!STREETS || uniforms.uReal.value < 1 || terrainState === 'loading') return;
   if (!furnitureAsked && (ride || camera.position.distanceTo(controls.target) < 620)) {
     furnitureAsked = true;
+    const parks = fetchGz('data/parks.bin.gz').then(parseFurniture).catch(e => (optional('The City’s parks')(e), null));
     fetchGz(`${STREETS}furniture.bin.gz`).then(async b => {
-      const data = benchesRight(parseFurniture(b));
-      const f = makeFurniture({ THREE, uniforms, data, surfaceAt, small: phone.matches });
+      const data = benchesRight(withParks(parseFurniture(b), await parks));
+      const f = makeFurniture({ THREE, uniforms, data, surfaceAt, waterAt: (x, z) => waterAt(x, z) * uniforms.uRelief.value, small: phone.matches });
       await Promise.all([compiled(f.group, 'both'), compiled(stageOf(f.alone), 'both')]);
       scene.add(f.group); furniture = f; arrive(300);
       await loadPosts();
@@ -5829,7 +5842,9 @@ async function loadTrees() {
   try {
     const v = await makeVeg({ THREE, renderer, compiled, base: DATA, scene, uniforms, config, surfaceAt, small: phone.matches, moved: (await streetsIn)?.trees,
       crowns: STREETS ? fetchGz(`${STREETS}trees.bin.gz`).then(b => new Uint8Array(b)).catch(e => (optional('The trees’ sizes')(e), null)) : null,
-      single: STREETS ? fetchGz(`${STREETS}canopy.bin.gz`).catch(e => (optional('The crowns of the picture')(e), null)) : null,
+      city: fetchGz('data/city_trees.bin.gz').then(parseCityTrees).catch(e => (optional('The City’s trees')(e), null)),
+      single: fetchGz('data/canopy.bin.gz').catch(e => (optional('The crowns of the picture')(e), null)),
+      clear: fetchGz('data/clearings.bin.gz').catch(e => (optional('The clearings')(e), null)),
       on: new URLSearchParams(location.search).get('veg') !== '0' });
     performance.measure('veg', 'veg-start');
     veg = v; paveSquare(); veg.bare(bareOf());
@@ -5847,6 +5862,12 @@ async function loadTrees() {
   } catch (error) {
     if (vegDebug) vegDebug.textContent = `veg: FAILED ${error && error.message ? error.message : error}`;
   }
+}
+// The City's trees past the opening view, once the map stands open.
+async function restOfTrees() {
+  if (!veg) return;
+  veg.more(await fetchGz('data/city_trees_far.bin.gz').then(parseCityTrees));
+  arrive(300);
 }
 // Trams (web/trams.js, web/trams-layer.js): ZET's real network, its timetable and its live vehicles. Loaded after the
 // map stands, like the vegetation, so the first view is never delayed by it; a missing file leaves the map as it was.
@@ -5931,6 +5952,7 @@ function scheduleDeferredLayers() {
   const photoIn = looks.current === 'foto' ? afterReveal.add('foto', loadPhotoColours) : null;
   afterReveal.add('trees', () => Promise.resolve(photoIn).catch(() => {}).then(loadTrees));
   if (looks.current === 'foto') afterReveal.add('ortho', loadClipmap);
+  afterReveal.add('restTrees', () => restOfTrees().catch(optional('The trees farther off')));
   afterReveal.add('monuments', () => loadMonuments().catch(optional('The monuments')));
   afterReveal.add('facts', () => loadFacts().catch(optional('The history facts')));
   afterReveal.add('lifts', () => loadLifts().catch(optional('The cable car and the funicular')));
@@ -6045,6 +6067,9 @@ let weatherMoved = false, lastDueAt = 0, due = 0;   // #23 scheduling: timestamp
 // One drawn scene: the dome is the background at every distance, so it takes the camera's place before the draw.
 // The loop and a capture both come through here; a direct renderer.render would draw the dome where the last frame
 // left it, and a camera that moved since then (the home view's flight) would lose its sky.
+// The crowns the picture shows past the ten kilometres round the square (pipeline/s38_green.py), once somebody goes there.
+let crownsOut = null;
+const farOut = p => Math.max(Math.abs(p.x), Math.abs(p.z)) > 4200;
 function drawScene() {
   sky.step(camera, uniforms.uNight.value > 0.5, renderer.toneMappingExposure);
   layCarpet();
@@ -6053,7 +6078,9 @@ function drawScene() {
   trg?.step(camera, boxOfBan());
   parks?.step(camera, boxesOfParks());
   statues?.step(camera, monumentsOn);
-  if (plainKerbs) plainKerbs.visible = !(parks?.on && uniforms.uYear.value >= FOUNTAINS[0].from);
+  fountains?.step(camera);
+  if (plainKerbs.parks) plainKerbs.parks.visible = !(parks?.on && uniforms.uYear.value >= FOUNTAINS[0].from);
+  if (plainKerbs.fountains) plainKerbs.fountains.visible = !fountains?.on;
   landmarks?.step(camera, boxesOfLandmarks());
   stadium?.step(camera, stadiumBoxes ??= known ? boxesOfStadium(known, config.stats.buildings, config.attrStride) : null, !quality.lite);
   sport?.step(camera);
@@ -6170,6 +6197,7 @@ renderer.setAnimationLoop(now => {
   roofYears?.step(dueDt);
   ferries?.step(now / 1000, dist, boatsNow());
   veg?.near(ride ? camera.position : controls.target, camera, ride ? 0 : dist);
+  if (veg && !crownsOut && farOut(ride ? camera.position : controls.target)) crownsOut = fetchGz('data/outskirts.bin.gz').then(b => { veg.beyond(b); invalidate(400); }).catch(optional('The crowns of the outskirts'));
   veg?.step(dueDt);
   wood?.step(camera, dueDt, uniforms.uReal.value >= 0.5 && veg.on);
   if (!ride) stepLifts();

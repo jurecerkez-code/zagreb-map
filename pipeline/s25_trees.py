@@ -50,6 +50,16 @@ def leaves(rgb: np.ndarray) -> np.ndarray:
     return (box_mean(green, 1) > GREEN) & (spread > ROUGH)
 
 
+def picture(bx: int, bz: int) -> np.ndarray | None:
+    """A kilometre of the City's picture of 2022, a metre a pixel, from whichever of its sheets is on the disk."""
+    from PIL import Image
+    f = next((q for n in (1024, 2048, 4096) if (q := PHOTO / f"1024_{n}_{bx}_{bz}.jpg").exists()), None)
+    if f is None:
+        return None
+    im = Image.open(f).convert("RGB")
+    return np.asarray(im if im.width == 1024 else im.resize((1024, 1024), Image.LANCZOS))
+
+
 def crowns(mask: np.ndarray, col: np.ndarray, row: np.ndarray, room: np.ndarray) -> np.ndarray:
     """The radius of each tree's crown in pixels (a metre each): the widest disc round it, or round a point up to SHIFT
     beside it, that is FULL of leaves together with every smaller one; no more than `room`."""

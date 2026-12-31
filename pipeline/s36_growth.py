@@ -17,6 +17,13 @@ The guess, for a house nobody dated:
   1957 to 1990.
 A record of a long span (the zoo's "1787 to 1925") holds the guess within its two years.
 
+What was seen comes before the guess (seen):
+- from 1976 to 2011 the satellites saw how much of each quarter stood (s41_satellite): of the houses of a block of 270 m
+  that nobody dated only so many may stand at each of their times, the first of the guess's order first. So Dugave comes
+  between 1976 and 1985 and the land round the Arena waits for 2008;
+- a house on the City's map of 2012 stands by then, one that is only on the map of 2018 comes between the two, and a large
+  one on neither comes after (s40_years; the small ones the maps leave out).
+
 Sources for the estates, read only as a search engine quotes them:
 https://hrcak.srce.hr/file/327988 (begun in 1957, Savski Gaj and Zapruđe first),
 https://www.zagreb.hr/UserDocsImages/gu%20za%20strategijsko%20planiranje/07%20Novi%20Zagreb%20zapad.pdf (most from 1968 on).
@@ -132,6 +139,31 @@ def guess(a) -> np.ndarray:
     return np.where(guessed(a), out, year)
 
 
+def seen(a, out: np.ndarray, share: np.ndarray) -> np.ndarray:
+    """The guess `out` held to what the satellites and the City's two maps saw (`share`: s40_years.shares)."""
+    from .s41_satellite import standing
+    x, z, flag = a["x"].astype(float), a["z"].astype(float), a["yflag"]
+    large, was, is_ = share.T
+    mine = guessed(a) & (flag != codes.LONG)
+    new, last = mine & (was < 0.1) & (is_ > 0.6), mine & (was < 0.1) & (is_ < 0.1) & (large > 70)
+    out = np.where(new, 2012 + 6 * dice(np.arange(len(a)), 7), np.where(last, 2018 + 4 * dice(np.arange(len(a)), 7), out))
+    years, stood, block = standing(x, z)
+    held = np.flatnonzero(mine & ~new & ~last & (block >= 0))
+    held = held[np.lexsort((out[held], block[held]))]
+    starts = np.flatnonzero(np.diff(block[held], prepend=-1))
+    for b in np.split(held, starts[1:]):
+        turn = (np.arange(len(b)) + 0.5) / len(b)
+        by = np.maximum.accumulate(stood[:, block[b[0]]])
+        first = turn < by[0]
+        then = np.interp(turn, by + np.arange(len(by)) * 1e-6, years)
+        # who stood before the first picture keeps the guess's order, and comes by then
+        was_ = out[b]
+        out[b] = np.where(first, np.where(was_ <= years[0], was_, years[0] - 22 * (1 - turn / max(by[0], 1e-6))), then)
+    early, late = (flag == codes.BOUND) & (a["year"] <= 1968), (flag == codes.BOUND) & (a["year"] > 1968)
+    out = np.where(early, np.minimum(out, 1968), np.where(late, np.clip(out, 1969, a["year"]), out))
+    return np.where(guessed(a), out, a["year"].astype(float))
+
+
 def clock(year) -> np.ndarray:
     """The film's share at which it shows a year (web/film.js paceTime), in CLOCK steps."""
     last = next(k for k, (_, y) in enumerate(PACE) if y == PACE[-1][1]) + 1
@@ -196,7 +228,8 @@ def main(argv=None):
     argparse.ArgumentParser(description=__doc__.splitlines()[0]).parse_args(argv)
     current = json.loads((DATA / "current.json").read_text())
     a = np.frombuffer(read(DATA / current["version"] / "attrs.bin.gz"), ROW)
-    year = guess(a)
+    from .s40_years import shares
+    year = seen(a, guess(a), shares(len(a)))
     comes = clock(year)
     mine = guessed(a)
     houses = np.where(mine, np.clip(2 * np.rint(comes / 2), 0, CLOCK), OWN).astype(np.uint8)

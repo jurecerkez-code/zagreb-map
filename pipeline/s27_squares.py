@@ -24,8 +24,8 @@ import numpy as np
 import shapely
 
 from . import dense
-from .s21_streets import DATA, OVERTURE, PHOTO, houses, local
-from .s25_trees import FULL, MOST, ROUGH, box_mean
+from .s21_streets import DATA, OVERTURE, houses, local
+from .s25_trees import FULL, MOST, ROUGH, box_mean, picture
 from .s25_trees import GREEN as GREEN_BY
 
 PAVED = ("plaza", "pedestrian")
@@ -111,11 +111,18 @@ def best_of(width: np.ndarray, cell: int):
 
 
 def crowns_near(current: dict, folder, lanes: list, squares):
+    i0, j0, out, where = crowns_in(current, folder, lanes, squares)
+    head = b"CNP1" + struct.pack("<4i", i0, j0, *out.shape[::-1])
+    return gzip.compress(head + out.tobytes() + where.tobytes(), 9, mtime=0), out
+
+
+def crowns_in(current: dict, folder, lanes: list, squares, mid=(0, 0), reach: int = REACH):
+    """The crowns in the square of 2 `reach` round a point: its first column and row in the mask, their radii and places."""
     from PIL import Image, ImageDraw
     meta = json.loads((DATA / current["version"] / "veg.json").read_text(encoding="utf-8"))["green"]["mask"]
     cell, x0, z0 = int(meta["cell"]), meta["x0"], meta["z0"]
-    i0, j0 = (max(0, int(np.ceil((-REACH - v) / cell))) for v in (x0, z0))
-    n = 2 * REACH // cell
+    i0, j0 = (max(0, int(np.ceil((m - reach - v) / cell))) for m, v in zip(mid, (x0, z0), strict=True))
+    n = 2 * reach // cell
     trees = np.frombuffer(dense.read(DATA / current["version"] / "veg_trees.bin"), "<f4").reshape(-1, 3)[:, [0, 2]].astype(float)
     radius = np.frombuffer(gzip.decompress((folder / "trees.bin.gz").read_bytes()), "u1") / 10
     walls = [p for p in shapely.get_parts([h.shape for h in houses(DATA / current["version"]) if h.top > 3]) if p.geom_type == "Polygon"]
@@ -127,11 +134,9 @@ def crowns_near(current: dict, folder, lanes: list, squares):
     sheet, pad = 1024, 16
     for a in range(int(px0 // sheet), int((px0 + size) // sheet) + 1):
         for b in range(int(pz0 // sheet), int((pz0 + size) // sheet) + 1):
-            f = PHOTO / f"1024_1024_{a}_{b}.jpg"
-            if not f.exists():
+            px = picture(a, b)
+            if px is None:
                 continue
-            im = Image.open(f).convert("RGB")
-            px = np.asarray(im if im.width == sheet else im.resize((sheet, sheet), Image.LANCZOS))
             bar = Image.new("1", (sheet, sheet))
             draw = ImageDraw.Draw(bar)
             ox, oz = a * sheet, b * sheet
@@ -160,8 +165,18 @@ def crowns_near(current: dict, folder, lanes: list, squares):
     r[j[~kept], i[~kept]] = 0
     out = np.where(seen[cell // 2::cell, cell // 2::cell], np.minimum(np.round(r * 10), 250), UNSEEN).astype(np.uint8)
     where = np.where((out > 0) & (out < UNSEEN), (x * 16 // cell) + 16 * (z * 16 // cell), 0).astype(np.uint8)
-    head = b"CNP1" + struct.pack("<4i", i0, j0, n, n)
-    return gzip.compress(head + out.tobytes() + where.tobytes(), 9, mtime=0), out
+    return i0, j0, out, where
+
+
+def lanes_of() -> list:
+    """The ground no trunk stands on: carriageways, and the basins of fountains."""
+    import pyarrow.parquet as pq
+    s = pq.read_table(OVERTURE / "segment.parquet", columns=["geometry", "class", "subtype"])
+    ways = local(s["geometry"].to_pylist())
+    kind = np.array(s["class"].to_pylist(), dtype=object)
+    lanes = [q for c, half in LANES.items() for q in shapely.buffer(ways[kind == c], half) if q.geom_type == "Polygon"]
+    f = pq.read_table(OVERTURE / "infrastructure.parquet", columns=["geometry", "class"])
+    return lanes + [q for q in shapely.buffer(local([g for g, c in zip(f["geometry"].to_pylist(), f["class"].to_pylist(), strict=True) if c == "fountain"]), 2.0) if q.geom_type == "Polygon"]
 
 
 def main() -> None:
@@ -187,13 +202,7 @@ def main() -> None:
     blob, rings, corners = packed(paved_less_green(shape[flat & np.isin(kind, PAVED)], green), lawns, woods)
     (folder / "squares.bin.gz").write_bytes(gzip.compress(blob, 9, mtime=0))
     print(f"squares, {len(lawns):,} lawns and {len(woods):,} woods: {rings:,} rings, {corners:,} corners; {(folder / 'squares.bin.gz').stat().st_size:,} bytes")
-    s = pq.read_table(OVERTURE / "segment.parquet", columns=["geometry", "class", "subtype"])
-    ways = local(s["geometry"].to_pylist())
-    kind = np.array(s["class"].to_pylist(), dtype=object)
-    lanes = [q for c, half in LANES.items() for q in shapely.buffer(ways[kind == c], half) if q.geom_type == "Polygon"]
-    f = pq.read_table(OVERTURE / "infrastructure.parquet", columns=["geometry", "class"])
-    lanes += [q for q in shapely.buffer(local([g for g, c in zip(f["geometry"].to_pylist(), f["class"].to_pylist(), strict=True) if c == "fountain"]), 2.0) if q.geom_type == "Polygon"]
-    blob, out = crowns_near(current, folder, lanes, squares)
+    blob, out = crowns_near(current, folder, lanes_of(), squares)
     (folder / "canopy.bin.gz").write_bytes(blob)
     has = (out > 0) & (out < UNSEEN)
     print(f"canopy: {(out < UNSEEN).mean():.0%} of {out.size:,} cells in the picture, {has.sum():,} with a crown; {len(blob):,} bytes")
