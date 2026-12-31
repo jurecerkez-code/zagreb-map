@@ -38,7 +38,7 @@ export function parish(m, KIND, turn) {
 }
 
 // ---------- The Assumption in Stenjevec (1758) ----------
-export const STENJEVEC = { x: -7050, z: 156, foot: [-7046, 158], gids: [256872] };
+export const STENJEVEC = { x: -7050, z: 156, foot: [-7046, 158], gids: [256872], see: 3500 };
 export function stenjevecMesh(m, KIND) {
   const p = parish(m, KIND, 0.12), FIELD = [180, 124, 80], TILE = [138, 82, 66], HELM = [66, 82, 72], SASH = [70, 66, 62], EAVE = 10.3, MID = 2.8;
   const body = [[-15.3, -4.3], [8.6, -4.8], [12.9, -4.5], [15, -0.7], [15.8, 3.9], [13.4, 8.5], [8.5, 9.2], [-15.2, 10.6]];
@@ -69,7 +69,7 @@ export function stenjevecMesh(m, KIND) {
 
 // ---------- The Nativity of Mary in Granešina (1886) ----------
 // A small brick-gothic church on its hill, plastered yellow, under a slate spire.
-export const GRANESINA = { x: 6023, z: -3888, foot: [6023, -3888], gids: [58109] };
+export const GRANESINA = { x: 6023, z: -3888, foot: [6023, -3888], gids: [58109], see: 3500 };
 export function granesinaMesh(m, KIND) {
   const p = parish(m, KIND, -0.165), FIELD = [200, 174, 110], TRIM = [168, 132, 84], TILE = [148, 90, 70], SLATE = [92, 92, 94], SASH = [66, 62, 58], EAVE = 10.2;
   const walls = (ring, y1, at, o) => p.each(ring, s => { p.storey(s, 0, s.l, -1.5, y1, { tone: FIELD }); s.strip(0, s.l, -1.5, 0.8, 0.12, KIND.PLASTER, TRIM); s.strip(0, s.l, y1 - 0.4, y1, 0.18, KIND.PLASTER, TRIM); at(s, o); });
@@ -97,7 +97,7 @@ export function granesinaMesh(m, KIND) {
 }
 
 // ---------- Saint Barbara in Vrapče (1703) ----------
-export const VRAPCE = { x: -5527, z: -1535, foot: [-5527, -1535], gids: [194982] };
+export const VRAPCE = { x: -5527, z: -1535, foot: [-5527, -1535], gids: [194982], see: 3500 };
 export function vrapceMesh(m, KIND) {
   const p = parish(m, KIND, -0.179), FIELD = [226, 226, 222], TRIM = [206, 204, 198], TILE = [112, 72, 62], HELM = [68, 88, 80], RED = [150, 84, 72], SASH = [70, 68, 66], MID = 1.65;
   const nave = p.rect(-13, -5.85, 6.5, 9.15), choir = [[6.5, -5.4], [13.6, -5.5], [15.7, -3.3], [17.6, -0.6], [17.5, 3.4], [15.6, 6.2], [13.6, 6.9], [6.5, 7.3]];
@@ -118,7 +118,7 @@ export function vrapceMesh(m, KIND) {
 }
 
 // ---------- All Saints in Sesvete (1773) ----------
-export const SESVETE = { x: 10344, z: -1565, foot: [10344, -1565], gids: [213182] };
+export const SESVETE = { x: 10344, z: -1565, foot: [10344, -1565], gids: [213182], see: 3500 };
 export function sesveteMesh(m, KIND) {
   const p = parish(m, KIND, -1.347), FIELD = [226, 220, 210], RED = [120, 54, 52], TILE = [128, 84, 76], HELM = [58, 62, 66], SASH = [92, 40, 40], EAVE = 10.4, MID = -0.8;
   const trimmed = (s, y1, posts) => { p.storey(s, 0, s.l, -1.5, y1, { tone: FIELD, trimTone: RED, at: s.l > 4.5 ? [s.l / 2] : [], half: 0.72, sill: 3.6, head: 6.4, round: true, trim: 0.24, sash: SASH, panes: [2, 4] }); s.strip(0, s.l, -1.5, 0.9, 0.16, KIND.PLASTER, RED); s.strip(0, s.l, y1 - 0.9, y1 - 0.5, 0.12, KIND.PLASTER, RED); s.strip(0, s.l, y1 - 0.25, y1, 0.3, KIND.PLASTER, RED); for (const t of posts) s.strip(t - 0.28, t + 0.28, 0.9, y1 - 0.9, 0.12, KIND.PLASTER, RED); };
@@ -143,7 +143,7 @@ export function sesveteMesh(m, KIND) {
 }
 
 // ---------- Saint Clare in Klara (1768) ----------
-export const KLARA = { x: -438, z: 6286, foot: [-436, 6286], gids: [125526] };
+export const KLARA = { x: -438, z: 6286, foot: [-436, 6286], gids: [125526], see: 3500 };
 export function klaraMesh(m, KIND) {
   const p = parish(m, KIND, 0.384), FIELD = [222, 210, 176], TRIM = [226, 222, 210], TILE = [140, 84, 66], HELM = [44, 48, 52], SASH = [70, 66, 62], EAVE = 8.6, MID = -0.85;
   const nave = [[-11, -6.8], [7.3, -6.9], [14.4, -5.3], [15.7, -1.6], [14.4, 2.8], [7, 5], [-11, 5.1]];
@@ -162,7 +162,7 @@ export function klaraMesh(m, KIND) {
 }
 
 // ---------- Saint Michael in Gračani (1610) ----------
-export const GRACANI = { x: -515, z: -4578, foot: [-515, -4578], gids: [174062] };
+export const GRACANI = { x: -515, z: -4578, foot: [-515, -4578], gids: [174062], see: 3500 };
 export function gracaniMesh(m, KIND) {
   const p = parish(m, KIND, -0.062), FIELD = [220, 208, 182], WHITE_ = [226, 222, 212], TILE = [138, 76, 60], HELM = [84, 72, 72], SASH = [66, 62, 60], EAVE = 5.7, MID = 0.1;
   const nave = p.rect(-9.3, -4.2, 6.2, 4.4);
@@ -183,7 +183,7 @@ export function gracaniMesh(m, KIND) {
 
 // ---------- The Holy Family by Držićeva (1937) ----------
 // Four columns under a white gable, a yellow wall behind them, a dark turret on the ridge.
-export const FAMILY = { x: 1504, z: 1413, foot: [1504, 1413], gids: [291170] };
+export const FAMILY = { x: 1504, z: 1413, foot: [1504, 1413], gids: [291170], see: 1500 };
 export function familyMesh(m, KIND) {
   const p = parish(m, KIND, -0.075), FIELD = [226, 210, 140], WHITE_ = [226, 222, 208], STONE = [206, 194, 166], TILE = [134, 80, 64], WOOD = [70, 58, 52], SASH = [70, 66, 60], EAVE = 8.4;
   const body = p.rect(-16.6, -5.9, 10.6, 6.1);
@@ -201,7 +201,7 @@ export function familyMesh(m, KIND) {
 
 // ---------- Saint Nicholas Tavelić in Kustošija (1943) ----------
 // A broad bare wall over three arches, a small arcade along its top and the square tower at its end.
-export const TAVELIC = { x: -3921, z: -3, foot: [-3914, 3], gids: [30645] };
+export const TAVELIC = { x: -3921, z: -3, foot: [-3914, 3], gids: [30645], see: 3500 };
 export function tavelicMesh(m, KIND) {
   const p = parish(m, KIND, -1.13), FIELD = [146, 130, 112], YELLOW = [194, 166, 96], STONE = [206, 198, 180], INNER = [222, 208, 166], TILE = [130, 72, 60], COPPER = [98, 146, 124], SASH = [70, 62, 56];
   const hall = p.rect(-19.9, -13.2, -4.4, 15.2);
