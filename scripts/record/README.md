@@ -10,7 +10,6 @@ hidden except for the clicks and drags that matter, where a drawn cursor shows.
 | 02 | `hills` | 12 s | The Hills slider dragged from flat to 2.5×, the camera low at Söder's cliffs |
 | 03 | `cards` | 18 s | Three Gamla stan building cards with photos, clicked open in turn |
 | 04 | `search` | 12 s | "Götgatan" typed into search, the flight there, a card open |
-| 05 | `bluehour` | 10 s | The Blå timmen look chosen, then a slow orbit over the water |
 | 06 | `scene` | 15 s | The history scene `?scene=vasa-1628`: past its warning, three beats |
 
 ## Command

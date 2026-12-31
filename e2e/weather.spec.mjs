@@ -126,12 +126,6 @@ test('the Look panel switches the weather in place, the sky changes, and the cho
   expect(await skies(page)).toEqual({ clear: THEMES.arg.sky, fog: THEMES.arg.sky });
   expect(param(page)).toBeNull();
   expect(await stored(page)).toBe('none');
-  // A look switch keeps the weather and re-keys it to the new look's sky.
-  await panel.locator('[data-atmos="snow"]').click();
-  await panel.locator('.look-card[data-look="kalk"]').click();
-  await expect.poll(async () => (await skies(page)).clear, { timeout: 5_000 }).toBe(weatherSky(THEMES.kalk.sky, 'snow'));
-  expect(new URL(page.url()).searchParams.get('theme')).toBe('kalk');
-  expect(param(page)).toBe('snow');
   expect(errors).toEqual([]);
 });
 
@@ -140,19 +134,19 @@ test('a ?weather= link wins over the remembered weather, and Clear takes it out 
   await page.goto('/');
   await page.evaluate(() => localStorage.setItem('hfh-weather', 'snow'));
   await catchStart(page);
-  await page.goto('/?weather=rain&theme=paper');
+  await page.goto('/?weather=rain&lang=en');
   await page.waitForFunction(() => window.__dbg);
   expect(await atStart(page)).toMatchObject({ kind: 'rain', wet: 1, snow: 0 });   // there at once, not eased in
   await settled(page);
   expect(await weather(page)).toMatchObject({ kind: 'rain', wet: 1 });
-  expect((await skies(page)).clear).toBe(weatherSky(THEMES.paper.sky, 'rain'));
+  expect((await skies(page)).clear).toBe(weatherSky(THEMES.foto.sky, 'rain'));
   expect(await stored(page)).toBe('snow');   // the link shows the sender's weather; it does not change the reader's
   await page.locator('.look-open').click();
   await expect(page.locator('#look [data-atmos="rain"]')).toHaveAttribute('aria-pressed', 'true');
   await page.locator('#look [data-atmos="none"]').click();
   await expect(page.locator('#look [data-atmos="none"]')).toHaveAttribute('aria-pressed', 'true');
   expect(param(page)).toBeNull();
-  expect(new URL(page.url()).searchParams.get('theme')).toBe('paper');   // the other parameters stay
+  expect(new URL(page.url()).searchParams.get('lang')).toBe('en');   // the other parameters stay
   expect(await stored(page)).toBe('none');
   // an unknown kind in a link is ignored
   await page.goto('/?weather=hail');
@@ -205,7 +199,7 @@ const boxOf = (page, sel) => page.evaluate(s => {
   return { x: Math.floor(b.left), y: Math.floor(b.top), width: Math.ceil(b.width), height: Math.ceil(b.height) };
 }, sel);
 
-test('the subtitle and the count keep 4.5:1 over every weather, in every look', async ({ page }) => {
+test('the subtitle and the count keep 4.5:1 over every weather', async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto('/');
   await settled(page);
@@ -220,9 +214,8 @@ test('the subtitle and the count keep 4.5:1 over every weather, in every look', 
   };
   const full = { snow: w => w.snow === 1 && w.falling === 'snow', rain: w => w.wet === 1 && w.falling === 'rain',
     fog: w => w.fog[0] === WEATHER.fog.fog[0] && w.falling === null };
-  // Ärg in the rain last: the darkest sky behind the default look's lightest muted ink
-  for (const look of ['blatimme', 'kalk', 'paper', 'arg']) {
-    await panel.locator(`.look-card[data-look="${look}"]`).click();
+  // the rain last: the darkest sky behind the muted ink
+  for (const look of ['foto']) {
     for (const kind of ['snow', 'fog', 'rain']) {
       await panel.locator(`[data-atmos="${kind}"]`).click();
       await expect.poll(async () => full[kind](await weather(page)), { timeout: 5_000 }).toBe(true);
@@ -242,8 +235,8 @@ test('the subtitle and the count keep 4.5:1 over every weather, in every look', 
   await expect(page.locator('#year')).toHaveClass(/named/);
   const low = await boxOf(page, '.tally-count');
   expect(low.y).toBeGreaterThan(lines.count.y);
-  const { worst, at } = await read('arg', low);
-  expect(worst, `arg, rain: the count under a period's name on rgb(${at}): ${worst.toFixed(2)}:1`).toBeGreaterThanOrEqual(4.5);
+  const { worst, at } = await read('foto', low);
+  expect(worst, `rain: the count under a period's name on rgb(${at}): ${worst.toFixed(2)}:1`).toBeGreaterThanOrEqual(4.5);
   expect(errors).toEqual([]);
 });
 

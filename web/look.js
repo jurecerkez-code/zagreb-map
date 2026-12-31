@@ -1,24 +1,13 @@
-// The look manager: which look (web/themes.js) the map wears, and the atmospheres that play over it (the weather).
-// app.js applies a look (applyLook) and web/switcher.js shows the choice; both subscribe here. Pure apart from the
-// page's URL, history and localStorage, which are passed in, so it can be tested without a browser.
-import { THEMES } from './themes.js';
+// The look the map wears, and the atmospheres that play over it (the weather). There is one look, the city as it is:
+// the palettes there used to be a choice of (Zagreb Lab, Patina, Limewash, Blue hour, Classic) are off the page, and
+// neither a choice a browser still remembers nor a ?theme= in an old link brings one back.
+// Pure apart from the page's URL, history and localStorage, which are passed in, so it can be tested without a browser.
 
-// localStorage key for the viewer's last choice.
-export const LOOK_KEY = 'hfh-look';
-// Foto remains the default map look: Lab is the default UI chrome, not a replacement for the photograph.
-// The navy Lab map ground is an explicit option in the Look switcher (?theme=lab).
 export const DEFAULT_LOOK = 'foto';
+// What earlier versions remembered: the palette picked, and that the map was last seen by year instead of as it is.
+export const OLD_KEYS = ['hfh-look', 'zagreb-real'];
 
-// The first look: ?theme= in the URL wins (a shared link shows what its sender saw), then the viewer's remembered
-// choice, then the default. A name that is not a look (a dropped variant, "__proto__") falls through.
-export function initialLook(search, stored, ids = Object.keys(THEMES)) {
-  const q = new URLSearchParams(search).get('theme');
-  if (ids.includes(q)) return q;
-  if (ids.includes(stored)) return stored;
-  return DEFAULT_LOOK;
-}
-
-// One choice out of a list of {id, name}, with change notifications; the looks and the atmospheres both use it.
+// One choice out of a list of {id, name}, with change notifications: the atmospheres.
 // set() ignores an unknown id and the current one; subscribers hear (id, previous id).
 function choice(items, first) {
   let current = first;
@@ -57,20 +46,14 @@ function atmospheres() {
 
 const localStore = () => { try { return globalThis.localStorage ?? null; } catch { return null; } };
 
-// The looks, by their shown names, starting on initialLook(). A switch is remembered and written into the URL
-// (history.replaceState, the other parameters kept), so a reload or a shared link keeps it. Storage may be missing
-// or throw (private windows, blocked site data): the looks then work for this visit only.
+// The look, with what an earlier choice left behind cleared away: the keys in the storage, ?theme= in the address (the
+// other parameters kept). Storage may be missing or throw (private windows, blocked site data).
 export function createLooks({ location = globalThis.location, history = globalThis.history, storage = localStore() } = {}) {
-  let stored = null;
-  try { stored = storage?.getItem(LOOK_KEY) ?? null; } catch {}
-  const items = Object.entries(THEMES).filter(([, th]) => !th.hidden).map(([id, th]) => ({ id, name: th.name }));
-  const looks = choice(items, initialLook(location?.search ?? '', stored));
-  looks.subscribe(id => {
-    try { storage?.setItem(LOOK_KEY, id); } catch {}
-    const u = new URL(location.href);
-    u.searchParams.set('theme', id);
+  try { for (const key of OLD_KEYS) storage?.removeItem(key); } catch {}
+  const u = new URL(location.href);
+  if (u.searchParams.has('theme')) {
+    u.searchParams.delete('theme');
     history.replaceState(null, '', u);
-  });
-  looks.atmospheres = atmospheres();
-  return looks;
+  }
+  return { current: DEFAULT_LOOK, atmospheres: atmospheres() };
 }

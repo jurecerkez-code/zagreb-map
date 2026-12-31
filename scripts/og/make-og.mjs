@@ -20,7 +20,7 @@ const errors = [];
 page.on('pageerror', e => errors.push(e.message));
 page.on('console', m => { if (pageProblem(m.type(), m.text())) errors.push(m.text()); });
 
-await page.goto(`http://127.0.0.1:${PORT}/?theme=arg`);
+await page.goto(`http://127.0.0.1:${PORT}/?real=0`);
 await page.locator('#loading').waitFor({ state: 'hidden', timeout: 120_000 });
 await page.waitForFunction(() => window.__dbg.stats().tiles === window.__dbg.stats().tilesTotal);
 await waitForTerrain(page, 'og');

@@ -245,7 +245,7 @@ h1 { margin: 0; font-size: clamp(34px, 4.4vw, 56px); font-weight: 800; letter-sp
 .switch[aria-pressed="true"] .toggle::after { background: var(--panel); transform: translateX(10px); }
 .switch[aria-disabled="true"] { opacity: .45; cursor: default; }
 .swatch.unknown .unknown-hint { grid-column: 2 / -1; color: var(--muted); font-size: 12px; line-height: 1.35; }
-.photo-hint, .plaques-hint, .boats-hint { display: block; margin: 2px 0 0 38px; color: var(--muted); font-size: 12px; line-height: 1.35; }
+.photo-hint, .plaques-hint, .boats-hint, .facts-hint { display: block; margin: 2px 0 0 38px; color: var(--muted); font-size: 12px; line-height: 1.35; }
 /* The hide-estimates row stands apart from "Year unknown": under a hairline, its track at the legend's left edge, under
    the period chips rather than under the "Show" track. On reads "the estimated years are hidden". */
 .est-row { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
@@ -577,19 +577,6 @@ h1 { margin: 0; font-size: clamp(34px, 4.4vw, 56px); font-weight: 800; letter-sp
 .look h3 { margin: 14px 2px 6px; font-size: 12px; font-weight: 600; color: var(--muted); }
 .look-close { display: none; width: 32px; height: 32px; margin: -6px -6px -6px 0; border: 0; border-radius: 50%;
   background: var(--bg); cursor: pointer; font-size: 18px; line-height: 1; place-items: center; }
-.look-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.look-card { position: relative; display: flex; flex-direction: column; gap: 8px; padding: 8px 8px 9px; border: 1px solid var(--line);
-  border-radius: 9px; background: var(--card-bg); color: var(--card-ink); font-family: var(--card-font), sans-serif;
-  text-align: left; cursor: pointer; }
-.look-card:hover { border-color: var(--muted); }
-.look-card[aria-pressed="true"] { border-color: transparent; box-shadow: 0 0 0 2px var(--accent); }
-.look-strip { display: flex; gap: 2px; height: 28px; padding: 4px; border-radius: 5px; background: var(--card-ground); }
-.look-strip i { flex: 1; border-radius: 1px; }
-.look-name { font-size: 14px; font-weight: 700; letter-spacing: -0.01em; line-height: 1.2; padding: 0 2px; }
-.look-check { display: none; position: absolute; top: -7px; right: -7px; width: 20px; height: 20px; }
-.look-check circle { fill: var(--accent); stroke: var(--panel); stroke-width: 2; }
-.look-check path { fill: none; stroke: var(--panel); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.look-card[aria-pressed="true"] .look-check { display: block; }
 .look-atmos { display: flex; flex-wrap: wrap; gap: 6px; }
 .look-atmos button { border: 1px solid var(--line); border-radius: 999px; background: none; padding: 5px 12px; font-size: 12px;
   font-weight: 600; cursor: pointer; }
@@ -627,10 +614,6 @@ h1 { margin: 0; font-size: clamp(34px, 4.4vw, 56px); font-weight: 800; letter-sp
   .look header { margin-bottom: 12px; }
   .look h2 { font-size: 15px; }
   .look-close { display: grid; }
-  .look-cards { gap: 10px; }
-  .look-card { padding: 10px 10px 11px; gap: 10px; }
-  .look-strip { height: 34px; }
-  .look-name { font-size: 15px; }
 }
 
 /* About: a reading page over the map. */

@@ -126,10 +126,9 @@ import { turnedAbout } from './names.js';
 // Nothing comes back: no convertSRGBToLinear, no manual conversions anywhere.
 THREE.ColorManagement.enabled = true;
 
-// Looks (web/themes.js), chosen in web/look.js: ?theme=lab|arg|kalk|blatimme|paper|foto, else the viewer's
-// last choice, else Foto under Lab chrome. THEME owns the scene; zagreb-lab.js owns the page's Lab/Paper chrome.
-// applyLook (see Looks below) re-applies a switch to everything drawn in the look's colours. The page's own colours
-// and font are set here already, before the city loads, so the loading line is drawn in the look.
+// The look (web/themes.js foto, web/look.js): one, the city as it is. THEME owns the scene; zagreb-lab.js owns the page's
+// chrome. The page's own colours and font are set here already, before the city loads, so the loading line is drawn in it;
+// applyLook (see Looks below) gives it to everything drawn in the look's colours.
 const looks = createLooks();
 // Noncritical city work waits for the reveal, with each idle job registered once.
 const afterReveal = makeStartupQueue({
@@ -229,8 +228,7 @@ const optional = what => e => console.warn(`${what} did not load; the map goes o
 // A failed start (a missing file, a dropped connection, bad JSON, no WebGL) shows loadFailed's message and stops
 // the module here, on a promise that never settles: everything below needs the config.
 const halt = (e, id) => { loadFailed(e, id); return new Promise(() => {}); };
-// The Look button works from the start, while the city loads and after a failed start: until the scene is up a
-// switch changes the page's own colours (applyPageLook); then applyLook (see Looks below) takes over.
+// The Look button works from the start, while the city loads and after a failed start.
 // The Hills slider sits in the Look panel; it appears once the city's terrain is known
 // (applyStaticText), and is disabled if the terrain does not load. Its value reads "Flat" or the factor, and its line
 // says what the map shows now (web/relief.js reliefValue, reliefNote). Read only once available (after the config).
@@ -258,7 +256,6 @@ const extraUi = { title: () => T('ui.explore.title'), items: () => !layerUi.read
   { id: 'quests-walks-on', label: T('ui.questsWalks'), on: questsWalksOn, set: setQuestsWalks }] };
 const switcher = mountSwitcher({ button: document.querySelector('.look-open'), panel: document.getElementById('look'), looks, t,
   relief: reliefUi, layers: layerUi, extras: extraUi });
-const pageLookOnly = looks.subscribe(applyPageLook);
 const current = await getJson('data/current.json', { cache: 'no-cache' }, needed).catch(halt);
 const { version } = current;
 // The streets and the houses brought into agreement (pipeline/s21_streets.py): the streets' own lines and widths, and which
@@ -1978,14 +1975,13 @@ function showProgress() {
   net.far = shareOf({ files: net.files.values(), houses: loaded / revealAt, layers: net.layers });
   curtain.show(net.far, LANG, weak ? null : T(net.far.got < net.far.all ? 'ui.loading.files' : 'ui.loading.build'));
 }
-const REAL_KEY = 'zagreb-real';
-// The map opens as the city is, unless the visitor last looked at it by year or the address asks for something that
-// only the coloured map shows. ?real=1 and ?real=0 say it outright.
-const COLOURED = ['layer', 'theme', 'photos', 'scene', 'hgtshow'];
+// The map opens as the city is, every time, unless the address asks for something that only the coloured map shows.
+// ?real=1 and ?real=0 say it outright. A browser told so opens by year (playwright.config.mjs); the page never writes that.
+const COLOURED = ['layer', 'photos', 'scene', 'hgtshow'];
 function opensReal() {
   if (QUERY.has('real')) return QUERY.get('real') !== '0';
   if (COLOURED.some(k => QUERY.has(k))) return false;
-  try { return localStorage.getItem(REAL_KEY) !== '0'; } catch { return true; }
+  try { return localStorage.getItem('zagreb-view') !== 'years'; } catch { return true; }
 }
 // What a visitor who comes nearer will want next: the churches in full, there before they are flown to.
 const nearAhead = () => { if (opensReal() && !navigator.connection?.saveData) ahead(['cathedral-near', 'marko-near', 'maria-near'].map(n => `models/${n}.bin.gz`)); };
@@ -5104,7 +5100,7 @@ function startRide(tram) {
   rideFrame.hidden = false;
   tramTip.hide();   // the sheet's own click hides it too; this covers a ride started any other way
   uniforms.uHover.value = -1; card.hidden = true;
-  if (!from.real) setReal(true, { remember: false });
+  if (!from.real) setReal(true);
   if (!lift) trams.ride(ride.trip)?.catch(() => {});
   hud.pace(lift?.kind === 'cabin' ? 1 : 0);
   sitAt((lift?.order ?? ORDER)[0]);
@@ -5146,7 +5142,7 @@ function endRide(gone = false) {
   rideFrame.classList.remove('blink');
   document.body.classList.remove('riding');
   pinCard(-1);
-  if (!real) setReal(false, { remember: false });
+  if (!real) setReal(false);
   camera.fov = fov;
   camera.up.set(0, 1, 0);
   camera.position.copy(pos);
@@ -5427,9 +5423,9 @@ function setLang(l) {
 document.querySelectorAll('.lang [data-lang]').forEach(b => b.onclick = () => setLang(b.dataset.lang));
 
 // ---------- Looks ----------
-// A switch (web/look.js; the Look button, web/switcher.js) re-applies the look to everything drawn in its colours:
+// Gives the look to everything drawn in its colours:
 // the page, sky and fog, land and water, the buildings' palette, the street names (redrawn in the look's font), the
-// legend, the timeline and an open card. Called at startup and on every switch; nothing reloads.
+// legend, the timeline and an open card. Called once, at startup.
 function applyLook(name) {
   invalidate(400);   // everything drawn in the look's colours re-inks; the new sky eases for a breath (#23)
   applyPageLook(name);
@@ -5656,7 +5652,7 @@ function boxOfBan() {
   }
   return banBox;
 }
-function setReal(on, { remember = true, now = false } = {}) {
+function setReal(on, { now = false } = {}) {
   realWant = on ? 1 : 0;
   if (on && !facadesAsked) {
     facadesAsked = true;
@@ -5678,7 +5674,6 @@ function setReal(on, { remember = true, now = false } = {}) {
   document.body.classList.toggle('real', realOn());
   document.querySelector('.modes [data-real]').setAttribute('aria-pressed', String(realOn()));
   document.querySelectorAll('.modes [data-mode]').forEach(b => b.setAttribute('aria-pressed', String(!realOn() && +b.dataset.mode === uniforms.uMode.value)));
-  if (remember) try { localStorage.setItem(REAL_KEY, realOn() ? '1' : '0'); } catch {}
   syncDaylight();
   invalidate(900);
 }
@@ -5851,9 +5846,6 @@ looks.atmospheres.subscribe(kind => {
   try { localStorage.setItem(WEATHER_KEY, kind); } catch {}
   history.replaceState(null, '', weatherHref(location.href, kind));
 });
-pageLookOnly(); // applyLook takes over, the page's own colours included
-looks.subscribe(applyLook);
-looks.subscribe(() => { if (realOn()) setReal(false); });   // a palette is picked to be seen
 
 applyStaticText();
 renderPanel();
@@ -6299,16 +6291,16 @@ function applyHover(x, y, gid) {
 
 // History scenes (web/scene-player.js): the Stories button and ?scene=<id>, both only with FEATURES.scenes. The year goes through the timeline's own
 // setHandle, the from-handle first to rest so the to-handle can reach the scene's year.
-setReal(opensReal(), { remember: false, now: true });
+setReal(opensReal(), { now: true });
 let storyReal = false;                 // the look a story gives back: it is told in the colours of the years
 const scenePlayer = mountScenePlayer({ THREE, scene: storyGroup, faint: setFaint, camera, controls, origin: config.origin, surfaceAt, calm,
   lang: () => LANG, setLang: FEATURES.lang ? setLang : null, stopFlight: () => { flight = null; }, opening,
   layers: list => { storyLayers = new Set(list); if (metroLayer) metroLayer.group.visible = metroShown();
     updateMetro(camera.position.distanceTo(controls.target)); },
   button: document.querySelector('.stories-open'), enabled: !!FEATURES.scenes,
-  year: { save: () => { storyReal = realOn(); if (storyReal) setReal(false, { remember: false }); return [uniforms.uYearFrom.value, uniforms.uYear.value]; },
+  year: { save: () => { storyReal = realOn(); if (storyReal) setReal(false); return [uniforms.uYearFrom.value, uniforms.uYear.value]; },
     set: y => { stopPlay(); setHandle('uYearFrom', FROM_REST); setHandle('uYear', y); },
-    restore: ([from, to]) => { stopPlay(); uniforms.uYearFrom.value = from; uniforms.uYear.value = to; drawHist(); if (storyReal) setReal(true, { remember: false }); } } });
+    restore: ([from, to]) => { stopPlay(); uniforms.uYearFrom.value = from; uniforms.uYear.value = to; drawHist(); if (storyReal) setReal(true); } } });
 
 window.__dbg = { get settled() { return settled; }, valuesOf, updateLods,
   filmAt(year) { if (reel) reel.seek(year); else { playT0 = playTime(year); playStart = performance.now(); } frameDue = -1; }, get reel() { return reel; }, askGrowth, get veg() { return veg; }, get facts() { return facts; }, pinFact, setFacts, setSun,

@@ -40,7 +40,7 @@ await page.addInitScript(() => {
 // The tram layer draws live vehicles whose positions differ between runs; the picture gate measures the renderer's
 // own light, so it asks for the same city with the trams switched off.
 // The City's photograph comes in tile by tile, whenever the network brings it: a gate that counts to the percent goes without.
-await page.goto(`${url}?theme=foto&sunmode=day&date=2026-06-21&month=6&veg=1&tram=0&quality=0&ortho=off`);
+await page.goto(`${url}?real=0&sunmode=day&date=2026-06-21&month=6&veg=1&tram=0&quality=0&ortho=off`);
 await page.waitForFunction(() => document.getElementById('loading')?.hidden, null, { timeout: 180000 });
 // The Foto colour pack is loaded after the reveal, and uFoto stays 0 until it lands. On a slow runner the first
 // screenshot used to catch the period-colour fallback and the next view the real texture, which read as a tone

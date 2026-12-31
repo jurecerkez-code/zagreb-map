@@ -3,7 +3,7 @@
 import { test, expect } from '@playwright/test';
 
 const open = async page => {
-  await page.addInitScript(() => localStorage.setItem('zagreb-real', '1'));
+  await page.addInitScript(() => localStorage.removeItem('zagreb-view'));
   await page.goto('/?film=60&weather=none&tram=0&lang=en');
   await expect(page.locator('#loading')).toBeHidden({ timeout: 180_000 });
   await page.locator('.grow-open').click();

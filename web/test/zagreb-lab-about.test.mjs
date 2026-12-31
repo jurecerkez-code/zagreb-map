@@ -36,7 +36,7 @@ test('About handles are escaped and Croatian helper text keeps its characters', 
   }
   const guide = ['title', 'map', 'timeline', 'legend', 'card'].map(id => translations.hr[`about.lab.${id}`]).join(' ');
   assert.match(guide, /[čćđšžČĆĐŠŽ]/);
-  assert.match(html, /kratke upute/);
+  assert.match(html, /Kratke upute/);
 });
 
 test('The Swedish completeness fixture contains every Lab manual and record key', () => {

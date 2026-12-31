@@ -31,8 +31,8 @@ addEventListener('error', e => {
     <p class="curtain-line"><span class="curtain-what">${hr ? 'Učitavam grad' : 'Loading the city'}</span><span class="curtain-far"></span></p></div>`;
   box.querySelector('.curtain-bar').setAttribute('aria-label', hr ? 'Učitavanje grada' : 'Loading the city');
   asked.delete('lang');
-  let plain = location.hash || [...asked].length;
-  try { plain ||= localStorage.getItem('zagreb-real') === '0'; } catch { /* no storage: the map opens as it is */ }
+  asked.delete('theme');   // an old link's palette, no longer a choice (web/look.js)
+  const plain = location.hash || [...asked].length;
   if (!plain) {
     const img = new Image();
     img.alt = '';

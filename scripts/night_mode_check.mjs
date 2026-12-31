@@ -17,7 +17,7 @@ page.on('console', m => {
 });
 
 try {
-  await page.goto(`${base}?theme=foto&sunmode=live&date=2026-06-21&sun=23:00&weather=none`);
+  await page.goto(`${base}?real=0&sunmode=live&date=2026-06-21&sun=23:00&weather=none`);
   await page.waitForFunction(() => document.getElementById('loading')?.hidden, null, { timeout: 180000 });
   await page.waitForFunction(() => {
     const s = window.__dbg?.stats();

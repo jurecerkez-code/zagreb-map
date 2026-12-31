@@ -1,24 +1,25 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createLooks, initialLook, LOOK_KEY, DEFAULT_LOOK } from '../look.js';
+import { createLooks, OLD_KEYS, DEFAULT_LOOK } from '../look.js';
 import { THEMES } from '../themes.js';
 
-// A page for the look manager: its URL, its history and its localStorage, all in memory.
-function page(href = 'https://husforhus.se/', stored) {
+// A page for the look: its URL, its history and its localStorage, all in memory.
+function page(href = 'https://husforhus.se/', stored = {}) {
   const location = new URL(href);
-  const history = { replaceState(_state, _title, url) { location.href = String(url); } };
-  const data = new Map(stored === undefined ? [] : [[LOOK_KEY, stored]]);
-  const storage = { getItem: k => data.get(k) ?? null, setItem: (k, v) => data.set(k, String(v)) };
+  const history = { calls: 0, replaceState(_state, _title, url) { this.calls++; location.href = String(url); } };
+  const data = new Map(Object.entries(stored));
+  const storage = { getItem: k => data.get(k) ?? null, setItem: (k, v) => data.set(k, String(v)), removeItem: k => data.delete(k) };
   return { location, history, storage, data };
 }
+const fail = () => { throw new Error('SecurityError'); };
 // localStorage throws in some private windows and with blocked site data.
-const broken = { getItem() { throw new Error('SecurityError'); }, setItem() { throw new Error('QuotaExceededError'); } };
+const broken = { getItem: fail, setItem: fail, removeItem: fail };
 
-test('the default map look stays Foto; the navy Lab map remains an explicit option', () => {
+test('there is one look, the city as it is', () => {
   assert.equal(DEFAULT_LOOK, 'foto');
   assert.ok(THEMES[DEFAULT_LOOK]);
-  assert.equal(THEMES.lab.name, 'Zagreb Lab');
+  assert.equal(createLooks(page()).current, 'foto');
 });
 
 // pipeline/city.py's PERIODS colours are the default look's, so the pipeline's stockholm.json and
@@ -31,82 +32,32 @@ test("city.py's PERIODS colours are the default look's period colours", () => {
   assert.deepEqual(colours, THEMES[DEFAULT_LOOK].periods);
 });
 
-test('the first look: ?theme= wins, then the remembered choice, then the default', () => {
-  assert.equal(initialLook('?theme=kalk', 'arg'), 'kalk');
-  assert.equal(initialLook('?debug=1&theme=blatimme', null), 'blatimme');
-  assert.equal(initialLook('', 'paper'), 'paper');
-  assert.equal(initialLook('?lang=sv', null), DEFAULT_LOOK);
-  assert.equal(initialLook('', null), DEFAULT_LOOK);
+test('a palette picked before, or in an old link, does not come back, and what it left behind is cleared', () => {
+  const p = page('https://husforhus.se/?debug=1&theme=lab&lang=hr', { 'hfh-look': 'kalk', 'zagreb-real': '0', 'hfh-lang': 'hr' });
+  assert.equal(createLooks(p).current, 'foto');
+  assert.equal(p.location.href, 'https://husforhus.se/?debug=1&lang=hr');   // the other parameters stay
+  assert.deepEqual([...p.data], [['hfh-lang', 'hr']]);
+  assert.deepEqual(OLD_KEYS, ['hfh-look', 'zagreb-real']);
 });
 
-test('unknown names fall back: a dropped look in the URL or in storage is ignored', () => {
-  assert.equal(initialLook('?theme=night', 'kalk'), 'kalk');
-  assert.equal(initialLook('?theme=__proto__', null), DEFAULT_LOOK);
-  assert.equal(initialLook('?theme=', 'nordic'), DEFAULT_LOOK);
-  assert.equal(initialLook('', 'toString'), DEFAULT_LOOK);
+test('an address without ?theme= is left as it is', () => {
+  const p = page('https://husforhus.se/?lang=hr#trg');
+  createLooks(p);
+  assert.equal(p.history.calls, 0);
 });
 
-test('the manager starts on the look the page asks for', () => {
-  assert.equal(createLooks(page('https://husforhus.se/?theme=kalk', 'paper')).current, 'kalk');
-  assert.equal(createLooks(page('https://husforhus.se/', 'paper')).current, 'paper');
-  assert.equal(createLooks(page()).current, DEFAULT_LOOK);
+test('storage that throws or is missing does not break the look', () => {
+  for (const storage of [broken, null]) assert.equal(createLooks({ ...page('https://husforhus.se/?theme=paper'), storage }).current, 'foto');
 });
 
-test('every look in web/themes.js, by its shown name; paper is "Classic"', () => {
-  const looks = createLooks(page());
-  assert.deepEqual(looks.items.map(l => [l.id, l.name]),
-    [['lab', 'Zagreb Lab'], ['arg', 'Patina'], ['kalk', 'Limewash'], ['blatimme', 'Blue hour'],
-      ['paper', 'Classic'], ['foto', 'Foto']]);
-});
-
-test('switching notifies subscribers, remembers the choice and puts it in the URL, keeping the other parameters', () => {
-  const p = page('https://husforhus.se/?debug=1&lang=sv');
-  const looks = createLooks(p);
-  const heard = [];
-  looks.subscribe((id, was) => heard.push([id, was]));
-  assert.equal(looks.set('blatimme'), true);
-  assert.equal(looks.current, 'blatimme');
-  assert.deepEqual(heard, [['blatimme', DEFAULT_LOOK]]);
-  assert.equal(p.data.get(LOOK_KEY), 'blatimme');
-  assert.equal(p.location.href, 'https://husforhus.se/?debug=1&lang=sv&theme=blatimme');
-  looks.set('paper');
-  assert.equal(p.location.href, 'https://husforhus.se/?debug=1&lang=sv&theme=paper'); // replaced, not added twice
-  assert.deepEqual(heard, [['blatimme', DEFAULT_LOOK], ['paper', 'blatimme']]);
-});
-
-test('an unknown look or the current one changes nothing', () => {
-  const p = page('https://husforhus.se/?theme=kalk');
-  const looks = createLooks(p);
-  let heard = 0;
-  looks.subscribe(() => heard++);
-  assert.equal(looks.set('night'), false);
-  assert.equal(looks.set('kalk'), false);
-  assert.equal(looks.current, 'kalk');
-  assert.equal(heard, 0);
-  assert.equal(p.data.has(LOOK_KEY), false);
-});
-
-test('an unsubscribed listener hears nothing more', () => {
-  const looks = createLooks(page());
-  let heard = 0;
-  const off = looks.subscribe(() => heard++);
-  looks.set('kalk');
-  off();
-  looks.set('paper');
-  assert.equal(heard, 1);
-});
-
-test('storage that throws does not break the looks', () => {
-  const p = { ...page('https://husforhus.se/?theme=paper'), storage: broken };
-  const looks = createLooks(p);
-  assert.equal(looks.current, 'paper');
-  let heard = 0;
-  looks.subscribe(() => heard++);
-  assert.equal(looks.set('kalk'), true);
-  assert.equal(heard, 1);
-  assert.equal(p.location.href, 'https://husforhus.se/?theme=kalk');
-  assert.equal(createLooks({ ...page(), storage: broken }).current, DEFAULT_LOOK);
-  assert.equal(createLooks({ ...page(), storage: null }).current, DEFAULT_LOOK);
+// The page opens as the city is on every visit: nothing remembers the view by year (app.js opensReal, boot.js's picture).
+test('no part of the page remembers a palette or the view by year', () => {
+  for (const name of ['app.js', 'boot.js', 'switcher.js']) {
+    const source = readFileSync(new URL(`../${name}`, import.meta.url), 'utf8');
+    for (const key of OLD_KEYS) assert.ok(!source.includes(key), `${name}: ${key}`);
+    assert.ok(!source.includes('data-look='), name);
+    assert.ok(!/setItem\('zagreb-view'/.test(source), `${name}: only a test's browser is told to open by year`);
+  }
 });
 
 test('atmospheres: only "none" for now, and an effect is started and stopped as it is switched', () => {

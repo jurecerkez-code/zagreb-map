@@ -1,7 +1,7 @@
 // Judge the Foto look's variants at the home view, one screenshot each.
 //   node scripts/foto_variants.mjs <outDir> <url> [url ...]
-// Example: node scripts/foto_variants.mjs C:/tmp/fv "http://127.0.0.1:8642/?theme=arg" \
-//            "http://127.0.0.1:8642/?theme=foto" "http://127.0.0.1:8642/?theme=foto&fotoground=0"
+// Example: node scripts/foto_variants.mjs C:/tmp/fv "http://127.0.0.1:8642/" \
+//            "http://127.0.0.1:8642/?real=0" "http://127.0.0.1:8642/?real=0&fotoground=0"
 // Writes <n>.png per url plus state.json (uniforms, draw calls, console errors, failed requests).
 import { chromium } from '@playwright/test';
 import { writeFileSync } from 'node:fs';

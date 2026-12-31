@@ -469,11 +469,11 @@ test('Download saves husforhus-<date>.png: the map, not the sky alone, with the 
 });
 
 test('the stamp is measured in the look\'s own font, even one that arrives only after Download', async ({ page }) => {
-  // Blåtimme's Inter held back (a slow line): the page draws in the fallback meanwhile
+  // The page's Inter held back (a slow line): the page draws in the fallback meanwhile
   let release;
   const held = new Promise(r => { release = r; });
   await page.route('**/fonts/inter/**', async route => { await held; await route.continue(); });
-  await page.goto('/?theme=blatimme', { waitUntil: 'domcontentloaded' });
+  await page.goto('/', { waitUntil: 'domcontentloaded' });
   await settled(page);
   expect(await page.evaluate(() => document.fonts.check('700 17px "Inter"'))).toBe(false);
   await page.evaluate(() => { window.__capture = window.__dbg.postcard.capture({ filter: 'none' }); });
