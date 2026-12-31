@@ -2,6 +2,7 @@ name: CI
 
 on:
   push:
+    branches: [main]
   pull_request:
 
 permissions:
@@ -40,6 +41,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
+          cache: npm
 
       - name: Leak check
         run: |
@@ -72,6 +74,13 @@ jobs:
           npx --yes esbuild@0.27.0 web/app.js --bundle --format=esm --minify --splitting --outdir=web/dist --external:./vendor/*
           npx --yes esbuild@0.27.0 web/worker.js web/terrain-worker.js web/roads-worker.js web/ortho-worker.js --bundle --format=esm --minify --splitting --outdir=web/dist --external:./vendor/*
           node scripts/pages-dist.mjs
+
+      - name: Cache the Chromium binary
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: playwright-${{ runner.os }}-
 
       - name: Chromium for the boot smoke
         run: npx playwright install --with-deps chromium
