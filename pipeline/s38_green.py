@@ -19,7 +19,7 @@ Out, beside the data versions as the ropeway is:
   web/data/parks.bin.gz        as furniture.bin (s24_furniture.py), and for every line its colour and its height in 10 cm
   web/data/canopy.bin.gz       the crowns s27_squares.py read from the picture, less those that throw no shade: dry grass, a
                                field's furrows and the edge of a path are as green and as rough as leaves, but lie flat
-                               (and those of the register's own trees)
+                               (and those of the register's own trees), and less what crowns.py takes for a lawn
   web/data/outskirts.bin.gz    the same for the town past that square, fetched when somebody goes there
   web/data/clearings.bin.gz    'CLR1', how many (u32), and the cells of veg.json's mask, as steps (u32), that OpenStreetMap
                                calls a wood and a house stands in: the leaves do not close over it
@@ -47,6 +47,7 @@ from shapely.ops import substring
 
 from . import dense, s27_squares
 from .city import ORIGIN
+from .crowns import looks_at, taught, wanted
 from .s21_streets import DATA, OVERTURE, PHOTO, houses, local
 from .s24_furniture import BENCH, HEDGE, SEAT, TRAM_ROOM, by_place, columns, facing, longest_axis, ways_of
 from .s25_trees import LEAST, MOST, box_mean, crowns, leaves, picture
@@ -152,6 +153,30 @@ def radii(at: np.ndarray, room: np.ndarray) -> np.ndarray:
     return out
 
 
+def unholed(p, least: float = 0.3) -> list:
+    """A polygon as plain ones: cut in two through a hole's middle until none has one. A bed round a fountain is a ring."""
+    holes = [h for h in map(shapely.Polygon, p.interiors) if h.area > least]
+    if not holes:
+        return [shapely.Polygon(p.exterior)]
+    x0, z0, x1, z1 = p.bounds
+    c = max(holes, key=lambda h: h.area).centroid
+    halves = (shapely.box(x0, z0, c.x, z1), shapely.box(c.x, z0, x1, z1)) if x1 - x0 > z1 - z0 else (shapely.box(x0, z0, x1, c.y), shapely.box(x0, c.y, x1, z1))
+    return [r for half in halves for q in shapely.get_parts(shapely.intersection(p, half)) if q.geom_type == "Polygon" for r in unholed(q, least)]
+
+
+def plainer(p) -> list:
+    """A bed's outline with as few corners as it can do with and still be whole once it is written in steps of 5 cm: the two
+    sides of a narrow border round an island may not touch. Where they do whatever the corners, it falls into pieces."""
+    most = min(0.15, 0.06 * p.area ** 0.5, 0.35 * p.area / max(p.length, 0.1))
+    for tolerance in (most, most / 2, most / 4, 0.0):
+        q = p.simplify(tolerance)
+        if q.geom_type == "Polygon" and (q := shapely.transform(q, lambda c: np.round(c / 0.05) * 0.05)).is_valid:
+            break
+    else:
+        q = shapely.set_precision(p, 0.05)
+    return [shapely.geometry.polygon.orient(r) for r in shapely.get_parts(q) if r.geom_type == "Polygon" and r.area > 0.2]
+
+
 class Ground:
     """What stands and what runs in the way."""
 
@@ -185,13 +210,13 @@ class Ground:
         return not len(self.solid_tree.query(g, predicate="intersects")) and not len(self.road_tree.query(g, predicate="intersects")) \
             and not len(self.rail_tree.query(shapely.Point(p), predicate="dwithin", distance=TRAM_ROOM + r - 0.1))
 
-    def clear(self, shape):
+    def clear(self, shape, least: float = 0.3):
         """What of a shape lies neither under a house nor on a carriageway, its pieces as plain polygons without holes."""
         for tree, those in ((self.solid_tree, self.solid), (self.road_tree, self.roads)):
             near = tree.query(shape, predicate="intersects")
             if len(near):
                 shape = shape.difference(shapely.union_all(those[near]))
-        return [shapely.Polygon(p.exterior) for p in shapely.get_parts(shape) if p.geom_type == "Polygon"]
+        return [r for p in shapely.get_parts(shape) if p.geom_type == "Polygon" for r in unholed(p, least)]
 
 
 def packed(d: np.ndarray, dtype) -> bytes:
@@ -222,6 +247,20 @@ def lone(x: np.ndarray, z: np.ndarray, r: np.ndarray, stand: np.ndarray) -> np.n
     return ~flat & ~near
 
 
+def judged(at: np.ndarray, kinds: np.ndarray, classes: list, stand: np.ndarray, judge) -> np.ndarray:
+    """Which of the crowns look as the register's trees do; kinds: what the mask says of the cell each stands in."""
+    ok = judge(looks_at(at)) >= wanted(kinds, classes, cKDTree(stand).query(at)[0])
+    print(f"crowns: {(~ok).sum():,} of {len(at):,} look like a lawn or a field")
+    return ok
+
+
+def green_mask(city: Path) -> tuple[dict, np.ndarray, list]:
+    """The mask of the city's green, the class of each of its cells (0 none, else 1 + the class) and the classes' names."""
+    green = json.loads((city / "veg.json").read_text(encoding="utf-8"))["green"]
+    mask = green["mask"]
+    return mask, np.frombuffer(gzip.decompress((city / "veg_mask.bin.gz").read_bytes()), np.uint8).reshape(mask["h"], mask["w"]), green["classes"]
+
+
 def places(mask: dict, i0: int, j0: int, wide: np.ndarray, where: np.ndarray):
     """The crowns of a 'CNP1' grid: row, column, x, z, radius."""
     j, i = np.nonzero((wide > 0) & (wide < 255))
@@ -229,13 +268,13 @@ def places(mask: dict, i0: int, j0: int, wide: np.ndarray, where: np.ndarray):
     return j, i, *at, wide[j, i] / 10
 
 
-def canopy(folder: Path, city: Path, stand: np.ndarray) -> bytes:
-    mask = json.loads((city / "veg.json").read_text(encoding="utf-8"))["green"]["mask"]
+def canopy(folder: Path, city: Path, stand: np.ndarray, judge) -> bytes:
+    mask, kinds, classes = green_mask(city)
     raw = dense.read(folder / "canopy.bin.gz")
     i0, j0, w, h = struct.unpack_from("<4i", raw, 4)
     wide, where = (np.frombuffer(raw, "u1", w * h, 20 + k * w * h).reshape(h, w).copy() for k in (0, 1))
     j, i, *at = places(mask, i0, j0, wide, where)
-    gone = ~lone(*at, stand)
+    gone = ~(lone(*at, stand) & judged(np.c_[at[0], at[1]], kinds[j0 + j, i0 + i], classes, stand, judge))
     wide[j[gone], i[gone]] = where[j[gone], i[gone]] = 0
     return raw[:20] + wide.tobytes() + where.tobytes()
 
@@ -267,10 +306,9 @@ def _about(*about):
     _window.about = about
 
 
-def outskirts(folder: Path, city: Path, current: dict, stand: np.ndarray, open_: np.ndarray) -> bytes:
+def outskirts(folder: Path, city: Path, current: dict, stand: np.ndarray, open_: np.ndarray, judge) -> bytes:
     """The crowns past the square s27_squares.py read, wherever there is a picture: not in the woods, which stand as they stand."""
-    green = json.loads((city / "veg.json").read_text(encoding="utf-8"))["green"]
-    mask = green["mask"]
+    mask, kinds, classes = green_mask(city)
     sheets = np.array([[int(v) for v in f.stem.split("_")[2:]] for f in PHOTO.glob("1024_*.jpg")])
     side = 2 * WINDOW
     mids = sorted({(int((x * 1024 + dx) // side) * side + WINDOW, int((z * 1024 + dz) // side) * side + WINDOW) for x, z in sheets for dx in (0, 1023) for dz in (0, 1023)})
@@ -282,15 +320,14 @@ def outskirts(folder: Path, city: Path, current: dict, stand: np.ndarray, open_:
             a, b = a[:h - j0, :w - i0], b[:h - j0, :w - i0]
             at = np.s_[j0:j0 + a.shape[0], i0:i0 + a.shape[1]]
             wide[at], where[at] = np.where(a < 255, a, wide[at]), np.where(a < 255, b, where[at])
-    kinds = np.frombuffer(gzip.decompress((city / "veg_mask.bin.gz").read_bytes()), np.uint8).reshape(h, w)
     k0, k1 = (int(np.ceil((-s27_squares.REACH - mask[v]) / mask["cell"])) for v in ("x0", "z0"))
     n = 2 * s27_squares.REACH // int(mask["cell"])
     wide[k1:k1 + n, k0:k0 + n] = 255                                             # the other file's
-    woods = np.isin(kinds, [k + 1 for k, c in enumerate(green["classes"]) if c in ("forest", "wood")])
+    woods = np.isin(kinds, [k + 1 for k, c in enumerate(classes) if c in ("forest", "wood")])
     woods.reshape(-1)[open_] = False
     wide[woods] = 255
     j, i, *at = places(mask, 0, 0, wide, where)
-    gone = ~lone(*at, stand)
+    gone = ~(lone(*at, stand) & judged(np.c_[at[0], at[1]], kinds[j, i], classes, stand, judge))
     wide[j[gone], i[gone]] = 0
     where[(wide == 0) | (wide == 255)] = 0
     rows, cols = np.flatnonzero((wide < 255).any(1)), np.flatnonzero((wide < 255).any(0))
@@ -438,10 +475,8 @@ def parks(ground: Ground, old_hedges: np.ndarray) -> bytes:
             high = 0 if kind == FLOOR else 0.45 if kind == FLOWERS else next((h for w, h in HIGH.items() if w in word), 0.8)
             if name == "Cvjetnjak":                               # what comes back every year is green first; then roses, and what is planted anew every season
                 tone, high = ((98, 116, 72), 0.5) if kind == SHRUBS else ((166, 40, 54) if a["opis_tipa"] == "ružičnjak" else SEASON[int(a["id_cvjetnjak"]) % len(SEASON)], 0.35)
-            for p in ground.clear(g):
-                p = p.simplify(min(0.15, 0.06 * p.area ** 0.5))
-                if p.geom_type == "Polygon" and p.area > 0.2 and p.is_valid:
-                    runs.append((np.asarray(shapely.geometry.polygon.orient(p).exterior.coords)[:-1], kind, tone, high))
+            for p in ground.clear(g, 3.0 if kind == FLOOR else 0.3):
+                runs += [(np.asarray(q.exterior.coords)[:-1], kind, tone, high) for q in plainer(p)]
     # The white rails the City's photograph shows: outside the sand they train on, and outside the grass they gallop on.
     rings = racecourse()
     for name in ("trening staza", "galopska staza"):
@@ -473,6 +508,7 @@ def hedges_of(path: Path) -> np.ndarray:
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--fetch", action="store_true", help="read the City's layers anew")
+    ap.add_argument("--only", nargs="*", default=(), help="write these files alone: parks canopy ...")
     args = ap.parse_args(argv)
     if args.fetch:
         RAW.mkdir(parents=True, exist_ok=True)
@@ -486,10 +522,14 @@ def main(argv=None):
     doc = json.loads((folder / "streets.json").read_text(encoding="utf-8"))
     ground = Ground(folder, city, doc)
     grown, stand = trees(ground, city, doc["trees"])
+    n = len(stand)
+    judge = taught(stand, np.frombuffer(grown, "u1", n, 12 + 8 * n) / 10, np.frombuffer(dense.read(city / "veg_trees.bin"), "<f4").reshape(-1, 3)[:, [0, 2]].astype(float))
     open_ = clearings(ground, city)
     print(f"clearings: {len(open_):,} cells of the woods with a house in them")
-    for name, make in (("city_trees.bin.gz", lambda: parted(grown)[0]), ("city_trees_far.bin.gz", lambda: parted(grown)[1]), ("clearings.bin.gz", lambda: b"CLR1" + struct.pack("<I", len(open_)) + packed(np.diff(open_, prepend=0), "<u4")), ("sands.bin.gz", sands), ("canopy.bin.gz", lambda: canopy(folder, city, stand)),
-                       ("outskirts.bin.gz", lambda: outskirts(folder, city, current, stand, open_)), ("parks.bin.gz", lambda: parks(ground, hedges_of(folder / "furniture.bin.gz")))):
+    for name, make in (("city_trees.bin.gz", lambda: parted(grown)[0]), ("city_trees_far.bin.gz", lambda: parted(grown)[1]), ("clearings.bin.gz", lambda: b"CLR1" + struct.pack("<I", len(open_)) + packed(np.diff(open_, prepend=0), "<u4")), ("sands.bin.gz", sands), ("canopy.bin.gz", lambda: canopy(folder, city, stand, judge)),
+                       ("outskirts.bin.gz", lambda: outskirts(folder, city, current, stand, open_, judge)), ("parks.bin.gz", lambda: parks(ground, hedges_of(folder / "furniture.bin.gz")))):
+        if args.only and name.split(".")[0] not in args.only:
+            continue
         buf = make()
         (DATA / name).write_bytes(gzip.compress(buf, 9, mtime=0))
         print(f"{name}: {(DATA / name).stat().st_size:,} bytes")

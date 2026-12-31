@@ -75,3 +75,23 @@ def test_the_two_files_of_crowns_do_not_overlap():
         assert raw[:4] == b"CNP1" and len(raw) == 20 + 2 * w * h
         seen[j0:j0 + h, i0:i0 + w] += np.frombuffer(raw, "u1", w * h, 20).reshape(h, w) < 255
     assert seen.max() == 1 and seen.sum() > 600_000
+
+
+def test_a_bed_round_a_fountain_stays_a_ring():
+    ring = shapely.Point(0, 0).buffer(6.7) - shapely.Point(0, 0).buffer(3.6) - shapely.Point(5.2, 0).buffer(0.2)
+    parts = green.unholed(ring)
+    assert all(not p.interiors for p in parts) and len(parts) == 2, "the shaft of a lamp is no hole"
+    assert abs(sum(p.area for p in parts) - ring.area) < 0.2
+    assert not any(p.buffer(-0.01).contains(shapely.Point(0, 0)) for p in parts)
+
+
+def test_the_two_sides_of_a_narrow_border_do_not_touch():
+    ring = shapely.Point(-998.95, -61).buffer(6.84) - shapely.Point(-998.95, -61).buffer(6.6)
+    parts = [q for p in green.unholed(ring) for q in green.plainer(p)]
+    assert len(parts) == 2 and all(p.is_valid for p in parts)
+    assert abs(sum(p.area for p in parts) / ring.area - 1) < 0.15
+    lawn, = green.plainer(shapely.Point(0, 0).buffer(9, quad_segs=32))
+    assert len(lawn.exterior.coords) < 40, "a wide one is written with few corners"
+    waist = green.plainer(shapely.Polygon([(0, 0), (4, 0), (4, 2), (2.01, 1.01), (0, 2), (0, 1.3), (1.99, 1.0)]))
+    assert waist and all(p.is_valid for p in waist), "a waist of a centimetre"
+    assert green.plainer(shapely.box(0, 0, 0.3, 0.3)) == []

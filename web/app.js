@@ -27,6 +27,7 @@ import { makePosts } from './posts.js';
 import { makeSigns } from './signs.js';
 import { makeTrg, onSquare, BAN, WELL, PIT_GLSL } from './trg.js';
 import { makeParks, boxesUnder, FOUNTAINS } from './parks.js';
+import { makeFountains, plainOf } from './fountains.js';
 import { makeStatues, PLOTS, benchesRight } from './statues.js';
 import { makeLandmarks, boxesFor } from './landmarks.js';
 import { makeStadium, boxesOf as boxesOfStadium, inside, BOWL } from './stadium.js';
@@ -2510,9 +2511,11 @@ function stepClipmap() {
 function rimPools(polys, m, geometryOf) {
   // Zrinjevac's have kerbs of their own in the real look (web/parks.js): theirs here are a mesh apart.
   const modelled = (x, z) => FOUNTAINS.some(f => Math.hypot(x - f.x, z - f.z) < 3), at = (x, z) => ground.surfaceAt(x, z, 1, uCutK.value);
-  for (const own of [false, true]) rimSome(poolKerbs(polys, m.levels, { ground: at, skip: (x, z) => modelled(x, z) !== own || Math.hypot(x - COLUMN.x, z - COLUMN.z) < COLUMN.r }), own, geometryOf);
+  // So do the others of web/fountains.js; theirs lie as level with the paving as they do there.
+  const whose = (x, z) => (modelled(x, z) ? 'parks' : plainOf(x, z) ? 'fountains' : 'all');
+  for (const own of ['all', 'parks', 'fountains']) rimSome(poolKerbs(polys, m.levels, { ground: at, like: plainOf, skip: (x, z) => whose(x, z) !== own || Math.hypot(x - COLUMN.x, z - COLUMN.z) < COLUMN.r }), own, geometryOf);
 }
-let plainKerbs = null;      // hidden while web/parks.js draws the three
+const plainKerbs = {};      // hidden while web/parks.js and web/fountains.js draw theirs
 function rimSome(rim, own, geometryOf) {
   if (!rim.pools) return;
   const water = waterLevels.geometry, at = water.attributes.position, level = water.attributes.aLevel;
@@ -2523,7 +2526,7 @@ function rimSome(rim, own, geometryOf) {
   kerbs.geometry.boundingBox = water.boundingBox;
   kerbs.geometry.boundingSphere = water.boundingSphere;
   waterLevels.add(kerbs);   // drawn, and hidden in the pick pass, with their water
-  if (own) plainKerbs = kerbs;
+  plainKerbs[own] = kerbs;
 }
 async function loadTerrain(base) {
   performance.mark('terrain-start');
@@ -5488,7 +5491,7 @@ scene.add(sky.mesh);
 // ---------- The real look (web/real.js) ----------
 // Plaster, stone and glass under the light over Zagreb now, or the colours of the periods: uReal dissolves between the
 // two. The facades' atlas (200 KB) is fetched the first time it is asked for.
-let realWant = 0, facadesAsked = false, marko = null, dolac = null, cafes = null, trg = null, parks = null, statues = null, statuesAsked = false, landmarks = null, banBox = -1, cathedral = null, column = null, churchBox = -1;
+let realWant = 0, facadesAsked = false, marko = null, dolac = null, cafes = null, trg = null, parks = null, fountains = null, statues = null, statuesAsked = false, landmarks = null, banBox = -1, cathedral = null, column = null, churchBox = -1;
 const realOn = () => realWant === 1;
 // Ban Jelačić Square's own models (web/trg.js) in place of the city model's box and the small figures. Only the piece of
 // ground with the spring in it gets the shader that opens: a discard would cost the rest its early depth test.
@@ -5564,6 +5567,11 @@ async function loadParks() {
   monuments?.cede(parks.stands);
   arrive(300);
 }
+// The other fountains of the City's list (web/fountains.js): their stone and water are the parks', and so is their shader.
+function loadFountains() {
+  fountains = makeFountains({ THREE, uniforms, surfaceAt, ready: mesh => mesh.layers.enable(SOLID_LAYER) });
+  scene.add(fountains.group);
+}
 // The main station and the Hotel Esplanade (web/landmarks.js).
 function loadLandmarks() {
   landmarks = makeLandmarks({ THREE, uniforms, surfaceAt, invalidate: () => arrive(300),
@@ -5630,7 +5638,7 @@ function setReal(on, { remember = true, now = false } = {}) {
       dolac = makeDolac({ THREE, uniforms }); compiled(dolac.mesh, 'both').then(() => { scene.add(dolac.mesh); arrive(300); });
       if (STREETS) { cafes = makeCafes({ THREE, uniforms, surfaceAt, tables: cafeTables }); compiled(cafes.mesh, 'both').then(() => { scene.add(cafes.mesh); arrive(300); }); }
     }).catch(optional('The looks')),
-    loadTrg().catch(optional('The square')), loadCathedral().catch(optional('The cathedral')), loadMarko().catch(optional('St Mark’s')), loadColumn().catch(optional('The column')), loadParks().catch(optional('The parks')), loadLandmarks(), loadStadium(), loadSport().catch(optional('The pitches'))]));
+    loadTrg().catch(optional('The square')), loadCathedral().catch(optional('The cathedral')), loadMarko().catch(optional('St Mark’s')), loadColumn().catch(optional('The column')), loadParks().catch(optional('The parks')), loadFountains(), loadLandmarks(), loadStadium(), loadSport().catch(optional('The pitches'))]));
   }
   wantStatues();
   if (now || calm.matches) uniforms.uReal.value = realWant;
@@ -6070,7 +6078,9 @@ function drawScene() {
   trg?.step(camera, boxOfBan());
   parks?.step(camera, boxesOfParks());
   statues?.step(camera, monumentsOn);
-  if (plainKerbs) plainKerbs.visible = !(parks?.on && uniforms.uYear.value >= FOUNTAINS[0].from);
+  fountains?.step(camera);
+  if (plainKerbs.parks) plainKerbs.parks.visible = !(parks?.on && uniforms.uYear.value >= FOUNTAINS[0].from);
+  if (plainKerbs.fountains) plainKerbs.fountains.visible = !fountains?.on;
   landmarks?.step(camera, boxesOfLandmarks());
   stadium?.step(camera, stadiumBoxes ??= known ? boxesOfStadium(known, config.stats.buildings, config.attrStride) : null, !quality.lite);
   sport?.step(camera);

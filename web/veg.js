@@ -376,11 +376,20 @@ export async function makeVeg({ THREE, renderer = null, base, scene, uniforms, o
   let phases = new Float32Array(0);          // #33: each tree's own phase for the wind, so a row does not lean as one card
   const drawn = [], mapped = [];             // the blocks of trees, and the places of what stands on the City's word alone: seat() puts those on the ground
   const longer = (was, n) => { const now = new Float32Array(was.length + n); now.set(was); return now; };
+  const parts = () => [['iOffset', offsets, 3], ['iScale', scales, 1], ['iColor', colors, 3], ['iPhase', phases, 1]];
+  // A block's own numbers: a window into those of all the trees, or a copy once its trees came in two files.
+  function share(all, size, runs) {
+    if (runs.length === 1) return all.subarray(runs[0][0] * size, (runs[0][0] + runs[0][1]) * size);
+    const out = new Float32Array(size * runs.reduce((s, r) => s + r[1], 0));
+    let at = 0;
+    for (const [from, count] of runs) { out.set(all.subarray(from * size, (from + count) * size), at); at += count * size; }
+    return out;
+  }
   // Block by block, so that only the blocks on the screen are drawn. at: x, y, z a tree; those from `own` on are the City's.
   function plant({ trees: at, scales: sizes, forms, own = Infinity }) {
     const n = at.length / 3, first = offsets.length / 3;
     offsets = longer(offsets, 3 * n); scales = longer(scales, n); colors = longer(colors, 3 * n); phases = longer(phases, n);
-    for (const { geometry: geo } of drawn) for (const [name, all, size] of [['iOffset', offsets, 3], ['iScale', scales, 1], ['iColor', colors, 3], ['iPhase', phases, 1]]) geo.attributes[name].array = all.subarray(geo.userData.from * size, (geo.userData.from + geo.instanceCount) * size);
+    for (const { geometry: geo } of drawn) if (geo.userData.runs.length === 1) for (const [name, all, size] of parts()) geo.attributes[name].array = share(all, size, geo.userData.runs);
     const blockOf = i => Math.floor((at[i * 3] + 65536) / BLOCK) * 4096 + Math.floor((at[i * 3 + 2] + 65536) / BLOCK);
     const order = Uint32Array.from({ length: n }, (_, i) => i), blocks = Float64Array.from(order, blockOf);
     order.sort((a, b) => blocks[a] - blocks[b] || a - b);
@@ -399,20 +408,29 @@ export async function makeVeg({ THREE, renderer = null, base, scene, uniforms, o
     const fresh = [];
     for (let a = 0; a < n;) {
       let b = a;
-      const box = new THREE.Box3(), p = new THREE.Vector3(), from = first + a;
-      for (; b < n && blocks[order[b]] === blocks[order[a]]; b++) box.expandByPoint(p.fromArray(offsets, (first + b) * 3));
+      const key = blocks[order[a]], old = drawn.find(q => q.geometry.userData.key === key), box = new THREE.Box3(), p = new THREE.Vector3();
+      while (b < n && blocks[order[b]] === key) b++;
+      const runs = [...(old?.geometry.userData.runs ?? []), [first + a, b - a]];
+      for (const [from, count] of runs) for (let j = from; j < from + count; j++) box.expandByPoint(p.fromArray(offsets, j * 3));
       const geo = new THREE.InstancedBufferGeometry();
       geo.index = plane.index;
       geo.setAttribute('position', plane.getAttribute('position'));
       geo.setAttribute('uv', plane.getAttribute('uv'));
-      for (const [name, all, size] of [['iOffset', offsets, 3], ['iScale', scales, 1], ['iColor', colors, 3], ['iPhase', phases, 1]]) geo.setAttribute(name, new THREE.InstancedBufferAttribute(all.subarray(from * size, (first + b) * size), size));
-      geo.instanceCount = b - a;
+      for (const [name, all, size] of parts()) geo.setAttribute(name, new THREE.InstancedBufferAttribute(share(all, size, runs), size));
+      geo.instanceCount = runs.reduce((s, r) => s + r[1], 0);
       geo.boundingSphere = box.expandByScalar(24).getBoundingSphere(new THREE.Sphere());
-      geo.userData.from = from;
-      const quads = new THREE.Mesh(geo, treeMat);
-      quads.name = 'trees';
-      quads.layers.enable(STILL_LAYER);     // it casts a shadow (web/real.js)
-      fresh.push(quads);
+      geo.userData = { key, runs };
+      if (old) {                              // still one block, one call; the card itself is everybody's and stays
+        const was = old.geometry;
+        was.index = null; was.deleteAttribute('position'); was.deleteAttribute('uv');
+        old.geometry = geo; was.dispose();
+      }
+      else {
+        const quads = new THREE.Mesh(geo, treeMat);
+        quads.name = 'trees';
+        quads.layers.enable(STILL_LAYER);     // it casts a shadow (web/real.js)
+        fresh.push(quads);
+      }
       a = b;
     }
     drawn.push(...fresh);
@@ -424,8 +442,10 @@ export async function makeVeg({ THREE, renderer = null, base, scene, uniforms, o
     if (!mapped.length || !surfaceAt) return;
     for (const { geometry: geo } of drawn) {
       const box = new THREE.Box3(), p = new THREE.Vector3();
-      for (let j = geo.userData.from, k = 0; k < geo.instanceCount; j++, k++) {
-        if (mapped[j]) offsets[j * 3 + 1] = surfaceAt(offsets[j * 3], offsets[j * 3 + 2]);
+      const place = geo.attributes.iOffset.array;
+      let k = 0;
+      for (const [from, count] of geo.userData.runs) for (let j = from; j < from + count; j++, k++) {
+        if (mapped[j]) place[k * 3 + 1] = offsets[j * 3 + 1] = surfaceAt(offsets[j * 3], offsets[j * 3 + 2]);
         box.expandByPoint(p.fromArray(offsets, j * 3));
       }
       geo.attributes.iOffset.needsUpdate = true;

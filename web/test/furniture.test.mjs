@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import zlib from 'node:zlib';
-import { parseFurniture, nearestOf, alongLine, insetRing, levelled, kioskInto, kioskSize, KIND, RAISED } from '../furniture.js';
+import { parseFurniture, nearestOf, alongLine, insetRing, levelled, covers, ringArea, kioskInto, kioskSize, KIND, RAISED } from '../furniture.js';
 import { decodeRoads2 } from '../compact-data.js';
 
 const read = f => { const u = fs.readFileSync(new URL(f, import.meta.url)), b = f.endsWith('.gz') ? zlib.gunzipSync(u) : u; return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); };
@@ -90,4 +90,12 @@ test('a platform follows the street’s slope and leaves out its bumps', () => {
     assert.ok(Math.abs(rough(x, z) - slope(x, z)) < 0.05);
   }
   assert.ok(RAISED > 0.1 && RAISED < 0.3);
+});
+
+test('a sheet that closes over an island is told from one that fills its bed', () => {
+  const square = [0, 0, 4, 0, 4, 4, 0, 4], horseshoe = [0, 0, 6, 0, 6, 6, 5, 6, 5, 1, 1, 1, 1, 6, 0, 6];
+  assert.equal(ringArea(square), 16);
+  assert.ok(covers(square, [[0, 1, 2], [0, 2, 3]]));
+  assert.ok(!covers(horseshoe, [[0, 1, 2], [0, 2, 7]]), 'the whole square, its courtyard included');
+  assert.ok(covers(horseshoe, [[0, 1, 4], [0, 4, 5], [1, 2, 3], [1, 3, 4], [0, 5, 6], [0, 6, 7]]));
 });

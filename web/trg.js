@@ -70,11 +70,19 @@ const VERT = /* glsl */`
   in float aKind;
   out vec3 vN, vW, vL;
   out float vSky;
-  flat out float vKind;
+  flat out float vKind, vShow;
   void main() {
-    vKind = aKind; vSky = aDir.w; vL = position;
+    vKind = aKind; vSky = aDir.w; vL = position; vShow = 0.0;
     vec3 p = position;
-    if (aKind > 4.5 && aKind < 5.5) {                                       // the jet shakes, more the higher it is thrown
+    if (aKind > 27.5 && aKind < 29.5) {                                      // web/fountains.js: a basin's still dark water (28), and jets that rise and sink (29)
+      vKind = aKind > 28.5 ? 5.0 : 3.0; vShow = 1.0; vSky = 1.0;
+      if (aKind > 28.5) {
+        vShow += aDir.w;
+        float beat = 0.5 + 0.5 * sin(uNow * 0.55 - aDir.w * 12.566), all = 0.72 + 0.28 * sin(uNow * 0.17);
+        if (p.y > 0.0) p.y *= (0.30 + 0.70 * beat * beat * (3.0 - 2.0 * beat)) * all;
+        p.xz += 0.010 * sin(vec2(uNow * 15.0 + p.y * 9.0, uNow * 13.0 + p.y * 7.0));
+      }
+    } else if (aKind > 4.5 && aKind < 5.5) {                                       // the jet shakes, more the higher it is thrown
       float up = max(0.0, p.y + ${(DEEP - 0.265).toFixed(3)});
       if (length(p.xz) < 0.5 && p.y < 0.05) {                                 // the spring of Manduševac, down in its pit
         p.xz *= 1.0 + 0.22 * sin(uNow * 13.0 + up * 21.0 + atan(p.z, p.x) * 3.0);
@@ -95,7 +103,7 @@ const FRAG = /* glsl */`
   ${REAL_GLSL}
   in vec3 vN, vW, vL;
   in float vSky;
-  flat in float vKind;
+  flat in float vKind, vShow;
   ${PIT_GLSL}
   out vec4 o;
   float h2(vec2 p) { vec3 q = fract(p.xyx * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
@@ -115,7 +123,8 @@ const FRAG = /* glsl */`
     } else if (vKind > 19.5) {
       // What the statues (blender/statues.py) are cut from besides bronze: pale stone, polished black, aluminium, red paint, rust, a hedge, pink stone.
       float stain = n2(vec2((vL.x + vL.z) * 2.6, vL.y * 0.7)) * 0.6 + n2(vec2((vL.x - vL.z) * 11.0, vL.y * 3.0)) * 0.4;
-      if (vKind < 20.5) { c = vec3(0.520, 0.490, 0.430) * (0.74 + 0.36 * stain) * mix(1.0, 0.94 + 0.12 * h2(floor((vL.xy + vL.zz * 1.7) * 90.0)), near); gloss = 0.02; }
+      if (vKind > 26.5) c = mix(vec3(0.022, 0.040, 0.012), vec3(0.075, 0.120, 0.034), h2(floor(vW.xz * 19.0)) * 0.5 + 0.5 * n2(vW.xz * 4.0));     // ivy round a basin
+      else if (vKind < 20.5) { c = vec3(0.520, 0.490, 0.430) * (0.74 + 0.36 * stain) * mix(1.0, 0.94 + 0.12 * h2(floor((vL.xy + vL.zz * 1.7) * 90.0)), near); gloss = 0.02; }
       else if (vKind < 21.5) { c = vec3(0.020, 0.020, 0.022) * (0.8 + 0.4 * stain); gloss = 0.16; tight = 240.0; }
       else if (vKind < 22.5) { c = vec3(0.235, 0.238, 0.242) * (0.70 + 0.45 * stain); gloss = 0.22; tight = 22.0; metal = 1.0; }
       else if (vKind < 23.5) { c = vec3(0.480, 0.022, 0.018) * (0.88 + 0.16 * stain); gloss = 0.10; tight = 60.0; }
@@ -201,7 +210,7 @@ const FRAG = /* glsl */`
       gloss = 0.03 + 0.10 * max(splash, uWet); tight = 60.0;
     } else if (vKind < 3.5) {
       // Shallow green water, its rings running out from the spring.
-      float r = length(vL.xz), t = uNow;
+      float r = vShow > 0.5 ? 40.0 : length(vL.xz), t = uNow;
       vec2 out2 = vL.xz / max(r, 0.05);
       float ring = cos(r * 17.0 - t * 6.5) * exp(-r * 0.75) * 0.13;
       vec2 chop = (vec2(n2(vL.xz * 6.0 + vec2(t * 0.9, -t * 0.7)), n2(vL.zx * 6.0 + vec2(-t * 0.8, t * 0.6))) - 0.5) * 0.10;
@@ -209,11 +218,14 @@ const FRAG = /* glsl */`
       float bright = pow(n2(vL.xz * 7.0 + vec2(t * 0.5, t * 0.3)) * n2(vL.zx * 9.0 - t * 0.4), 1.5);
       c = mix(vec3(0.135, 0.285, 0.250), vec3(0.260, 0.450, 0.400), bright + 0.5 * smoothstep(1.2, 0.35, r));
       c = mix(c, vec3(0.62, 0.70, 0.70), smoothstep(0.75, 0.3, r + 0.25 * n2(vL.xz * 9.0 - t)));
+      if (vShow > 0.5) c *= vec3(0.42, 0.25, 0.20);
       gloss = 1.0; tight = 220.0;
     } else if (vKind < 4.5) {
       c = vec3(0.022, 0.052, 0.042) * (0.8 + 0.4 * n2(vW.xy * 9.0)); gloss = 0.16; tight = 40.0;
     } else {
       c = vec3(0.80, 0.85, 0.86) * (0.72 + 0.4 * n2(vL.xy * 22.0 + vec2(uNow * 5.0, -uNow * 9.0))); gloss = 0.1; tight = 20.0;
+      // By night they are lit from below; the long ones before the library in colours that wander.
+      glow = uNight * (vShow > 0.5 ? 0.34 * (0.55 + 0.45 * cos(6.2832 * (vShow * 1.5 - uNow * 0.03 + vec3(0.0, 0.33, 0.67)))) : vec3(0.30, 0.28, 0.23));
     }
     // The maps of sun and sky know the ground as closed: in the pit they are asked at its edge, and whether the sun gets down
     // there is told by where its way out crosses the edge.

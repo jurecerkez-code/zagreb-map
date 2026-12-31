@@ -352,6 +352,9 @@ function hedgeInto(b, line, ground) {
   }
   for (const e of [at[0], at[at.length - 1]]) for (let j = 1; j + 2 < HEDGE.length; j++) b.quad([e.ring[0], e.ring[j], e.ring[j + 1], e.ring[j + 1]], [e.nz, 0, -e.nx], GREEN, 10);
 }
+export const ringArea = r => { let a = 0; for (let k = 0, n = r.length; k < n; k += 2) a += r[k] * r[(k + 3) % n] - r[(k + 2) % n] * r[k + 1]; return a / 2; };
+// Whether triangles fill the ring they were made of, no more and no less.
+export const covers = (r, tris) => Math.abs(tris.reduce((s, t) => s + Math.abs(ringArea(t.flatMap(i => [r[2 * i], r[2 * i + 1]]))), 0) - Math.abs(ringArea(r))) <= 0.03 * Math.abs(ringArea(r));
 // A bed of shrubs or flowers: its edge, a shoulder and a top, as high as its species grows; and a playground's floor, a hand's
 // breadth of kerb round a sheet of one colour. ring: against the clock seen from above, as the register's are packed.
 function bedInto(b, ring, ground, triangulate, kind, tone, high) {
@@ -360,7 +363,12 @@ function bedInto(b, ring, ground, triangulate, kind, tone, high) {
   for (let k = 0; k < n; k++) { const q = (k + 1) % n; area += ring[2 * k] * ring[2 * q + 1] - ring[2 * q] * ring[2 * k + 1]; round += Math.hypot(ring[2 * q] - ring[2 * k], ring[2 * q + 1] - ring[2 * k + 1]); }
   const deep = Math.abs(area) / Math.max(round, 0.1), what = flat ? 9 : kind === LINE.flowers ? 18 : 17, H = flat ? 0.07 : high;           // half the area by the edge: how far in the middle is
   const rows = flat ? [[0, -0.25], [0, H], [Math.min(0.06, 0.2 * deep), H]] : [[Math.min(0.05, 0.1 * deep), -0.2], [0, 0.45 * H], [Math.min(0.12, 0.25 * deep), 0.85 * H], [Math.min(0.35, 0.6 * deep), H]];
-  const rings = rows.map(([d]) => (d ? insetRing(ring, d) : ring)), g = Array.from({ length: n }, (_, k) => ground(ring[2 * k], ring[2 * k + 1])), low = flat ? levelled(ring, ground) : null;
+  const rings = rows.map(([d]) => (d ? insetRing(ring, d) : ring)), top = rows.length - 1;
+  // A border half a metre wide round an island may cross itself on the way inwards, and its triangles would close over the
+  // island: such a one keeps upright sides.
+  let tris = triangulate(rings[top]);
+  if (!covers(rings[top], tris) || Math.abs(ringArea(rings[top])) > Math.abs(area / 2)) { rings.fill(ring); tris = triangulate(ring); if (!covers(ring, tris)) tris = []; }
+  const g = Array.from({ length: n }, (_, k) => ground(ring[2 * k], ring[2 * k + 1])), low = flat ? levelled(ring, ground) : null;
   const P = (j, k) => [rings[j][2 * k], (low ? low(rings[j][2 * k], rings[j][2 * k + 1]) : g[k]) + rows[j][1], rings[j][2 * k + 1]];
   for (let k = 0; k < n; k++) {
     const [p, q] = area > 0 ? [(k + 1) % n, k] : [k, (k + 1) % n], dx = ring[2 * q] - ring[2 * p], dz = ring[2 * q + 1] - ring[2 * p + 1], l = Math.hypot(dx, dz) || 1;
@@ -369,8 +377,7 @@ function bedInto(b, ring, ground, triangulate, kind, tone, high) {
       b.quad([P(j, p), P(j, q), P(j + 1, q), P(j + 1, p)], [-dz / l * s, Math.max(0, inwards / m), dx / l * s], tone, flat ? 8 : what);
     }
   }
-  const top = rows.length - 1;
-  for (const t of triangulate(rings[top])) {
+  for (const t of tris) {
     const v = t.map(k => P(top, k)), up = (v[1][2] - v[0][2]) * (v[2][0] - v[0][0]) - (v[1][0] - v[0][0]) * (v[2][2] - v[0][2]);
     for (const q of up > 0 ? v : [v[0], v[2], v[1]]) { b.pos.push(...q); b.nor.push(0, 1, 0); b.col.push(...tone); b.what.push(what); b.uv.push(0, 0); }
   }
