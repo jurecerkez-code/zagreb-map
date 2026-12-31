@@ -150,4 +150,4 @@ Self-hosted font files and their SIL Open Font Licence texts live under [`web/fo
 
 Use this fork's [issue tracker and pull requests](https://github.com/jurecerkez-code/zagreb-map/issues). Do not add a year by guessing it or present a period as an exact year. New records need a source, a licence and a working join to existing IDs. Run the validators and browser checks before proposing a merge.
 
-For performance, rendering, deployment, geometry and data limitations, see the issue plan in `docs/plan.md` and the active repository branches.
+For performance, rendering, deployment, geometry and data limitations, see the issue plan in `docs/plan.md` and the active repository branches. What comes next, in order, is in `docs/implementation-plan.md`.
