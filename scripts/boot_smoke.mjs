@@ -42,9 +42,14 @@ const opened = await page.waitForFunction(() => document.getElementById('loading
 report(opened, 'the loading bar goes and the map opens');
 // The map opens with the whole city in it, and where the processor draws, its first pictures take many seconds each: the
 // page's own code is 0.1 s of the 11 s after the opening, the rest is the software renderer (profiled 2026-12-31). The
-// checks below press buttons, so they start when those pictures are drawn, and a press may wait for one more.
+// checks below press buttons, so they start when four pictures in a row come quickly, and a press may wait for one more.
 page.setDefaultTimeout(120000);
-await page.evaluate(() => new Promise(done => { let n = 5; const on = () => (--n ? requestAnimationFrame(on) : done()); requestAnimationFrame(on); }));
+const calm = await page.evaluate(() => new Promise(done => {
+  const from = performance.now(); let last = from, short = 0;
+  const on = now => { short = now - last < 700 ? short + 1 : 0; last = now; if (short >= 4 || now - from > 150000) done(Math.round(now - from)); else requestAnimationFrame(on); };
+  requestAnimationFrame(on);
+}));
+console.log(`the first pictures took ${calm} ms`);
 
 // The compass (issue #22, 2026-11-05): a click walks on to the next of the four sides, and a drag of the
 // needle must be able to face anywhere. Both go through real pointer input; document-level capture lets the
@@ -53,7 +58,7 @@ await page.evaluate(() => new Promise(done => { let n = 5; const on = () => (--n
 // Issue #34 moves the compass into the Lab "More" sheet: open that real dock first, then measure.
 if (await page.locator('#lab-more-button').isVisible()) {
   await page.locator('#lab-more-button').click();
-  await page.locator('#lab-more').waitFor({ state: 'visible', timeout: 5000 });
+  await page.locator('#lab-more').waitFor({ state: 'visible', timeout: 60000 });
 }
 const bb = await (await page.$('.north-open'))?.boundingBox();
 if (!bb) { report(false, 'compass button present'); await browser.close(); process.exit(1); }
