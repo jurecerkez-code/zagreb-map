@@ -10,7 +10,7 @@ On a quarter of the city kept back from the learning, at 0.3: 98 of 100 of the r
 8 of 100 spots on a pitch."""
 from __future__ import annotations
 
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import shapely
@@ -52,7 +52,7 @@ def looks_at(at: np.ndarray) -> np.ndarray:
     out, sheet = np.full((len(at), 14), np.nan), np.floor(at / SHEET).astype(int)
     order = np.lexsort(sheet.T)
     runs = np.split(order, np.flatnonzero((np.diff(sheet[order], axis=0) != 0).any(1)) + 1)
-    with ProcessPoolExecutor(3) as pool:
+    with ThreadPoolExecutor(3) as pool:
         for own, got in zip(runs, pool.map(_sheet, [(tuple(sheet[own[0]].tolist()), at[own]) for own in runs]), strict=True):
             if got is not None:
                 out[own] = got
