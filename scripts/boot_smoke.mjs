@@ -40,6 +40,11 @@ report(Number.isFinite(count) && count > 100000, 'header counts the city', count
 // pressed before that.
 const opened = await page.waitForFunction(() => document.getElementById('loading')?.hidden, null, { timeout: 180000, polling: 200 }).then(() => true).catch(() => false);
 report(opened, 'the loading bar goes and the map opens');
+// The map opens with the whole city in it, and where the processor draws, its first pictures take many seconds each: the
+// page's own code is 0.1 s of the 11 s after the opening, the rest is the software renderer (profiled 2026-12-31). The
+// checks below press buttons, so they start when those pictures are drawn, and a press may wait for one more.
+page.setDefaultTimeout(120000);
+await page.evaluate(() => new Promise(done => { let n = 5; const on = () => (--n ? requestAnimationFrame(on) : done()); requestAnimationFrame(on); }));
 
 // The compass (issue #22, 2026-11-05): a click walks on to the next of the four sides, and a drag of the
 // needle must be able to face anywhere. Both go through real pointer input; document-level capture lets the
