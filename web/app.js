@@ -37,6 +37,7 @@ import { makeGuide, stand } from './guide.js';
 import { waiting, onYard } from './sljeme.js';
 import { makeWood, woodField } from './wood.js';
 import { makeAround } from './around.js';
+import { makeGraves } from './graves.js';
 import { makeCathedral, CATHEDRAL } from './cathedral.js';
 import { makeMarko, MARKO } from './marko.js';
 import { makeColumn, COLUMN } from './maria.js';
@@ -5583,7 +5584,7 @@ function loadLandmarks() {
   alsoFirst.push(landmarks.load().catch(optional('The station and the hotel')));
 }
 // The stadium Maksimir (web/stadium.js) and every pitch, court and track of the city (web/sport.js).
-let stadium = null, stadiumBoxes = null, sport = null, venues = null, around = null;
+let stadium = null, stadiumBoxes = null, sport = null, venues = null, around = null, graves = null;
 function loadStadium() {
   stadium = makeStadium({ THREE, uniforms, surfaceAt, invalidate: () => arrive(300),
     ready: async g => { g.traverse(m => m.layers.enable(SOLID_LAYER)); await compiled(g, 'both'); } });
@@ -5609,6 +5610,14 @@ async function loadAround() {
   await compiled(a.mesh, 'both');
   around = a;
   scene.add(a.mesh);
+  arrive(300);
+}
+// The cemeteries, each fetched when somebody comes near it (web/graves.js).
+async function loadGraves() {
+  const g = makeGraves({ THREE, uniforms, surfaceAt, small: phone.matches, invalidate: () => arrive(300) });
+  await compiled(g.mesh, 'both');
+  graves = g;
+  scene.add(g.mesh);
   arrive(300);
 }
 let landmarkBoxes = null;
@@ -5962,6 +5971,7 @@ function scheduleDeferredLayers() {
   afterReveal.add('tour', () => loadTour().catch(optional('The sightseeing walk')));
   afterReveal.add('trams', loadTrams);
   if (opensReal()) afterReveal.add('around', () => loadAround().catch(optional('The houses past the border')));
+  if (opensReal()) afterReveal.add('graves', () => loadGraves().catch(optional('The cemeteries')));
 }
 // ?at=x,z (engine local metres, +x east, -z north) and &dist=meters: open the map over a chosen place, e.g. a park.
 {
@@ -6089,6 +6099,7 @@ function drawScene() {
   sport?.step(camera);
   venues?.step(camera);
   around?.step(camera);
+  graves?.step(camera);
   cathedral?.step(camera, boxOfChurch(), clockTime(), !quality.lite);
   marko?.step(camera, known ? MARKO.gid : -1, clockTime(), !quality.lite);
   column?.step(camera, renderer.domElement.clientHeight / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))), !quality.lite);

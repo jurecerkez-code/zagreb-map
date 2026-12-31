@@ -118,7 +118,7 @@ test('app wires the reveal gate to the specified work and starts the service wor
   const src = fs.readFileSync(new URL('../app.js', import.meta.url), 'utf8');
   const plan = src.slice(src.indexOf('function scheduleDeferredLayers()'), src.indexOf('// ?at=x,z'));
   const names = [...plan.matchAll(/afterReveal\.add\('([^']+)'/g)].map(m => m[1]);
-  assert.deepEqual(names, ['restPacks', 'restStreets', 'terrain', 'openingFacts', 'roads', 'foto', 'trees', 'ortho', 'restTrees', 'monuments', 'facts', 'lifts', 'tour', 'trams', 'around']);
+  assert.deepEqual(names, ['restPacks', 'restStreets', 'terrain', 'openingFacts', 'roads', 'foto', 'trees', 'ortho', 'restTrees', 'monuments', 'facts', 'lifts', 'tour', 'trams', 'around', 'graves']);
   assert.ok(plan.indexOf('await loadTerrain(base);') < plan.indexOf("afterReveal.add('roads'"), 'roads wait for the terrain attempt');
   assert.ok(plan.indexOf('askAttrs()') > plan.indexOf('try { await loadTerrain(base); }'), 'attributes wait for terrain');
   assert.match(src, /if \(name === 'foto'\) afterReveal\.add\('foto', loadPhotoColours\);/, 'switching to Foto later still requests its colours');

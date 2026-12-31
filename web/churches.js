@@ -202,7 +202,7 @@ export function blaiseMesh(m, KIND) {
 }
 
 // ---------- Saint Catherine (1632) ----------
-export const CATHERINE = { x: -213, z: -188, foot: [-250, -190], up: 6.2, gids: [89520, 89564] };   // up: the drawn ground lies too low on the edge of the hill
+export const CATHERINE = { x: -213, z: -188, foot: [-213, -188], up: 0.3, gids: [89520, 89564] };
 export function catherineMesh(m, KIND) {
   const p = chapel(m, KIND, 0.12), { rect } = p;
   const WHITE = [212, 210, 206], TRIM = [198, 194, 188], STONE = [156, 142, 116], ROOF = [172, 104, 78], SASH = [90, 82, 74], FACE = -23.9, L = 19.7;
@@ -219,7 +219,7 @@ export function catherineMesh(m, KIND) {
   m.quad(p.P(0.4, 17.5, 8.6), p.P(14, 17.5, 8.6), p.P(14, 11.4, 11.8), p.P(0.4, 11.4, 11.8), KIND.TILES, [[0, 0], [13.6, 0], [13.6, 6.9], [0, 6.9]], ROOF); for (const u of [0.8, 13.6]) m.quad(p.P(u, 17, 8.6), p.P(u, 11.5, 8.6), p.P(u, 11.5, 11.6), p.P(u, 17, 8.7), KIND.PLASTER, null, WHITE);
   // The bell turret on the end of the ridge.
   const tur = rect(9.8, 0.7, 12.2, 3.1); p.each(tur, s => { p.storey(s, 0, s.l, 17, 24.2, { tone: COPPER, kind: KIND.SHEET, at: [s.l / 2], half: 0.45, sill: 21.6, head: 22.9, round: true, sash: DARK, panes: [1, 5] }); }); p.lathe(11, 1.9, 24.2, [[1.95, 0], [1.6, 0.4], [1.3, 1.2], [0.6, 1.9], [0.55, 2.6], [0.75, 2.75], [0.3, 3.4], [0.06, 4.2]], KIND.SHEET, COPPER, 8); p.cross(11, 1.9, 28.3, 1.2);
-  p.walls(p.wider(body, 0.2), -13, -1.4, KIND.STONE, STONE);
+  p.walls(p.wider(body, 0.2), -6, -1.4, KIND.STONE, STONE);
   // The white front on the square: flat posts, four saints and Saint Catherine in their niches, volutes up to the gable.
   const s = p.side([FACE, c0 + L / 2], [FACE, c0 - L / 2]), c = L / 2, wall = (t0, t1, y0, y1, o = {}) => p.storey(s, t0, t1, y0, y1, { tone: WHITE, trimTone: TRIM, ...o });
   wall(0, L, -1.5, 10.6); s.strip(0, L, -1.5, 0.7, 0.16, KIND.PLASTER, STONE); for (const t of [0, L]) m.quad(s.on(t, -1.5), s.on(t, -1.5, -0.8), s.on(t, 12.8, -0.8), s.on(t, 12.8), KIND.PLASTER, null, WHITE);
