@@ -89,7 +89,7 @@ test('what the visitor does not see yet waits until the map is open, not only un
   open();
   await all;
   assert.deepEqual(events, ['terrain', 'trams']);
-  assert.match(fs.readFileSync(new URL('../app.js', import.meta.url), 'utf8'), /until: curtain\.gone,/);
+  assert.match(fs.readFileSync(new URL('../app.js', import.meta.url), 'utf8'), /until: WHOLE \? null : curtain\.gone,/);
 });
 test('app wires attributes directly after terrain, and source workers are deployable beside a bundle', () => {
   const app = fs.readFileSync(new URL('../app.js', import.meta.url), 'utf8');
