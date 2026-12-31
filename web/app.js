@@ -138,7 +138,9 @@ const looks = createLooks();
 // monuments, facts, cable car and tour (all of them stand on the map), the attributes (a card opens at the first click) and
 // the churches in full (the first thing people fly to). A visitor who saves data gets the first view, and the rest behind it.
 const WHOLE = OPENS_REAL && !navigator.connection?.saveData;
-const REST_BYTES = 21e6, REST_WAIT_MS = 45000;   // what that weighs; on a slow line the map opens after so long without it
+// What that weighs; on a slow line the map opens after so long without it. Who has been here has it on the device: what
+// still takes long then is the device itself, and waiting longer brings it no closer.
+const REST_BYTES = 21e6, REST_WAIT_MS = navigator.serviceWorker?.controller ? 20000 : 45000;
 // Noncritical city work waits for the reveal, with each idle job registered once.
 const afterReveal = makeStartupQueue({
   // Everything the first picture shows, at once: the picture of the city in front of it goes when they are all in.
