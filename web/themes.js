@@ -90,7 +90,7 @@ export const THEMES = {
   // its p11 #4a2b7a keeps the lightness step).
   paper: {
     name: 'Classic',
-    sky: '#e4e8ea', land: '#f4f3ef', water: '#b5c7c6', maquette: '#efeee9', unknown: '#c3c6c8',
+    sky: '#e4e8ea', land: '#f4f3ef', water: '#7fabc0', maquette: '#efeee9', unknown: '#c3c6c8',
     quay: '#b4b2ac', reliefShade: 0.1,
     labelInk: '#50565b', labelHalo: 'rgba(244,243,239,0.85)', waterInk: '#3c6875',
     estimateTo: '#000000', hoverTo: '#000000', font: 'Schibsted Grotesk',

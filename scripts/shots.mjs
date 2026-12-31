@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-// Screenshots the map at three views (home, near at 400 m over Trg bana Jelačića, far at 20 km) in the foto theme by
-// day, then home again as the page opens, in the real look, and measures each picture's luminance (mean and std-dev, Rec. 709 on the sRGB bytes) into a JSON file.
+// Screenshots the map at three views (home, near at 400 m over Trg bana Jelačića, far at 20 km) by year, in Classic,
+// by day, then home again as the page opens, in Foto, and measures each picture's luminance (mean and std-dev, Rec. 709 on the sRGB bytes) into a JSON file.
 //   node scripts/shots.mjs [url] --out shots.json            # shots to ./shots/, numbers to shots.json
 //   node scripts/shots.mjs [url] --baseline                  # the baseline: e2e/__screenshots__/ + baseline.json
 import { chromium } from 'playwright';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import sharp from 'sharp';
 
@@ -16,6 +16,7 @@ const dir = baseline ? 'e2e/__screenshots__' : 'shots';
 const jsonPath = baseline ? 'e2e/__screenshots__/baseline.json' : (out || 'shots.json');
 mkdirSync(dir, { recursive: true });
 mkdirSync(dirname(jsonPath), { recursive: true });
+if (!baseline) rmSync(jsonPath, { force: true });   // a run that dies leaves no old numbers to be compared as its own
 
 const browser = await chromium.launch({
   executablePath: process.env.CHROME || undefined,
@@ -42,10 +43,6 @@ await page.addInitScript(() => {
 // The City's photograph comes in tile by tile, whenever the network brings it: a gate that counts to the percent goes without.
 await page.goto(`${url}?real=0&sunmode=day&date=2026-06-21&month=6&veg=1&tram=0&quality=0&ortho=off`);
 await page.waitForFunction(() => document.getElementById('loading')?.hidden, null, { timeout: 180000 });
-// The Foto colour pack is loaded after the reveal, and uFoto stays 0 until it lands. On a slow runner the first
-// screenshot used to catch the period-colour fallback and the next view the real texture, which read as a tone
-// change between runs. Wait for the pack itself, not just the revealing tiles.
-await page.waitForFunction(() => window.__dbg?.uniforms.uFoto.value === 1, null, { timeout: 180000 });
 // The quality ladder lowers the internal pixel ratio when frames are slow. Pinned at step 0, every run captures the
 // same full-scale frame instead of one run's slow first view and the next run's recovered one.
 await page.waitForFunction(() => window.__dbg?.quality().pinned === 0, null, { timeout: 30000 });
@@ -67,6 +64,9 @@ const views = [
   ['far', () => { window.__dbg.goHome(); window.__dbg.viewAt(20000); }, 6000],
   ['real', () => { document.querySelector('.modes [data-real]').click(); window.__dbg.goHome(); }, 25000],
 ];
+// The roofs' photographed colours are asked for when Foto is put on, and uFoto stays 0 until they land: a shot before that
+// would be of the plain roofs.
+const ready = { real: () => page.waitForFunction(() => window.__dbg.uniforms.uFoto.value === 1, null, { timeout: 180000 }) };
 const result = {};
 const lum = async file => {
   const { data, info } = await sharp(file).raw().toBuffer({ resolveWithObject: true });
@@ -117,6 +117,7 @@ const shoot = async name => {
 for (const [name, go, wait] of views) {
   await page.evaluate(go);
   const t0 = Date.now(), frames = await page.evaluate(() => window.__dbg.rendered());
+  await ready[name]?.();
   await page.waitForTimeout(wait);
   await landed();
   console.log(`[capture] ${name}: ${await page.evaluate(n => window.__dbg.rendered() - n, frames)} frames in ${((Date.now() - t0) / 1000).toFixed(0)} s`);
