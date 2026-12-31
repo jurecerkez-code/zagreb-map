@@ -74,7 +74,7 @@ const report = [];
 let worst = 0;
 
 // ---- Roof: foto look, camera straight down over the hero view, any roof the pick pass owns.
-await ready('?theme=foto&sunmode=golden&weather=none&veg=1');
+await ready('?real=0&sunmode=golden&weather=none&veg=1');
 await page.evaluate(() => window.__dbg.flyTo(0, 0, null, 300, 0.95));
 await page.waitForTimeout(7000);
 await settle();
@@ -113,7 +113,7 @@ for (const w of meta.ways.sort((a, b) => b.c - a.c || b.w - a.w)) {
   if (Math.hypot(x, z) < 1500 && Math.hypot(x, z) > 60) { spot = { x, z, cls: w.cls }; break; }
 }
 if (!spot) throw new Error('colour_probe: no quiet residential ribbon near the centre found');
-await ready(`?theme=foto&sunmode=golden&weather=none`);
+await ready(`?real=0&sunmode=golden&weather=none`);
 console.log('LIVE', JSON.stringify(await page.evaluate(() => {
   const d = window.__dbg;
   const roads = [];

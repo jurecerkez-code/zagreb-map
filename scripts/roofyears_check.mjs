@@ -119,17 +119,6 @@ const yearMax = await page.evaluate(async () => { const { version } = await (awa
 await page.evaluate(y => { window.__dbg.uniforms.uYear.value = y; }, yearMax);
 await settle(1500);
 
-// Every look: the labels still draw (texture rebuilt in the look's font), screenshot of the dark one.
-const looks = {};
-for (const th of ['kalk', 'blatimme', 'paper', 'arg']) {
-  await page.locator('.look-open').click();
-  await page.locator(`[data-look="${th}"]`).click();
-  await page.keyboard.press('Escape');
-  await settle(1500);
-  if (th === 'blatimme') await shot('roofyears_blatimme.png');
-  looks[th] = (await state()).shown;
-}
-
 // The Look panel's switch: off gives no label (and is remembered), on brings them back.
 await page.locator('.look-open').click();
 const switchLabel = await page.locator('#roof-years-on').innerText();
@@ -150,6 +139,6 @@ console.log(JSON.stringify({
   mismatch: mismatch.slice(0, 10), privatesInView: privates.length, exactPrivate: exactPrivate.length, privateSample,
   fps: { on: fpsOn, off: fpsOff }, renderMs, cpuMs: updateMs, byDistance,
   timeline1900: { shown: s1900.shown, after1900 },
-  looks, switch: { label: switchLabel, shownOff: off.shown, glyphsOff: off.glyphs, stored, onAfterReload: afterReload },
+  switch: { label: switchLabel, shownOff: off.shown, glyphsOff: off.glyphs, stored, onAfterReload: afterReload },
 }, null, 1));
 await browser.close();

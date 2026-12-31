@@ -234,22 +234,6 @@ const CLIPS = {
       await page.evaluate(() => window.__rec.orbit(6000, 12, 0.92));
     },
   },
-  // 5. The Blå timmen look chosen in the Look panel, then a slow orbit over the water.
-  bluehour: {
-    seconds: 10,
-    async run(page) {
-      await goHome(page, { x: 150, z: -60, azimuth: 120, elevation: 18, span: 1300 });
-      await settle(page);
-      await page.locator('.look-open').click();
-      const look = page.locator('#look [data-look="blatimme"]');
-      const [x, y] = await centreOf(look);
-      await visibleClick(page, x, y);
-      await hideCursor(page);
-      await wait(400);
-      await page.keyboard.press('Escape');
-      await page.evaluate(() => window.__rec.orbit(8500, 40, 1, true));
-    },
-  },
   // 6. The history scene ?scene=vasa-1628: past its warning, three beats.
   scene: {
     seconds: 15, query: '?scene=vasa-1628',
