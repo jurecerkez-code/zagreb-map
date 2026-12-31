@@ -210,6 +210,21 @@
   modified: true
   status: pending-O1   # the service states no licence; ask the City before a release
 
+# One cloudless day of Sentinel-2 (15.8.2023, tiles 33T WL, WM, XL and XM, true colour) from the open bucket sentinel-cogs:
+# the picture of the country past the city's border, pipeline/s44_country.py. Its heights are copernicus_dem's.
+- id: sentinel2
+  url: https://sentinel-cogs.s3.us-west-2.amazonaws.com/
+  downloaded: 2026-12-31
+  publisher: European Union, ESA (Copernicus)
+  product: Copernicus Sentinel-2 L2A
+  dataset: Copernicus Sentinel-2
+  licence: LicenseRef-Sentinel
+  licence_url: https://sentinels.copernicus.eu/documents/247904/690755/Sentinel_Data_Legal_Notice
+  terms: "Free, full and open access; who hands the data on, changed, says: Contains modified Copernicus Sentinel data [year]"
+  attribution: Contains modified Copernicus Sentinel data 2023
+  modified: true
+  status: confirmed
+
 # The City's cemeteries (Gradska groblja public WMS): the lawns that are mown, drawn round every grave. pipeline/s43_graves.py
 # reads the graves' outlines out of the gaps; the service has no names in it, and none are shown. It names no licence:
 # "Fees NONE" and "AccessConstraints NONE" (31.12.2026).

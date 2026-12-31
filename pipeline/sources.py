@@ -14,6 +14,7 @@ LICENCES = {"CC-BY-4.0", "CC-BY-SA-4.0", "CC0-1.0", "ODbL-1.0", "LicenseRef-Publ
             "LicenseRef-OD-HR",   # Zagreb port: the Croatian Open Licence (Otvorena dozvola, data.gov.hr)
             "LicenseRef-NoConstraints",   # a public service whose own capabilities state no fees and no access constraints
             "LicenseRef-Copernicus",   # Zagreb port: Copernicus DEM GLO-30, free licence with attribution
+            "LicenseRef-Sentinel",   # Copernicus Sentinel data: free, full and open, with the notice its legal notice words
             "CDLA-Permissive-2.0"}   # Zagreb port: Overture's places
 # Licences that oblige an attribution line. For these, check_sources requires:
 #   - `modified` is a real true/false;
@@ -31,6 +32,7 @@ CREDIT_LICENCES = {"CC-BY-4.0": "CC BY 4.0", "CC-BY-SA-4.0": "CC BY-SA 4.0", "CC
                    "LicenseRef-Permission": {"en": "used with permission", "sv": "används med tillstånd"},
                    "LicenseRef-OD-HR": {"en": "Open Licence (Otvorena dozvola)", "sv": "Otvorena dozvola"},
                    "LicenseRef-NoConstraints": {"en": "public service, no constraints stated", "sv": "javna usluga, bez navedenih ograničenja"},
+                   "LicenseRef-Sentinel": {"en": "Copernicus Sentinel data terms", "sv": "uvjeti podataka Copernicus Sentinel"},
                    "LicenseRef-Copernicus": {"en": "Copernicus DEM licence", "sv": "Copernicus DEM licence"},
                    "CDLA-Permissive-2.0": "CDLA-Permissive 2.0"}
 PROCESSED = {"en": "processed", "sv": "bearbetad"}

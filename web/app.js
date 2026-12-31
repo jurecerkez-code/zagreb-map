@@ -34,10 +34,12 @@ import { makeStadium, boxesOf as boxesOfStadium, inside, BOWL } from './stadium.
 import { makeSport } from './sport.js';
 import { makeVenues, AIRFIELD, RING } from './venues.js';
 import { makeGuide, stand } from './guide.js';
-import { waiting, onYard } from './sljeme.js';
+import { waiting, onYard, YARDS } from './sljeme.js';
+import { roughly } from './lanes.js';
 import { makeWood, woodField } from './wood.js';
 import { makeAround } from './around.js';
 import { makeGraves } from './graves.js';
+import { makeCountry } from './country.js';
 import { makeCathedral, CATHEDRAL } from './cathedral.js';
 import { makeMarko, MARKO } from './marko.js';
 import { makeColumn, COLUMN } from './maria.js';
@@ -867,6 +869,8 @@ const uniforms = {
   uFade: { value: dataTexture(new Uint8Array([255]), 1, 1, THREE.RedFormat, THREE.UnsignedByteType) },
   uGridO: { value: new THREE.Vector2(0, 0) }, uGridN: { value: new THREE.Vector2(1, 1) }, uCell: { value: 1 },
   uEdgeBuildings: { value: 0 },
+  // The country past the border (web/country.js): how far it has come, its picture, and where a place lies in that.
+  uCountry: { value: 0 }, uCountryTex: { value: null }, uCountryAt: { value: new THREE.Vector4() },
   uSun: { value: new THREE.Vector3(...SHADING.sun).normalize() },
   // #24: the scene's one light, a near-white warm sun against a cool sky (#24). The walls' and roofs' shading
   // (SHADING.wallMin/wallLit) is gone: lighting is the model below, sunAzimuth/sunAmt handled by their colours.
@@ -938,10 +942,13 @@ const TERRAIN_GLSL = /* glsl */`
     return max(max(a, b), max(c, d)) - min(min(a, b), min(c, d));
   }
 `;
-// The edge fade: 1 inside, 0 at the municipality's edge, linear between nodes. Needs GRID_GLSL.
+// The edge fade: 1 inside, 0 at the municipality's edge, linear between nodes. Needs GRID_GLSL. Once the country past the
+// border is there (web/country.js), nothing pales into the sky any more: the ground goes over into its picture (TERRAIN_FRAG).
 const FADE_GLSL = /* glsl */`
   uniform sampler2D uFade;
-  float fadeAt(vec2 w) { return texture(uFade, ((w - uGridO) / uCell + 0.5) / uGridN).r; }
+  uniform float uCountry;
+  float edgeAt(vec2 w) { return texture(uFade, ((w - uGridO) / uCell + 0.5) / uGridN).r; }
+  float fadeAt(vec2 w) { return max(edgeAt(w), uCountry); }
 `;
 // Snow and rain on the roofs (FRAG) and the ground (TERRAIN_FRAG), web/weather.js SNOW and WET: uSnow and uWet ease
 // from 0 to 1 as the weather switches. drift(w) is how deep the snow lies at w (world metres), 0 to 1: value noise in
@@ -1713,10 +1720,11 @@ async function loadFacts() {
 // ---------- The two that go uphill ----------
 // The cable car to Sljeme (web/ropeway.js) and the funicular to the Upper Town (web/funicular.js): both run by the city's
 // own clock, and one can get into either (web/lifts.js).
-let ropeway = null, funicular = null, skilifts = null, ropewayData = null, underSeats = () => false;
+let ropeway = null, funicular = null, skilifts = null, ropewayData = null, underSeats = () => false, maybeRope = () => false;
 // The lane that is kept clear under the cable car's ropes, metres to either side, and the yards of its stations.
 const LANE = 9;
 const underRope = (x, z) => {
+  if (!maybeRope(x, z)) return false;                          // nearly everywhere, and asked for every cell of wood
   const line = ropewayData?.line ?? [];
   if (line.length && (onYard(x, z) || underSeats(x, z))) return true;
   for (let i = 1; i < line.length; i++) {
@@ -1740,6 +1748,8 @@ async function bringLifts() {
   await Promise.all([compiled(f.group, 'both'), compiled(w.group, 'both')]);
   scene.add(f.group, w.group, k.group);
   funicular = f; ropeway = w; skilifts = k; ropewayData = cable; underSeats = underLift(cable.lifts);
+  const lanes = [...cable.line.slice(1).map((b, i) => [cable.line[i][0], cable.line[i][1], b[0], b[1], LANE]), ...YARDS, ...cable.lifts.map(l => { const a = l.line[0], b = l.line.at(-1); return [a[0], a[1], b[0], b[1], 13 + 0.02 * Math.hypot(b[0] - a[0], b[1] - a[1])]; })];
+  maybeRope = roughly(lanes);
   veg?.bare(bareOf()); wood?.clear(woodField({ ...veg, bare: underRope }));
   arrive(300);
 }
@@ -2271,6 +2281,8 @@ const TERRAIN_FRAG = /* glsl */`
   #ifdef PIT
     ${PIT_GLSL}
   #endif
+  uniform sampler2D uCountryTex;
+  uniform vec4 uCountryAt;
   in vec3 vWorld;
   in vec3 vNormal;
   in float vWallH;
@@ -2347,6 +2359,9 @@ const TERRAIN_FRAG = /* glsl */`
         if (uReal > 0.0) real = underCarpet(vWorld.xz) ? realStreet(c, vWorld, nG, lit, eye) : realGround(c, vWorld, nG, lit, length(eye));
         // From the air: the photograph itself, in today's light, season and weather.
         if (uReal > 0.0 && clip.a > 0.0) real = mix(real, groundPhoto(clip.rgb) * realLight(nG, lit, 1.0), clip.a * farGround(length(eye)));
+        // At the border it goes over into the picture of the country beyond.
+        float own = edgeAt(vWorld.xz);
+        if (uReal * uCountry > 0.0 && own < 1.0) real = mix(real, mix(groundPhoto(texture(uCountryTex, vWorld.xz * uCountryAt.xy + uCountryAt.zw).rgb) * realLight(nG, 1.0, 1.0), real, own), uCountry);
         // #24: one directional light, with sky fill. Only direct sunlight is occluded.
         // The ground's stored means are the orthophoto's own colours, i.e. an appearance taken under the orthophoto's
         // sun, while walls and roofs carry reflectance. Re-lighting an appearance double counts the sun, so divide it
@@ -2767,7 +2782,7 @@ function followGround(dist, dt) {
   }
   const near = ride ? (ride.inside && !placeIn(ride.place)?.out ? (ride.lift ? 0.24 : 0.09) : 0.6) : THREE.MathUtils.clamp(dist * 0.02, Math.min(2, dist / 30), 400);
   // As far as the clear day's haze (web/weather.js) reaches: what the plane cuts has paled before.
-  const far = ride && !ride.lift ? 20000 : terrainState === 'ready' ? THREE.MathUtils.clamp(dist * WEATHER.none.fog[1], 26000, 60000) : 60000;
+  const far = ride && !ride.lift ? 20000 : country?.mesh.visible ? 62000 : terrainState === 'ready' ? THREE.MathUtils.clamp(dist * WEATHER.none.fog[1], 26000, 60000) : 60000;
   if (Math.abs(near - camera.near) > 0.1 * camera.near || Math.abs(far - camera.far) > 0.1 * camera.far) {
     camera.near = near;
     camera.far = far;
@@ -5584,7 +5599,7 @@ function loadLandmarks() {
   alsoFirst.push(landmarks.load().catch(optional('The station and the hotel')));
 }
 // The stadium Maksimir (web/stadium.js) and every pitch, court and track of the city (web/sport.js).
-let stadium = null, stadiumBoxes = null, sport = null, venues = null, around = null, graves = null;
+let stadium = null, stadiumBoxes = null, sport = null, venues = null, around = null, graves = null, country = null;
 function loadStadium() {
   stadium = makeStadium({ THREE, uniforms, surfaceAt, invalidate: () => arrive(300),
     ready: async g => { g.traverse(m => m.layers.enable(SOLID_LAYER)); await compiled(g, 'both'); } });
@@ -5619,6 +5634,12 @@ async function loadGraves() {
   graves = g;
   scene.add(g.mesh);
   arrive(300);
+}
+// What lies past the border, out to the haze (web/country.js). It comes last: the city stands without it.
+async function loadCountry() {
+  country = await makeCountry({ THREE, uniforms, small: phone.matches, anisotropy: phone.matches ? 2 : 4, compiled });
+  scene.add(country.mesh);
+  arrive(2000);
 }
 let landmarkBoxes = null;
 const boxesOfLandmarks = () => (landmarkBoxes ??= known ? boxesFor(known, config.stats.buildings, config.attrStride) : null);
@@ -5972,6 +5993,7 @@ function scheduleDeferredLayers() {
   afterReveal.add('trams', loadTrams);
   if (opensReal()) afterReveal.add('around', () => loadAround().catch(optional('The houses past the border')));
   if (opensReal()) afterReveal.add('graves', () => loadGraves().catch(optional('The cemeteries')));
+  if (opensReal()) afterReveal.add('country', () => loadCountry().catch(optional('The country round the city')));
 }
 // ?at=x,z (engine local metres, +x east, -z north) and &dist=meters: open the map over a chosen place, e.g. a park.
 {
@@ -6214,6 +6236,7 @@ renderer.setAnimationLoop(now => {
   if (veg && !crownsOut && farOut(ride ? camera.position : controls.target)) crownsOut = fetchGz('data/outskirts.bin.gz').then(b => { veg.beyond(b); invalidate(400); }).catch(optional('The crowns of the outskirts'));
   veg?.step(dueDt);
   wood?.step(camera, dueDt, uniforms.uReal.value >= 0.5 && veg.on);
+  if (country?.step(camera, dueDt, uniforms.uReal.value >= 0.5)) arrive(300);
   if (!ride) stepLifts();
   if (!ride) trams?.step(tramsShown());   // the trams: the timetable now, or ZET's live position where the feed has one
   if (last || due % 30 === 0) offerRide();

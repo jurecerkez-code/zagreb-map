@@ -96,6 +96,38 @@
   }
  },
  {
+  "id": "kamenita-vrata",
+  "x": -152,
+  "z": -291,
+  "up": 5,
+  "dist": 37,
+  "az": -106,
+  "sweep": 20,
+  "el": 17,
+  "photo": {
+   "url": "data/photos/cb308008636bbe77-1280.jpg",
+   "by": "Alistair Young",
+   "lic": "CC BY 2.0",
+   "page": "https://commons.wikimedia.org/w/index.php?curid=15797889"
+  },
+  "src": [
+   "https://en.wikipedia.org/wiki/Stone_Gate",
+   "https://total-croatia-news.com/destinations/destination-zagreb/zagreb-blog/zagreb-in-history-our-lady-of-the-stone-gate/"
+  ],
+  "hr": {
+   "name": "Kamenita vrata",
+   "when": "13. st., nakon požara 1731.",
+   "who": "",
+   "text": "Sagrađena su između 1242. i 1266. na ulazu u Gradec. U pepelu velikog požara od 31. svibnja 1731. nađena je neoštećena slika Majke Božje, izgorio je samo okvir. Pred njom u prolazu i danas gore svijeće."
+  },
+  "en": {
+   "name": "Stone Gate",
+   "when": "13th century, after the fire of 1731",
+   "who": "",
+   "text": "Built between 1242 and 1266 at the way into Gradec. In the ashes of the great fire of 31 May 1731 a picture of the Virgin was found unharmed; only its frame had burned. Candles still burn before it inside the gate."
+  }
+ },
+ {
   "id": "markov-trg",
   "x": -268,
   "z": -362,
@@ -398,6 +430,70 @@
    "when": "2008",
    "who": "",
    "text": "Eighty-six curved ribs of concrete hold the roof, and at night the hall glows from within. It was built for the World Handball Championship of 2009."
+  }
+ },
+ {
+  "id": "maksimir",
+  "x": 3440,
+  "z": -1262,
+  "up": 9,
+  "dist": 150,
+  "az": 25,
+  "sweep": 50,
+  "el": 20,
+  "photo": {
+   "url": "data/photos/f3489cb6123121f8-1280.jpg",
+   "by": "Branko Radovanović",
+   "lic": "CC BY-SA 4.0",
+   "page": "https://commons.wikimedia.org/w/index.php?curid=38855714"
+  },
+  "src": [
+   "https://en.wikipedia.org/wiki/Maksimir_Park",
+   "https://www.infozagreb.hr/en/news/a-two-hundred-year-old-oasis-at-a-stones-throw-from-the-city-center-en"
+  ],
+  "hr": {
+   "name": "Maksimir",
+   "when": "park od 1794.",
+   "who": "",
+   "text": "Otvoren je 1794. na poticaj biskupa Maksimilijana Vrhovca kao prvi veliki javni park u jugoistočnoj Europi. Među hrastovima su jezera, zoološki vrt i Vidikovac s pogledom na aleju."
+  },
+  "en": {
+   "name": "Maksimir",
+   "when": "a park since 1794",
+   "who": "",
+   "text": "Opened in 1794 at the wish of Bishop Maksimilijan Vrhovac, the first large public park in south-eastern Europe. Among its oaks are lakes, the zoo and the look-out over the great avenue."
+  }
+ },
+ {
+  "id": "mirogoj",
+  "x": 585,
+  "z": -2520,
+  "up": 14,
+  "dist": 235,
+  "az": -72,
+  "sweep": 48,
+  "el": 19,
+  "photo": {
+   "url": "data/photos/ca8dbd603f88e1dd-1280.jpg",
+   "by": "Runolist",
+   "lic": "CC BY-SA 4.0",
+   "page": "https://commons.wikimedia.org/w/index.php?curid=194446883"
+  },
+  "src": [
+   "https://en.wikipedia.org/wiki/Mirogoj_Cemetery",
+   "https://www.zgh.hr/news/news-5871/144th-anniversary-of-the-mirogoj-city-cemetery/11071"
+  ],
+  "hr": {
+   "name": "Mirogoj",
+   "when": "groblje od 1876., arkade od 1879.",
+   "who": "Hermann Bollé",
+   "text": "Prvo groblje u vlasništvu grada, dotad su groblja držale crkve. Bolléove arkade grade se od 1879., a crkva Krista Kralja dovršena je tek nakon njegove smrti. Potres 2020. teško ih je oštetio. Iza njih je na karti 52 tisuće grobova, svaki na svom mjestu."
+  },
+  "en": {
+   "name": "Mirogoj",
+   "when": "cemetery since 1876, arcades from 1879",
+   "who": "Hermann Bollé",
+   "text": "The first cemetery the city itself owned; until then they were the churches’. Bollé’s arcades were begun in 1879, the church of Christ the King was finished only after his death. The earthquake of 2020 damaged both badly. Behind them the map has 52,000 graves, each in its place."
   }
  },
  {

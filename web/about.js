@@ -211,7 +211,7 @@ export function aboutHtml(config, T, howto = '') {
     ${h3('about.sources.title', 'sources')}
     <ul id="about-data">${sources}
       <li>${esc(T('about.sources.wikipedia'))}</li><li>${esc(T('about.sources.commons'))}</li>
-      <li>${esc(T('about.sources.people'))}</li>
+      <li>${esc(T('about.sources.people'))}</li><li>${esc(T('about.sources.country'))}</li>
       <li>${esc(T('about.sources.readers', { n: T.num(a.readers || 0) }))}</li></ul>
     <p>${esc(T('about.sources.odbl'))}</p>
     ${h3('about.thanks.title', 'thanks')}

@@ -476,6 +476,8 @@ test('snow and rain in the buildings\' FRAG: roofs only, after the light and bef
     'float lit = sunShadow(vWorld, nG);',
     'if (uReal > 0.0) real = underCarpet(vWorld.xz) ? realStreet(c, vWorld, nG, lit, eye) : realGround(c, vWorld, nG, lit, length(eye));',
     'if (uReal > 0.0 && clip.a > 0.0) real = mix(real, groundPhoto(clip.rgb) * realLight(nG, lit, 1.0), clip.a * farGround(length(eye)));',
+    'float own = edgeAt(vWorld.xz);',
+    'if (uReal * uCountry > 0.0 && own < 1.0) real = mix(real, mix(groundPhoto(texture(uCountryTex, vWorld.xz * uCountryAt.xy + uCountryAt.zw).rgb) * realLight(nG, 1.0, 1.0), real, own), uCountry);',
     'c *= lighting(nG, lit) / ${glf(GROUND_SUN)};', 'c = weatherGround(c, vWorld.xz);'));
   assert.match(glsl.WEATHER_GLSL, /\$\{glf\(SNOW\.ground\)\}/);
   assert.match(FAR_GROUND_GLSL, /uWet[\s\S]*uSnow/, 'the photograph takes the rain and the snow too');

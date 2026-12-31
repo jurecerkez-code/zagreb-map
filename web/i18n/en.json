@@ -403,6 +403,7 @@
   "about.sources.wikipedia": "Short texts from Wikipedia, CC BY-SA 4.0, credited under each text.",
   "about.sources.commons": "Photos from Wikimedia Commons, credited under each photo with its own licence.",
   "about.sources.people": "The people: MakeHuman's bodies, clothes and hair (Data Collection AB, Joel Palmius, Jonas Hauquier; suits by Margaret Toigo), CC0. None of them is a real person.",
+  "about.sources.country": "The country past the city’s border: contains modified Copernicus Sentinel data 2023, and Copernicus DEM GLO-30, © DLR e.V. 2010–2014 and © Airbus Defence and Space GmbH 2014–2018, provided under COPERNICUS by the European Union and ESA; all rights reserved.",
   "about.sources.readers": "Readers' reports: {n} checked and accepted, credited on each card only as “a reader's report” with its reference.",
   "about.sources.odbl": "The map's building database (its tiles, cards and search files) contains information from OpenStreetMap and is published under the Open Database License (ODbL 1.0) as a whole; each source above keeps its own credit.",
   "about.thanks.title": "Thanks",

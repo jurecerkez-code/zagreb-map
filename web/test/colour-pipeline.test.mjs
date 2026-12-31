@@ -60,6 +60,7 @@ test('every real ShaderMaterial writes the required ordered display tail', () =>
     ['wood.js', 'const WOOD_FRAG =', 'fragmentShader: WOOD_FRAG.replace(', 1, 'o'],
     ['around.js', 'const FRAG =', 'fragmentShader: FRAG', 1, 'o'],
     ['graves.js', 'const FRAG =', 'fragmentShader: FRAG', 1, 'o'],
+    ['country.js', 'const FRAG =', 'fragmentShader: FRAG', 1, 'o'],
     // the tram's body, its lit signs and its glass share one tail by name, checked below
     ['tram-model.js', 'const TAIL =', 'fragmentShader: BODY', 1, 'gl_FragColor'],
     // #33: the sky dome is the background, drawn in display sRGB already (it replaces the clear colour, which carries no
