@@ -2,7 +2,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { courseOf, GAUGE } from '../ropeway.js';
+import * as THREE from '../vendor/three.module.js';
+import { courseOf, makeRopeway, GAUGE } from '../ropeway.js';
 import { cabinPlace, carPlace, cabinLift, LIFT_ORDER, PACES } from '../lifts.js';
 import { LOWER, ANGLE, BRESTOVAC, SUMMIT, TOWER, waiting, onYard, brestovacMesh, summitMesh } from '../sljeme.js';
 import { KIND } from '../venues.js';
@@ -83,4 +84,15 @@ test('who waits stands on a floor beside the cabins, never in their way, and loo
     assert.ok(near > 1.45 && near < 7, `${near.toFixed(2)} m from the cabins' way at ${g.x.toFixed(0)},${g.z.toFixed(0)}`);
     assert.ok(Math.cos(g.heading) * (to.x - g.x) + Math.sin(g.heading) * (to.z - g.z) > 0, 'its back to the cabins');
   }
+});
+
+// Thirty-three heads of a thousand triangles each, drawn from the main square eight kilometres away, were wheels smaller than a
+// pixel: from there a tower is its shaft.
+test('the heads and the feet of the towers are drawn only where they can be made out', () => {
+  const r = makeRopeway({ THREE, uniforms: { uYear: { value: 2026 }, uRelief: { value: 1 } }, data, surfaceAt: () => 100 });
+  const part = name => r.group.children.find(o => o.name === `ropeway-${name}`), camera = new THREE.PerspectiveCamera(45, 1, 1, 60000);
+  const seen = ([x, y, z]) => { camera.position.set(x, y, z); r.step(0, camera, 720); return ['towers', 'heads', 'feet'].map(n => part(n).visible); };
+  assert.deepEqual(seen([0, 700, 700]), [true, false, false], 'over the main square');
+  const [x, y, z] = course.on(2500);
+  assert.deepEqual(seen([x + 300, y + 100, z]), [true, true, true], 'beside the line');
 });
