@@ -55,16 +55,22 @@ function rangedTotal(response) {
 // re-fetches what it already has. The data path carries the build version (data/<version>/...), so a new build is a new
 // URL and nothing stale is ever served. Away from a browser (node --test) `caches` does not exist: both helpers no-op.
 const CACHE_NAME = 'zagreb-data';
+// The cache key is the absolute URL, so a relative data path never depends on how the Cache API parses strings.
+// `location` is absent where `caches` is absent (node --test), so the fallback is the bare URL.
+const abs = url => (typeof location === 'undefined' ? url : new URL(url, location.href).href);
 async function cached(url) {
   if (typeof caches === 'undefined') return null;
   try {
-    const hit = await caches.match(url);
+    const hit = await caches.match(abs(url));
     return hit?.ok ? hit : null;
   } catch { return null; }
 }
 function store(url, response) {
   if (typeof caches === 'undefined') return;
-  caches.open(CACHE_NAME).then(cache => cache.put(url, response.clone())).catch(() => {});
+  try {
+    const copy = response.clone();   // clone now: the caller reads the original a moment later
+    caches.open(CACHE_NAME).then(cache => cache.put(abs(url), copy)).catch(() => {});
+  } catch { /* a body already read, or storage unavailable */ }
 }
 
 // Read the body, appending every chunk to `parts` and advancing `st.n` the moment a chunk is in, so a download that breaks
