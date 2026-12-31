@@ -16,6 +16,7 @@ An interactive 3D map of Zagreb: buildings, streets, terrain and trams. Built fr
 - Switch between English and Croatian, or use `?lang=en` and `?lang=hr`.
 - Watch the city grow, open history scenes and monuments, follow live trams, and download a postcard.
 - Ride as a passenger: in a tram that is at a stop right now, in the cable car to the top of Sljeme, or in the funicular to the Upper Town.
+- Take the **digital tour**: fourteen of the best-known places, from the square to the top of Sljeme, each with its year, its architect, a photograph and its sources. `?tour=katedrala` opens it at one of them.
 - Move with drag, turn with Ctrl-drag or right-drag, zoom with the wheel or `+` and `−`, and use arrow keys to pan.
 
 No account or application server is required for normal map use. The viewer is `web/` plus data packs. No frontend build step or bundler is needed.
@@ -47,6 +48,8 @@ Footprints, heights and roofs are measured. Seen from the air, roofs and ground 
 The tram is a TMK 2200 of the later series, with that series' 41 seats, six doors on the right, seats that face the aisle over the wheels, and cameras in place of mirrors. No drawing says where along the car each seat and pole stands: they are laid out by eye to those numbers, and so are the driver's desk, the colours and the sounds. The map over the doors shows the stops of the very tram you sit in.
 
 The cable car runs where it is mapped, with its 84 cabins, its speed and its some sixteen minutes. How high each tower is, no source says: a rope that clears the ground asks for certain heights, and the lowest that do are drawn (`pipeline/s34_ropeway.py`). Its stations and the television tower are modelled from the City's photograph and 3D model; their insides, the people who wait there and the dishes on the tower are typical. The funicular runs on its two mapped tracks, sixty-four seconds from end to end; its cars are drawn by eye. The woods of Medvednica are a sheet of crowns over the mapped woods, coloured by the photograph, with single trees near the eye.
+
+The Art Pavilion, the National Library, the Museum of Contemporary Art, Meštrović's pavilion and the Lotrščak tower are built in the page itself (`web/sights.js`, `web/museums.js`) on the plans and heights of the City's 3D model. What it leaves out, fronts, domes and what is glass and what is stone, is measured on photographs; the sides no photograph shows are like the ones that are seen.
 
 The film "Watch the city grow" shows every house, though the records date only 3,891 of them well enough to say when each came. The others come with their neighbours, a tower outside the centre in the years of the planned estates, and none against what its record does say (`pipeline/s36_growth.py`): that is a guess, the film says so on the screen, and no card, count or filter of the map uses it. The land before the houses is a drawing too, laid from pieces of the City's photograph where fields and orchards still lie today (`pipeline/s37_fields.py`).
 

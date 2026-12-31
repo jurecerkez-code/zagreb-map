@@ -315,6 +315,7 @@ export function sewn(roof, house = null) {
 // The holes left in a roof with these open edges: walked round, the hole on the left, and closed ear by ear, the shortest
 // bridge first. A crack where a point of one slope lies along the edge of the next is such a hole too, but with no width.
 const MOUTH = 40, WIDE = 10000;                                // decimetres, and dm2: a larger one is not a flaw but a gap
+const EAVE = 320;                                              // and the longest eave a whole missing slope may have
 function capped(rxz, ry, tri, open, house) {
   const n = ry.length, tips = [], whole = { rxz, rtri: new Uint16Array(tri) };
   const cross = (a, b, c) => (rxz[2 * b] - rxz[2 * a]) * (rxz[2 * c + 1] - rxz[2 * a + 1]) - (rxz[2 * b + 1] - rxz[2 * a + 1]) * (rxz[2 * c] - rxz[2 * a]);
@@ -356,6 +357,26 @@ function capped(rxz, ry, tri, open, house) {
   for (const l of loops) {
     const a = area(l), n = l.length;
     if (a > -20) { if (a < WIDE) holes.push(l); continue; }
+    // A slope left out whole, a hip's end or a side of a tower: the way climbs from one corner of an eave to a ridge and
+    // comes down at the other, and between the two runs the outline. (Where it stays level, that is a yard.)
+    for (let i = 0; i < n; i++) {
+      const p = l[i];
+      for (let k = 2, high = ry[l[(i + 1) % n]]; k < Math.min(n - 1, 40); k++) {
+        const q = l[(i + k) % n], low = Math.min(ry[p], ry[q]);
+        if (high > low + 12 && Math.abs(ry[p] - ry[q]) < 12) {
+          const d = flat(p, q);
+          if (d >= 15 && d < EAVE) {
+            const nx = (rxz[2 * p + 1] - rxz[2 * q + 1]) / d * -3, nz = (rxz[2 * p] - rxz[2 * q]) / d * 3;   // three decimetres in
+            const along = f => { const x = rxz[2 * p] + (rxz[2 * q] - rxz[2 * p]) * f, z = rxz[2 * p + 1] + (rxz[2 * q + 1] - rxz[2 * p + 1]) * f; return house(x + nx, z + nz) && !house(x - 2 * nx, z - 2 * nz) && !roofed(whole, x + nx, z + nz); };
+            if (along(0.5) && along(0.15) && along(0.85)) {
+              const cut = Array.from({ length: k + 1 }, (_, j) => l[(i + j) % n]), b = area(cut);
+              if (b > 20 && b < WIDE) { holes.push(cut); i += k - 1; break; }
+            }
+          }
+        }
+        high = Math.max(high, ry[q]);
+      }
+    }
     // The way round the roof itself. Where it runs into a slit and comes out again beside where it went in, that is a hole.
     if (n <= 24) continue;
     const xs = new Int32Array(2 * n), zs = new Int32Array(2 * n), way = new Float64Array(2 * n);   // twice round

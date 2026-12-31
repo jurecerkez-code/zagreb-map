@@ -32,6 +32,7 @@ import { makeLandmarks, boxesFor } from './landmarks.js';
 import { makeStadium, boxesOf as boxesOfStadium, inside, BOWL } from './stadium.js';
 import { makeSport } from './sport.js';
 import { makeVenues, AIRFIELD, RING } from './venues.js';
+import { makeGuide, stand } from './guide.js';
 import { waiting, onYard } from './sljeme.js';
 import { makeWood, woodField } from './wood.js';
 import { makeAround } from './around.js';
@@ -849,7 +850,7 @@ const uniforms = {
   uFilm: { value: new THREE.Vector4(0, 1, 1, 1) }, uComes: { value: null },
   uTown: { value: new THREE.Vector4() }, uTownMap: { value: null }, uFields: { value: null },
   // the boxes and the ground that the modelled square and churches replace (web/trg.js, web/cathedral.js, web/marko.js)
-  uGone: { value: new THREE.Vector3(-1, -1, -1) }, uGoneToo: { value: new THREE.Vector3(-1, -1, -1) }, uGoneMore: { value: [0, 1, 2, 3, 4, 5, 6, 7].map(() => new THREE.Vector4(-1, -1, -1, -1)) }, uPit: { value: new THREE.Vector3() },
+  uGone: { value: new THREE.Vector3(-1, -1, -1) }, uGoneToo: { value: new THREE.Vector3(-1, -1, -1) }, uGoneMore: { value: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(() => new THREE.Vector4(-1, -1, -1, -1)) }, uPit: { value: new THREE.Vector3() },
   uBlind: { value: 0 },
   uFogColor: { value: col(THEME.sky) },
   // #24: display-space partner to the working colour. syncDisplaySky updates both sky paths.
@@ -1001,7 +1002,7 @@ const WAVE_GLSL = /* glsl */`
 const VERT = /* glsl */`
   uniform float uReal;
   uniform vec3 uGone, uGoneToo;
-  uniform vec4 uGoneMore[8];
+  uniform vec4 uGoneMore[12];
   in float bld;
   in float wall;         // half-signed length of this vertex's wall in decimetres: -L at its left end, +L at its right
   uniform sampler2D uAttr;
@@ -1093,7 +1094,7 @@ const VERT = /* glsl */`
     bool gone = abs(a.w - uGone.x) < 0.5;
     #ifndef PICK
       gone = gone || abs(a.w - uGone.y) < 0.5 || abs(a.w - uGone.z) < 0.5;       // a click still finds the block a church's model stands for,
-      for (int i = 0; i < 8; i++) gone = gone || any(lessThan(abs(uGoneMore[i] - a.w), vec4(0.5)));       // and the station's, the hotel's, the stadium's and the malls'
+      for (int i = 0; i < 12; i++) gone = gone || any(lessThan(abs(uGoneMore[i] - a.w), vec4(0.5)));       // and the station's, the hotel's, the stadium's and the malls'
     #endif
     gone = gone || any(lessThan(abs(uGoneToo - a.w), vec3(0.5)));
     if (uRoofless > 0.5 && texelFetch(uAttr, tc + ivec2(2, 0), 0).z > 4.5) gone = true;                    // one walks under it, and sees under it
@@ -1725,7 +1726,9 @@ function growWood() {
   wood = makeWood({ THREE, uniforms, field: woodField({ ...veg, bare: underRope }), m: veg.m, surfaceAt, small: phone.matches, glsl: { grid: GRID_GLSL, terrain: TERRAIN_GLSL, fade: FADE_GLSL } });
   compiled(wood.mesh, 'both').then(() => { scene.add(wood.mesh); arrive(1400); });
 }
-async function loadLifts() {
+let liftsAsked = null;
+const loadLifts = () => (liftsAsked ??= bringLifts().catch(e => { liftsAsked = null; throw e; }));
+async function bringLifts() {
   const [cable, rails] = await Promise.all([getJson('data/ropeway.json'), getJson('data/funicular.json')]);
   const f = makeFunicular({ THREE, uniforms, data: rails, surfaceAt }), w = makeRopeway({ THREE, uniforms, data: cable, surfaceAt, small: phone.matches });
   await Promise.all([compiled(f.group, 'both'), compiled(w.group, 'both')]);
@@ -2732,7 +2735,7 @@ function followGround(dist, dt) {
   const t = controls.target, eased = s => (calm.matches ? 1 : 1 - Math.exp(-dt / s));
   // A ride (stepRide, below) sets the target and the camera itself, in a seat of the tram: the target's gap and the
   // floor would move both. Its near plane is a hand's breadth from the eye, for the rail and the pane beside it.
-  if (!flight && !ride) {
+  if (!flight && !ride && !guide?.leads) {
     const gap = surfaceAt(t.x, t.z) - t.y, lifted = uniforms.uRelief.value !== landWas;
     if (lifted && Math.abs(gap) > 1e-3) {
       const dy = gap * eased(RIDE_S);
@@ -4668,6 +4671,53 @@ function stepFilmPath(t, now) {
 }
 canvas.addEventListener('pointerdown', () => { filmPath = null; });
 canvas.addEventListener('wheel', () => { filmPath = null; }, { passive: true });
+// ---------- The digital tour ----------
+// The city's best-known places one after another in the real look (web/guide.js, web/data/guide.json), from the button on
+// the map or by ?tour=<id>. It has the camera while it runs; a hand on the map takes it, and Play gives it back.
+let guide = null, guideAsked = null, beforeGuide = null;
+const askGuide = () => (guideAsked ??= getJson('data/guide.json').then(stops => {
+  guide = makeGuide({ T, lang: () => LANG, esc, stops, calm: () => calm.matches,
+    view() {
+      const off = camera.position.clone().sub(controls.target), s = new THREE.Spherical().setFromVector3(off);
+      return { x: controls.target.x, z: controls.target.z, up: controls.target.y - surfaceAt(controls.target.x, controls.target.z), dist: s.radius, az: THREE.MathUtils.radToDeg(s.theta), el: 90 - THREE.MathUtils.radToDeg(s.phi) };
+    },
+    // Over hill and valley it glides: the ground under it is felt through half a second or so.
+    put(v, room) {
+      const land = surfaceAt(v.x, v.z), now = performance.now(), jump = !(now - beforeGuide.was < 400);
+      beforeGuide.land = jump ? land : beforeGuide.land + (land - beforeGuide.land) * (1 - Math.exp(-(now - beforeGuide.was) / 600));
+      beforeGuide.was = now;
+      const [at, eye] = stand(v, beforeGuide.land, { aspect: innerWidth / innerHeight, fov: camera.fov, ...room });
+      controls.target.fromArray(at); camera.position.fromArray(eye);
+    },
+    light(mode) { applySunMode(mode); invalidate(900); },
+    act(name) { if (name === 'tram') boarding.open(); else loadLifts().then(() => rideLift(name)).catch(optional('The cable car and the funicular')); },
+    closed() {
+      applySunMode(beforeGuide.sun); weather.set(beforeGuide.weather);
+      invalidate(1200);
+      document.querySelector('.guide-open').focus({ preventScroll: true });
+    } });
+}).catch(e => { guideAsked = null; throw e; }));
+async function openGuide(id = '') {
+  await askGuide();
+  if (guide.open) return;
+  if (ride) endRide();
+  closeFilm(); stopPlay(); opening.stop();
+  pinCard(-1); flight = null;
+  setReal(true);
+  beforeGuide = { sun: sunMode, weather: weather.kind, was: 0, land: 0 };
+  applySunMode('golden'); weather.set('none');
+  setHandle('uYearFrom', FROM_REST); setHandle('uYear', config.yearMax);
+  guide.show(id);
+  loadLifts().catch(() => {});           // the funicular and the cable car are two of its sights
+  frameDue = -1;
+}
+{
+  const b = document.querySelector('.guide-open'), ask = () => askGuide().catch(() => {});
+  for (const e of ['pointerenter', 'focus']) b.addEventListener(e, ask, { once: true });
+  b.onclick = () => openGuide().catch(optional('The digital tour'));
+}
+canvas.addEventListener('pointerdown', () => guide?.hold());
+canvas.addEventListener('wheel', () => guide?.hold(), { passive: true });
 // Half the width and half the depth of every building of the tiles that are in, by its id.
 function footprints() {
   const out = new Map();
@@ -5948,6 +5998,8 @@ if (askedLayer) { setModeNamed('layers'); setLayer(askedLayer); }
 // ?q=: search once on load and pick the top row (picking never writes ?q= back).
 const askedQ = new URLSearchParams(location.search).get('q');
 if (searchBox && askedQ) searchBox.runQuery(askedQ).catch(() => {});
+// ?tour or ?tour=<id>: the digital tour, from the start or at that place (the link its Share button gives).
+if (QUERY.has('tour')) openGuide(QUERY.get('tour')).catch(optional('The digital tour'));
 // ?at=<x>,<z>,<zoom> (a shared card that ?q= cannot find back): fly there and pin the building at the point. The
 // point is the shared building's centre, so the building whose centre is nearest is the one (a pick at the middle of
 // the screen would find the roof in front of it).
@@ -6012,7 +6064,7 @@ function drawScene() {
   column?.step(camera, renderer.domElement.clientHeight / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))), !quality.lite);
   // From a seat the city wears no pins: the marks, names and years of the map step aside for the draw alone.
   // The film in the real look keeps the names of its own, and the statues wait for its end.
-  const marks = ride || film?.open ? [labelGroup, plaqueGroup, facts?.group, metroLayer?.group, roofYears?.group, reel && reel.mode !== 'end' && monuments?.group].filter(g => g?.visible) : [];
+  const marks = ride || film?.open || guide?.open ? [labelGroup, plaqueGroup, facts?.group, metroLayer?.group, roofYears?.group, reel && reel.mode !== 'end' && monuments?.group].filter(g => g?.visible) : [];
   for (const g of marks) g.visible = false;
   renderer.render(scene, camera);
   for (const g of marks) g.visible = true;
@@ -6039,11 +6091,12 @@ renderer.setAnimationLoop(now => {
   // The cheap steps: they move the camera or the compass only, and cost a handful of microseconds.
   stepFlight(now);
   stepOpening(now);
+  if (guide?.step(curtain.up ? 0 : dt)) invalidate(200);   // its clock waits for the city
   stepRelief(now);
   uniforms.uNow.value = now / 1000;
   uniforms.uMask.value = maskTarget;
   stepUnknown(dt);
-  if (ride || flight || playing) hand.stop();
+  if (ride || flight || playing || guide?.leads) hand.stop();
   if (!ride) { hand.step(dt * 1000); controls.update(); }   // a ride (stepRide) sets the camera itself; the controls would pull it back
   north.draw(controls.getAzimuthalAngle());
   const dist = camera.position.distanceTo(controls.target);
@@ -6198,7 +6251,7 @@ window.__dbg = { get settled() { return settled; }, valuesOf, updateLods,
   get monuments() { return monuments; }, pinMonument, setMonuments, scenePlayer, renderer, setReal, sunShadows, skyMap, get life() { return life; }, stepLife, get furniture() { return furniture; }, get posts() { return posts; }, get shopSigns() { return shopSigns; }, stepFurniture, stats, goHome, viewAt, pick, uniforms, camera, controls, setLayer, layers, pinCard, showCard, building, get attrTally() { return attrTally; }, setHideEst, setPhotoOnly, setPlaques, get plaquesOn() { return plaquesOn; }, setMetro, get metroOn() { return metroOn; }, get storyLayers() { return [...storyLayers]; }, metroLayer,
   get ferries() { return ferries; }, setBoats, get boatTip() { return boatTip.shown; }, get boatsOn() { return boatsOn; }, pinStation, plaqueGroup, get photoGids() { return photoGids; }, meshes, labelGroup, get labels() { return labels; }, flyTo, faceNorth, startPlay, questClick, startQuest, get quests() { return quests; },
   get trams() { return trams; }, get roads() { return roads; }, get tramTip() { return tramTip.shown; }, tramOver,
-  get riding() { return ride ? ride.trip : null; }, rideLift, get wood() { return wood; }, get lifts() { return { ropeway, funicular }; }, startRide, endRide, sitAt, get ride() { return ride; }, rideLook, stepRide, stepEye, boarding, radio,
+  get riding() { return ride ? ride.trip : null; }, get guide() { return guide; }, openGuide, rideLift, get wood() { return wood; }, get lifts() { return { ropeway, funicular }; }, startRide, endRide, sitAt, get ride() { return ride; }, rideLook, stepRide, stepEye, boarding, radio,
   surfaceAt, setRelief, chooseRelief, get relief() { return relief; }, terrain: () => ({ state: terrainState, source: TERRAIN?.source, relief: uRelief.value, cutK: uCutK.value, chunks: chunkMeshes.length }),
   get timelineLabels() { return placedLabels; }, get pinned() { return pinnedGid; }, districtOf,
   get forced() { return forcedGid; }, force, scene, highlight: () => highlight.state(),

@@ -1,0 +1,104 @@
+"""web/data/guide.json: the digital tour's stops (web/guide.js), in the order it visits them.
+
+Where to stand is judged by eye on the map; what a stop says is only what its sources say, and each photograph is one the
+map already carries with its author and licence (data/<version>/cards.json, web/data/facts.json). Run: python -m scripts.build_guide
+"""
+import json
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+WIKI, HR = "https://en.wikipedia.org/wiki/", "https://hr.wikipedia.org/wiki/"
+
+# id, what to look at (metres east and south of the square, and over the ground), the camera (metres away, from which side
+# in degrees clockwise from the south, how far it goes round, how high), the photograph (a card's building or a fact's id)
+STOPS = [
+    dict(id="trg", at=(4, -3, 5), dist=106, az=62, sweep=30, el=24, photo="jelacic-1947", act="tram",
+         hr=("Trg bana Jelačića", "kip od 1866.", "", "Srce grada. Kip bana Jelačića postavljen je 1866., vlasti su ga uklonile 1947., a na trg se vratio 1990. Prvi konjski tramvaj prošao je ovuda 5. rujna 1891."),
+         en=("Ban Jelačić Square", "statue since 1866", "", "The heart of the city. The statue of Ban Jelačić was put up in 1866, taken away in 1947 and brought back in 1990. The first horse tram came through on 5 September 1891."),
+         src=[HR + "Kip_bana_Josipa_Jela%C4%8Di%C4%87a_u_Zagrebu", "https://zgh.hr/aktualnosti-10/novosti-170/120-obljetnica-organiziranoga-javnog-gradskog-prijevoza/895"]),
+    dict(id="dolac", at=(4, -108, 4), dist=112, az=20, sweep=-34, el=27, photo="dolac-1930",
+         hr=("Dolac", "1930.", "", "Gradska tržnica pod crvenim suncobranima, jedan kat iznad trga. Otvorena je 1. rujna 1930. na mjestu starih gradskih zidina."),
+         en=("Dolac", "1930", "", "The city’s market under its red parasols, a storey above the square. It opened on 1 September 1930 where the old town walls had stood."),
+         src=[HR + "Dolac_(Zagreb)"]),
+    dict(id="katedrala", at=(200, -162, 50), dist=248, az=-60, sweep=44, el=12, photo=92547,
+         hr=("Katedrala", "biskupija od 1094.", "Hermann Bollé, obnova nakon 1880.", "Biskupija na Kaptolu postoji od 1094. Potres 1880. srušio je svodove, a neogotičko lice s dva tornja dala joj je Bolléova obnova. Potres 2020. oštetio je vrh južnog tornja."),
+         en=("The cathedral", "a see since 1094", "Hermann Bollé, rebuilding after 1880", "Kaptol has been a bishop’s see since 1094. The earthquake of 1880 brought down the vaults, and Bollé’s rebuilding gave the church its two Gothic spires. The one of 2020 broke the tip of the southern spire."),
+         src=[WIKI + "Zagreb_Cathedral", HR + "Potres_u_Zagrebu_1880."]),
+    dict(id="markov-trg", at=(-268, -362, 11), dist=118, az=-14, sweep=40, el=30, photo=89286,
+         hr=("Markov trg", "crkva iz 13. st., krov iz obnove 1876.–1882.", "Friedrich von Schmidt i Hermann Bollé", "Na krovu crkve svetoga Marka složeni su od crijepa grb Trojedne Kraljevine i grb Zagreba. Na istom su trgu Hrvatski sabor i Banski dvori, sjedište Vlade."),
+         en=("St Mark’s Square", "church from the 13th century, roof from 1876–1882", "Friedrich von Schmidt and Hermann Bollé", "The tiles of St Mark’s roof show the arms of the Triune Kingdom and those of Zagreb. The same square holds the parliament and Banski dvori, the seat of the government."),
+         src=[WIKI + "St._Mark%27s_Church,_Zagreb", "https://vlada.gov.hr/banski-dvori-14972/14972"]),
+    dict(id="lotrscak", at=(-311, -146, 11), dist=112, az=-18, sweep=46, el=20, photo="uspinjaca-1890", act="funicular",
+         hr=("Lotrščak i uspinjača", "top od 1877., uspinjača od 1890.", "", "Iz kule Lotrščak svaki dan u podne opali grički top, prvi put 1. siječnja 1877. Ispod nje je od 1890. uspinjača, duga samo 66 metara."),
+         en=("Lotrščak and the funicular", "gun since 1877, funicular since 1890", "", "At noon every day a gun is fired from Lotrščak tower, as it first was on 1 January 1877. Below it runs the funicular of 1890, only 66 metres long."),
+         src=[HR + "Gri%C4%8Dki_top", "https://magazin.hrt.hr/zanimljivosti/zagrebacka-uspinjaca-slavi-136-godina-12946574"]),
+    dict(id="hnk", at=(-560, 402, 11), dist=128, az=150, sweep=52, el=18, photo=53482,
+         hr=("Hrvatsko narodno kazalište", "1895.", "Fellner i Helmer", "Otvoreno je 14. listopada 1895. Projektirao ga je bečki ured Fellner i Helmer, a otvorio car Franjo Josip I. udarcem srebrnog čekića."),
+         en=("Croatian National Theatre", "1895", "Fellner & Helmer", "It opened on 14 October 1895, to a design by the Viennese office of Fellner & Helmer. Emperor Franz Joseph I opened it with a stroke of a silver hammer."),
+         src=[HR + "Hrvatsko_narodno_kazali%C5%A1te_u_Zagrebu"]),
+    dict(id="mimara", at=(-768, 560, 10), dist=158, az=60, sweep=-40, el=22, photo=52749,
+         hr=("Muzej Mimara", "muzej od 1987.", "Ludwig i Hülssner; prenamjena Kuno Waidmann", "Neorenesansna školska palača na Rooseveltovu trgu. Muzej s darovanom zbirkom Ante Topića Mimare otvoren je u njoj 17. srpnja 1987."),
+         en=("Mimara Museum", "a museum since 1987", "Ludwig and Hülssner; conversion by Kuno Waidmann", "A neo-Renaissance school palace on Roosevelt Square. The museum with the collection given by Ante Topić Mimara opened in it on 17 July 1987."),
+         src=[WIKI + "Mimara_Museum"]),
+    dict(id="kolodvor", at=(118, 915, 10), dist=185, az=190, sweep=-32, el=15, photo=52207,
+         hr=("Glavni kolodvor", "1892.", "Ferenc Pfaff", "Pročelje je dugo 186,5 metara, a prvi su vlakovi stigli 1892. Pred njim je Tomislavac, početak niza parkova koji ide sve do Zrinjevca."),
+         en=("Main railway station", "1892", "Ferenc Pfaff", "Its front is 186.5 metres long, and the first trains came in 1892. Before it lies King Tomislav Square, where the row of parks up to Zrinjevac begins."),
+         src=[WIKI + "Zagreb_Glavni_kolodvor"]),
+    dict(id="umjetnicki", at=(107, 662, 12.5), dist=92, az=-26, sweep=50, el=14, photo=53044,
+         hr=("Umjetnički paviljon", "1898.", "Korb i Giergl; Fellner i Helmer", "Željezni kostur stajao je 1896. na Milenijskoj izložbi u Budimpešti, pa je preseljen u Zagreb. Kao izložbena kuća otvoren je 15. prosinca 1898."),
+         en=("Art Pavilion", "1898", "Korb and Giergl; Fellner & Helmer", "Its iron frame stood at the Millennium Exhibition in Budapest in 1896 and was then brought to Zagreb. It opened as a house for exhibitions on 15 December 1898."),
+         src=[WIKI + "Art_Pavilion,_Zagreb"]),
+    dict(id="mestrovic", at=(768, 350, 6), dist=104, az=-152, sweep=46, el=20, photo=54196,
+         hr=("Meštrovićev paviljon", "1938.", "Ivan Meštrović; Bilinić, Horvat, Zemljak", "Prsten od 36 kamenih stupova, dom hrvatskih likovnih umjetnika. Građen je od 1934. do 1938., a 1941. pretvoren je u džamiju s minaretima, koji su poslije uklonjeni."),
+         en=("Meštrović Pavilion", "1938", "Ivan Meštrović; Bilinić, Horvat, Zemljak", "A ring of 36 stone pillars, the home of Croatia’s artists. It was built from 1934 to 1938; in 1941 it became a mosque with minarets, which were later taken down."),
+         src=[WIKI + "Me%C5%A1trovi%C4%87_Pavilion"]),
+    dict(id="nsk", at=(20, 1815, 14), dist=205, az=38, sweep=30, el=20, photo=298673,
+         hr=("Nacionalna i sveučilišna knjižnica", "1995.", "Neidhardt, Hržić, Krznarić i Mance", "Kocke od kamena i stakla usred zelenila. Gradnja je počela 1988., a zgrada je otvorena 28. svibnja 1995."),
+         en=("National and University Library", "1995", "Neidhardt, Hržić, Krznarić and Mance", "Cubes of stone and glass among lawns. Building began in 1988 and it opened on 28 May 1995."),
+         src=[WIKI + "National_and_University_Library_in_Zagreb"]),
+    dict(id="msu", at=(337, 3820, 8), dist=205, az=-42, sweep=52, el=20, photo=None,
+         hr=("Muzej suvremene umjetnosti", "2009.", "Igor Franić", "Zgrada u obliku meandra, dignuta nad otvorenim trgom. Unutra se s kata na kat može i toboganom, djelom Carstena Höllera."),
+         en=("Museum of Contemporary Art", "2009", "Igor Franić", "A building in the shape of a meander, raised over an open square. Inside one may also go down by slide, a work by Carsten Höller."),
+         src=[WIKI + "Museum_of_Contemporary_Art,_Zagreb", "https://www.archdaily.com/94004/museum-of-contemporary-art-studio-za-arhitekturu-d-o-o/"]),
+    dict(id="arena", at=(-2651, 4627, 14), dist=330, az=-58, sweep=60, el=14, photo=None, light="night",
+         hr=("Arena Zagreb", "2008.", "", "Osamdeset i šest zakrivljenih betonskih rebara drži krov, a noću dvorana svijetli iznutra. Sagrađena je za Svjetsko rukometno prvenstvo 2009."),
+         en=("Arena Zagreb", "2008", "", "Eighty-six curved ribs of concrete hold the roof, and at night the hall glows from within. It was built for the World Handball Championship of 2009."),
+         src=[WIKI + "Arena_Zagreb"]),
+    dict(id="sljeme", at=(-2240, -9560, 34), dist=430, az=168, sweep=36, el=13, photo=None, act="sljeme",
+         hr=("Sljeme", "žičara od 2022.", "", "Vrh Medvednice, 1033 metra nad morem. Žičara vozi pet kilometara iz Gračanskog Dolja za šesnaestak minuta, a stara je išla od 1963. do 2007."),
+         en=("Sljeme", "cable car since 2022", "", "The top of Medvednica, 1,033 metres above the sea. The cable car takes some sixteen minutes over the five kilometres from Gračansko Dolje; the old one ran from 1963 to 2007."),
+         src=["https://www.zet.hr/home/cable-car/more-about/7773"]),
+]
+
+
+def main() -> None:
+    zagreb = ROOT / "web" / "data"
+    cards = {}
+    for f in sorted(zagreb.glob("v*-dense"))[-1].glob("cards/*.json"):
+        cards |= json.loads(f.read_text())
+    facts = {f["id"]: f for f in json.loads((zagreb / "facts.json").read_text())}
+
+    def photo(key):
+        if key is None:
+            return None
+        if isinstance(key, str):
+            p = facts[key]["photo"]
+            return dict(url=p["url"], by=p["author"], lic=p["licence"], page=p["page"])
+        p = cards[str(key)]["photo"]
+        assert (zagreb / "photos" / p["key"]).exists(), key
+        return dict(url=f"data/photos/{p['key']}", by=p["by"], lic=p["lic"], page=p["page"])
+
+    out = []
+    for s in STOPS:
+        x, z, up = s["at"]
+        row = dict(id=s["id"], x=x, z=z, up=up, dist=s["dist"], az=s["az"], sweep=s["sweep"], el=s["el"], photo=photo(s["photo"]), src=s["src"])
+        row |= {k: s[k] for k in ("act", "light") if k in s}
+        for lang in ("hr", "en"):
+            row[lang] = dict(zip(("name", "when", "who", "text"), s[lang], strict=True))
+        out.append(row)
+    (zagreb / "guide.json").write_text(json.dumps(out, ensure_ascii=False, indent=1) + "\n")
+    print(len(out), "stops")
+
+
+if __name__ == "__main__":
+    main()

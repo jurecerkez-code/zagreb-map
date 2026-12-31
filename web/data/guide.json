@@ -1,0 +1,430 @@
+[
+ {
+  "id": "trg",
+  "x": 4,
+  "z": -3,
+  "up": 5,
+  "dist": 106,
+  "az": 62,
+  "sweep": 30,
+  "el": 24,
+  "photo": {
+   "url": "data/facts/jelacic-1947.jpg",
+   "by": "Diego Delso",
+   "lic": "CC BY-SA 3.0",
+   "page": "https://commons.wikimedia.org/wiki/File:Estatua_de_Ban_Jelacic,_Zagreb,_Croacia,_2014-04-13,_DD_01.JPG"
+  },
+  "src": [
+   "https://hr.wikipedia.org/wiki/Kip_bana_Josipa_Jela%C4%8Di%C4%87a_u_Zagrebu",
+   "https://zgh.hr/aktualnosti-10/novosti-170/120-obljetnica-organiziranoga-javnog-gradskog-prijevoza/895"
+  ],
+  "act": "tram",
+  "hr": {
+   "name": "Trg bana Jelačića",
+   "when": "kip od 1866.",
+   "who": "",
+   "text": "Srce grada. Kip bana Jelačića postavljen je 1866., vlasti su ga uklonile 1947., a na trg se vratio 1990. Prvi konjski tramvaj prošao je ovuda 5. rujna 1891."
+  },
+  "en": {
+   "name": "Ban Jelačić Square",
+   "when": "statue since 1866",
+   "who": "",
+   "text": "The heart of the city. The statue of Ban Jelačić was put up in 1866, taken away in 1947 and brought back in 1990. The first horse tram came through on 5 September 1891."
+  }
+ },
+ {
+  "id": "dolac",
+  "x": 4,
+  "z": -108,
+  "up": 4,
+  "dist": 112,
+  "az": 20,
+  "sweep": -34,
+  "el": 27,
+  "photo": {
+   "url": "data/facts/dolac-1930.jpg",
+   "by": "Rilegator",
+   "lic": "CC BY-SA 4.0",
+   "page": "https://commons.wikimedia.org/wiki/File:Dolac_01.JPG"
+  },
+  "src": [
+   "https://hr.wikipedia.org/wiki/Dolac_(Zagreb)"
+  ],
+  "hr": {
+   "name": "Dolac",
+   "when": "1930.",
+   "who": "",
+   "text": "Gradska tržnica pod crvenim suncobranima, jedan kat iznad trga. Otvorena je 1. rujna 1930. na mjestu starih gradskih zidina."
+  },
+  "en": {
+   "name": "Dolac",
+   "when": "1930",
+   "who": "",
+   "text": "The city’s market under its red parasols, a storey above the square. It opened on 1 September 1930 where the old town walls had stood."
+  }
+ },
+ {
+  "id": "katedrala",
+  "x": 200,
+  "z": -162,
+  "up": 50,
+  "dist": 248,
+  "az": -60,
+  "sweep": 44,
+  "el": 12,
+  "photo": {
+   "url": "data/photos/2f1696e8ad9bbf81-1280.jpg",
+   "by": "VitVit",
+   "lic": "CC BY-SA 4.0",
+   "page": "https://commons.wikimedia.org/w/index.php?curid=85936177"
+  },
+  "src": [
+   "https://en.wikipedia.org/wiki/Zagreb_Cathedral",
+   "https://hr.wikipedia.org/wiki/Potres_u_Zagrebu_1880."
+  ],
+  "hr": {
+   "name": "Katedrala",
+   "when": "biskupija od 1094.",
+   "who": "Hermann Bollé, obnova nakon 1880.",
+   "text": "Biskupija na Kaptolu postoji od 1094. Potres 1880. srušio je svodove, a neogotičko lice s dva tornja dala joj je Bolléova obnova. Potres 2020. oštetio je vrh južnog tornja."
+  },
+  "en": {
+   "name": "The cathedral",
+   "when": "a see since 1094",
+   "who": "Hermann Bollé, rebuilding after 1880",
+   "text": "Kaptol has been a bishop’s see since 1094. The earthquake of 1880 brought down the vaults, and Bollé’s rebuilding gave the church its two Gothic spires. The one of 2020 broke the tip of the southern spire."
+  }
+ },
+ {
+  "id": "markov-trg",
+  "x": -268,
+  "z": -362,
+  "up": 11,
+  "dist": 118,
+  "az": -14,
+  "sweep": 40,
+  "el": 30,
+  "photo": {
+   "url": "data/photos/cd5137fd5b6448ea-1280.jpg",
+   "by": "Jorge Franganillo",
+   "lic": "CC BY 2.0",
+   "page": "https://commons.wikimedia.org/w/index.php?curid=121253602"
+  },
+  "src": [
+   "https://en.wikipedia.org/wiki/St._Mark%27s_Church,_Zagreb",
+   "https://vlada.gov.hr/banski-dvori-14972/14972"
+  ],
+  "hr": {
+   "name": "Markov trg",
+   "when": "crkva iz 13. st., krov iz obnove 1876.–1882.",
+   "who": "Friedrich von Schmidt i Hermann Bollé",
+   "text": "Na krovu crkve svetoga Marka složeni su od crijepa grb Trojedne Kraljevine i grb Zagreba. Na istom su trgu Hrvatski sabor i Banski dvori, sjedište Vlade."
+  },
+  "en": {
+   "name": "St Mark’s Square",
+   "when": "church from the 13th century, roof from 1876–1882",
+   "who": "Friedrich von Schmidt and Hermann Bollé",
+   "text": "The tiles of St Mark’s roof show the arms of the Triune Kingdom and those of Zagreb. The same square holds the parliament and Banski dvori, the seat of the government."
+  }
+ },
+ {
+  "id": "lotrscak",
+  "x": -311,
+  "z": -146,
+  "up": 11,
+  "dist": 112,
+  "az": -18,
+  "sweep": 46,
+  "el": 20,
+  "photo": {
+   "url": "data/facts/uspinjaca-1890.jpg",
+   "by": "Diego Delso",
+   "lic": "CC BY-SA 3.0",
+   "page": "https://commons.wikimedia.org/wiki/File:Funicular_de_Zagreb,_Croacia,_2014-04-20,_DD_01.JPG"
+  },
+  "src": [
+   "https://hr.wikipedia.org/wiki/Gri%C4%8Dki_top",
+   "https://magazin.hrt.hr/zanimljivosti/zagrebacka-uspinjaca-slavi-136-godina-12946574"
+  ],
+  "act": "funicular",
+  "hr": {
+   "name": "Lotrščak i uspinjača",
+   "when": "top od 1877., uspinjača od 1890.",
+   "who": "",
+   "text": "Iz kule Lotrščak svaki dan u podne opali grički top, prvi put 1. siječnja 1877. Ispod nje je od 1890. uspinjača, duga samo 66 metara."
+  },
+  "en": {
+   "name": "Lotrščak and the funicular",
+   "when": "gun since 1877, funicular since 1890",
+   "who": "",
+   "text": "At noon every day a gun is fired from Lotrščak tower, as it first was on 1 January 1877. Below it runs the funicular of 1890, only 66 metres long."
+  }
+ },
+ {
+  "id": "hnk",
+  "x": -560,
+  "z": 402,
+  "up": 11,
+  "dist": 128,
+  "az": 150,
+  "sweep": 52,
+  "el": 18,
+  "photo": {
+   "url": "data/photos/a3e3ef82d1621a5f-1280.jpg",
+   "by": "Diego Delso",
+   "lic": "CC BY-SA 3.0",
+   "page": "https://commons.wikimedia.org/w/index.php?curid=32425479"
+  },
+  "src": [
+   "https://hr.wikipedia.org/wiki/Hrvatsko_narodno_kazali%C5%A1te_u_Zagrebu"
+  ],
+  "hr": {
+   "name": "Hrvatsko narodno kazalište",
+   "when": "1895.",
+   "who": "Fellner i Helmer",
+   "text": "Otvoreno je 14. listopada 1895. Projektirao ga je bečki ured Fellner i Helmer, a otvorio car Franjo Josip I. udarcem srebrnog čekića."
+  },
+  "en": {
+   "name": "Croatian National Theatre",
+   "when": "1895",
+   "who": "Fellner & Helmer",
+   "text": "It opened on 14 October 1895, to a design by the Viennese office of Fellner & Helmer. Emperor Franz Joseph I opened it with a stroke of a silver hammer."
+  }
+ },
+ {
+  "id": "mimara",
+  "x": -768,
+  "z": 560,
+  "up": 10,
+  "dist": 158,
+  "az": 60,
+  "sweep": -40,
+  "el": 22,
+  "photo": {
+   "url": "data/photos/6a7be30dd56757a3-1280.jpg",
+   "by": "Bernard Gagnon",
+   "lic": "CC BY-SA 4.0",
+   "page": "https://commons.wikimedia.org/w/index.php?curid=91183417"
+  },
+  "src": [
+   "https://en.wikipedia.org/wiki/Mimara_Museum"
+  ],
+  "hr": {
+   "name": "Muzej Mimara",
+   "when": "muzej od 1987.",
+   "who": "Ludwig i Hülssner; prenamjena Kuno Waidmann",
+   "text": "Neorenesansna školska palača na Rooseveltovu trgu. Muzej s darovanom zbirkom Ante Topića Mimare otvoren je u njoj 17. srpnja 1987."
+  },
+  "en": {
+   "name": "Mimara Museum",
+   "when": "a museum since 1987",
+   "who": "Ludwig and Hülssner; conversion by Kuno Waidmann",
+   "text": "A neo-Renaissance school palace on Roosevelt Square. The museum with the collection given by Ante Topić Mimara opened in it on 17 July 1987."
+  }
+ },
+ {
+  "id": "kolodvor",
+  "x": 118,
+  "z": 915,
+  "up": 10,
+  "dist": 185,
+  "az": 190,
+  "sweep": -32,
+  "el": 15,
+  "photo": {
+   "url": "data/photos/8db5232d04b2a82c-1280.jpg",
+   "by": "Miroslav.vajdic",
+   "lic": "CC BY-SA 4.0",
+   "page": "https://commons.wikimedia.org/w/index.php?curid=104686178"
+  },
+  "src": [
+   "https://en.wikipedia.org/wiki/Zagreb_Glavni_kolodvor"
+  ],
+  "hr": {
+   "name": "Glavni kolodvor",
+   "when": "1892.",
+   "who": "Ferenc Pfaff",
+   "text": "Pročelje je dugo 186,5 metara, a prvi su vlakovi stigli 1892. Pred njim je Tomislavac, početak niza parkova koji ide sve do Zrinjevca."
+  },
+  "en": {
+   "name": "Main railway station",
+   "when": "1892",
+   "who": "Ferenc Pfaff",
+   "text": "Its front is 186.5 metres long, and the first trains came in 1892. Before it lies King Tomislav Square, where the row of parks up to Zrinjevac begins."
+  }
+ },
+ {
+  "id": "umjetnicki",
+  "x": 107,
+  "z": 662,
+  "up": 12.5,
+  "dist": 92,
+  "az": -26,
+  "sweep": 50,
+  "el": 14,
+  "photo": {
+   "url": "data/photos/a13c1e2f29fe7fd8-1280.jpg",
+   "by": "Bobonajbolji",
+   "lic": "CC BY-SA 4.0",
+   "page": "https://commons.wikimedia.org/w/index.php?curid=62829185"
+  },
+  "src": [
+   "https://en.wikipedia.org/wiki/Art_Pavilion,_Zagreb"
+  ],
+  "hr": {
+   "name": "Umjetnički paviljon",
+   "when": "1898.",
+   "who": "Korb i Giergl; Fellner i Helmer",
+   "text": "Željezni kostur stajao je 1896. na Milenijskoj izložbi u Budimpešti, pa je preseljen u Zagreb. Kao izložbena kuća otvoren je 15. prosinca 1898."
+  },
+  "en": {
+   "name": "Art Pavilion",
+   "when": "1898",
+   "who": "Korb and Giergl; Fellner & Helmer",
+   "text": "Its iron frame stood at the Millennium Exhibition in Budapest in 1896 and was then brought to Zagreb. It opened as a house for exhibitions on 15 December 1898."
+  }
+ },
+ {
+  "id": "mestrovic",
+  "x": 768,
+  "z": 350,
+  "up": 6,
+  "dist": 104,
+  "az": -152,
+  "sweep": 46,
+  "el": 20,
+  "photo": {
+   "url": "data/photos/ac75fecdfd6e615b-1280.jpg",
+   "by": "Diego Delso",
+   "lic": "CC BY-SA 3.0",
+   "page": "https://commons.wikimedia.org/w/index.php?curid=32424953"
+  },
+  "src": [
+   "https://en.wikipedia.org/wiki/Me%C5%A1trovi%C4%87_Pavilion"
+  ],
+  "hr": {
+   "name": "Meštrovićev paviljon",
+   "when": "1938.",
+   "who": "Ivan Meštrović; Bilinić, Horvat, Zemljak",
+   "text": "Prsten od 36 kamenih stupova, dom hrvatskih likovnih umjetnika. Građen je od 1934. do 1938., a 1941. pretvoren je u džamiju s minaretima, koji su poslije uklonjeni."
+  },
+  "en": {
+   "name": "Meštrović Pavilion",
+   "when": "1938",
+   "who": "Ivan Meštrović; Bilinić, Horvat, Zemljak",
+   "text": "A ring of 36 stone pillars, the home of Croatia’s artists. It was built from 1934 to 1938; in 1941 it became a mosque with minarets, which were later taken down."
+  }
+ },
+ {
+  "id": "nsk",
+  "x": 20,
+  "z": 1815,
+  "up": 14,
+  "dist": 205,
+  "az": 38,
+  "sweep": 30,
+  "el": 20,
+  "photo": {
+   "url": "data/photos/6b77c347bf76ac56-1280.jpg",
+   "by": "Branko Radovanović",
+   "lic": "CC BY-SA 3.0",
+   "page": "https://commons.wikimedia.org/w/index.php?curid=194007961"
+  },
+  "src": [
+   "https://en.wikipedia.org/wiki/National_and_University_Library_in_Zagreb"
+  ],
+  "hr": {
+   "name": "Nacionalna i sveučilišna knjižnica",
+   "when": "1995.",
+   "who": "Neidhardt, Hržić, Krznarić i Mance",
+   "text": "Kocke od kamena i stakla usred zelenila. Gradnja je počela 1988., a zgrada je otvorena 28. svibnja 1995."
+  },
+  "en": {
+   "name": "National and University Library",
+   "when": "1995",
+   "who": "Neidhardt, Hržić, Krznarić and Mance",
+   "text": "Cubes of stone and glass among lawns. Building began in 1988 and it opened on 28 May 1995."
+  }
+ },
+ {
+  "id": "msu",
+  "x": 337,
+  "z": 3820,
+  "up": 8,
+  "dist": 205,
+  "az": -42,
+  "sweep": 52,
+  "el": 20,
+  "photo": null,
+  "src": [
+   "https://en.wikipedia.org/wiki/Museum_of_Contemporary_Art,_Zagreb",
+   "https://www.archdaily.com/94004/museum-of-contemporary-art-studio-za-arhitekturu-d-o-o/"
+  ],
+  "hr": {
+   "name": "Muzej suvremene umjetnosti",
+   "when": "2009.",
+   "who": "Igor Franić",
+   "text": "Zgrada u obliku meandra, dignuta nad otvorenim trgom. Unutra se s kata na kat može i toboganom, djelom Carstena Höllera."
+  },
+  "en": {
+   "name": "Museum of Contemporary Art",
+   "when": "2009",
+   "who": "Igor Franić",
+   "text": "A building in the shape of a meander, raised over an open square. Inside one may also go down by slide, a work by Carsten Höller."
+  }
+ },
+ {
+  "id": "arena",
+  "x": -2651,
+  "z": 4627,
+  "up": 14,
+  "dist": 330,
+  "az": -58,
+  "sweep": 60,
+  "el": 14,
+  "photo": null,
+  "src": [
+   "https://en.wikipedia.org/wiki/Arena_Zagreb"
+  ],
+  "light": "night",
+  "hr": {
+   "name": "Arena Zagreb",
+   "when": "2008.",
+   "who": "",
+   "text": "Osamdeset i šest zakrivljenih betonskih rebara drži krov, a noću dvorana svijetli iznutra. Sagrađena je za Svjetsko rukometno prvenstvo 2009."
+  },
+  "en": {
+   "name": "Arena Zagreb",
+   "when": "2008",
+   "who": "",
+   "text": "Eighty-six curved ribs of concrete hold the roof, and at night the hall glows from within. It was built for the World Handball Championship of 2009."
+  }
+ },
+ {
+  "id": "sljeme",
+  "x": -2240,
+  "z": -9560,
+  "up": 34,
+  "dist": 430,
+  "az": 168,
+  "sweep": 36,
+  "el": 13,
+  "photo": null,
+  "src": [
+   "https://www.zet.hr/home/cable-car/more-about/7773"
+  ],
+  "act": "sljeme",
+  "hr": {
+   "name": "Sljeme",
+   "when": "žičara od 2022.",
+   "who": "",
+   "text": "Vrh Medvednice, 1033 metra nad morem. Žičara vozi pet kilometara iz Gračanskog Dolja za šesnaestak minuta, a stara je išla od 1963. do 2007."
+  },
+  "en": {
+   "name": "Sljeme",
+   "when": "cable car since 2022",
+   "who": "",
+   "text": "The top of Medvednica, 1,033 metres above the sea. The cable car takes some sixteen minutes over the five kilometres from Gračansko Dolje; the old one ran from 1963 to 2007."
+  }
+ }
+]
