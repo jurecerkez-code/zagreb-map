@@ -84,6 +84,7 @@ import { drawGraded, viewFrom, horizonFrom } from './graded.js';
 import { sightToGround } from './sight.js';
 import { ahead, steady } from './net.js';
 import { curtain, shareOf } from './curtain.js';
+import { startFacts } from './loading-facts.js';
 import { makeHand } from './hand.js';
 import { comeBack, cameBackTo } from './comeback.js';
 import { holdsPicture, makeQuality, makeStopwatch, REST_MS, cityFirst, restOf } from './quality.js';
@@ -199,6 +200,7 @@ const needed = { tries: Infinity, missed: n => { if (n === 3) weakLine(true); } 
 const QUERY = new URLSearchParams(location.search);
 const savedLang = () => { try { return localStorage.getItem('hfh-lang'); } catch { return null; } };
 let LANG = pickLang({ param: QUERY.get('lang'), saved: savedLang(), languages: navigator.languages || [navigator.language] });
+startFacts(() => LANG);
 let T = null;
 const FAILED = { en: 'Could not load the city data. Reload the page to try again.',
   hr: 'Podatke grada nije bilo moguće učitati. Ponovno učitajte stranicu.' };
