@@ -75,6 +75,12 @@ test('a wood near by has a tree between every four and bushes under them, never 
   assert.ok(cellsOf({ crown, lane, share: 2, mask: field(3) }).every(c => c < 1600));
   assert.ok(cellsOf({ crown, share: 2 }).every(c => c < 3200));     // no bush before the ways are known
 });
+test('under a closed roof of leaves the trees are strewn, in young woods too; a crown alone stays where the picture has it', () => {
+  const planted = (cls, crown) => { const c = makeCanopy({ THREE, mask: field(1), m, classes: [cls], mapped: [], material: null, surfaceAt: () => 0, crown }); c.look(320, 320, 60, true); return Array.from({ length: c.count }, (_, k) => c.tree(k)[0]); };
+  const all = cell => ({ x: (cell % 40) * 16, z: Math.floor(cell / 40) * 16, r: 6 }), some = cell => (cell % 2 && Math.floor(cell / 40) % 2 ? all(cell) : null);
+  for (const cls of ['forest', 'scrub']) { const x = planted(cls, all); assert.ok(x.length > 100 && x.filter(v => v % 16 === 0).length < x.length * 0.05, cls); }
+  for (const [cls, crown] of [['scrub', some], ['park', all]]) { const x = planted(cls, crown); assert.ok(x.length > 20 && x.every(v => v % 16 === 0), cls); }
+});
 test('a crown of the file stands within its own cell', () => {
   const buf = new ArrayBuffer(20 + 8), v = new DataView(buf), b = new Uint8Array(buf);
   v.setUint32(0, 0x31504e43, true); [3, 5, 2, 2].forEach((n, i) => v.setInt32(4 + 4 * i, n, true));

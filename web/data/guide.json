@@ -497,6 +497,59 @@
   }
  },
  {
+  "id": "bundek",
+  "x": 800,
+  "z": 3225,
+  "up": 2,
+  "dist": 420,
+  "az": 30,
+  "sweep": 44,
+  "el": 24,
+  "photo": null,
+  "src": [
+   "https://en.wikipedia.org/wiki/Bundek",
+   "https://www.frommers.com/destinations/zagreb/attractions/bundek-park"
+  ],
+  "hr": {
+   "name": "Bundek",
+   "when": "uređen sredinom 2000-ih",
+   "who": "",
+   "text": "Dva jezera uz Savu u Novom Zagrebu: Veliko, s plažom i pozornicom, i Malo, utočište ptica i biljaka. Park je velik oko 545 tisuća četvornih metara, a uređen je nakon desetljeća zapuštenosti."
+  },
+  "en": {
+   "name": "Bundek",
+   "when": "laid out in the mid-2000s",
+   "who": "",
+   "text": "Two lakes by the Sava in Novi Zagreb: the Big one with its beach and stage, and the Little one, a refuge for birds and plants. The park of some 545,000 square metres was laid out after decades of neglect."
+  }
+ },
+ {
+  "id": "pantovcak",
+  "x": -1490,
+  "z": -2737,
+  "up": 8,
+  "dist": 150,
+  "az": -20,
+  "sweep": 50,
+  "el": 24,
+  "photo": null,
+  "src": [
+   "https://en.wikipedia.org/wiki/Presidential_Palace,_Zagreb"
+  ],
+  "hr": {
+   "name": "Ured predsjednika",
+   "when": "1964.",
+   "who": "Vjenceslav Richter i Kazimir Ostrogović",
+   "text": "Vila Zagorje na Pantovčaku, u šumi iznad grada. Građena je od 1963. za Josipa Broza Tita, a od kraja 1991. u njoj radi predsjednik Republike Hrvatske."
+  },
+  "en": {
+   "name": "Office of the President",
+   "when": "1964",
+   "who": "Vjenceslav Richter and Kazimir Ostrogović",
+   "text": "Villa Zagorje on Pantovčak, in the woods above the city. It was built from 1963 for Josip Broz Tito, and since the end of 1991 the President of Croatia has worked here."
+  }
+ },
+ {
   "id": "sljeme",
   "x": -2240,
   "z": -9560,

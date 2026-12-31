@@ -17,6 +17,8 @@ import { TEACHERS, STARCEVIC, POST, teachersMesh, starcevicMesh, postMesh } from
 import { WESTIN, LISINSKI, HALL, DUBROVNIK, VJESNIK, ZAGREPCANKA, CIBONA, EUROTOWER, HOTO, KOCKICA, IBLER, STATION, westinMesh, lisinskiMesh, hallMesh, dubrovnikMesh, vjesnikMesh, zagrepcankaMesh, cibonaMesh, eurotowerMesh, hotoMesh, kockicaMesh, iblerMesh, stationMesh } from './towers.js';
 import { SKY, skyMesh, ZAGREBTOWER, zagrebtowerMesh, DRAZEN, drazenMesh } from './skyline.js';
 import { NEBODER, neboderMesh, FELLER, fellerMesh, GATE, gateMesh, EVANGELICAL, evangelicalMesh, CYRIL, cyrilMesh, VINCENT, vincentMesh, KALLINA, kallinaMesh } from './corners.js';
+import { RICHTER, richterMesh, RUDOLF, rudolfMesh, VOJKOVIC, vojkovicMesh, HOME, homeMesh, MUSIC, musicMesh, RADOVAN, radovanMesh, WEST, westMesh } from './quarters.js';
+import { STENJEVEC, stenjevecMesh, GRANESINA, granesinaMesh, VRAPCE, vrapceMesh, SESVETE, sesveteMesh, KLARA, klaraMesh, GRACANI, gracaniMesh, FAMILY, familyMesh, TAVELIC, tavelicMesh } from './parishes.js';
 import { LOWER, ANGLE, BRESTOVAC, SUMMIT, TOWER, lowerMesh, angleMesh, brestovacMesh, summitMesh, towerMesh } from './sljeme.js';
 
 export const KIND = { CONCRETE: 0, SKIN: 1, GLASS: 2, MEMBRANE: 3, METAL: 4, SKYLIGHT: 5, PAINT: 6, LAMP: 7, ROOF: 8, PANEL: 9, PHOTO: 10, PANE: 11, FOLD: 12, BEACON: 13, INDOOR: 14, GROUND: 15, STONE: 16, WATER: 17, PLASTER: 18, TILES: 19, LIGHTS: 20, CURTAIN: 21, WINDOW: 22, RAIL: 23, SHEET: 24, OFFICE: 25, BLUE: 26, BRONZE: 27 };
@@ -222,8 +224,13 @@ export const VENUES = [{ name: 'arena', at: ARENA, since: 2008, build: () => are
     ['sky', SKY, 2012, skyMesh, 'town'], ['zagrebtower', ZAGREBTOWER, 2006, zagrebtowerMesh, 'town'], ['drazen', DRAZEN, 1987, drazenMesh, 'town'],
     ['neboder', NEBODER, 1958, neboderMesh, 'town'], ['feller', FELLER, 1928, fellerMesh, 'town'], ['vrata', GATE, 1731, gateMesh, 'town'], ['evangelical', EVANGELICAL, 1884, evangelicalMesh, 'town'],
     ['cyril', CYRIL, 1886, cyrilMesh, 'town'], ['vincent', VINCENT, 1845, vincentMesh, 'town'], ['kallina', KALLINA, 1903, kallinaMesh, 'town'],
+    ['richter', RICHTER, 1968, richterMesh, 'town'], ['rudolf', RUDOLF, 1889, rudolfMesh, 'town'], ['vojkovic', VOJKOVIC, 1764, vojkovicMesh, 'town'], ['home', HOME, 1780, homeMesh, 'town'],
+    ['music', MUSIC, 1876, musicMesh, 'town'], ['radovan', RADOVAN, 1934, radovanMesh, 'town'], ['west', WEST, 1862, westMesh, 'town'],
     ['mosque', MOSQUE, 1987, mosqueMesh, 'town'], ['mirogoj', MIROGOJ, 1927, mirogojMesh, 'town'],
-    ['teachers', TEACHERS, 1889, teachersMesh, 'town'], ['starcevic', STARCEVIC, 1895, starcevicMesh, 'town'], ['post', POST, 1904, postMesh, 'town']]
+    ['teachers', TEACHERS, 1889, teachersMesh, 'town'], ['starcevic', STARCEVIC, 1895, starcevicMesh, 'town'], ['post', POST, 1904, postMesh, 'town'],
+    // The parish churches out in the quarters, one mesh of their own.
+    ['stenjevec', STENJEVEC, 1758, stenjevecMesh, 'parish'], ['granesina', GRANESINA, 1886, granesinaMesh, 'parish'], ['vrapce', VRAPCE, 1703, vrapceMesh, 'parish'], ['sesvete', SESVETE, 1773, sesveteMesh, 'parish'],
+    ['klara', KLARA, 1768, klaraMesh, 'parish'], ['gracani', GRACANI, 1610, gracaniMesh, 'parish'], ['family', FAMILY, 1937, familyMesh, 'parish'], ['tavelic', TAVELIC, 1943, tavelicMesh, 'parish']]
     .map(([name, at, since, mesh, set]) => ({ name, at, since, set, build: () => { const m = mason(); mesh(m, KIND); return m.out(); } }))];
 // Houses with a `set` stand in one mesh with the rest of it: one draw for a whole quarter of museums. It is made within
 // SET_FAR of the first of them, a house at a time, so that no frame waits for all. A low one far out is drawn only from

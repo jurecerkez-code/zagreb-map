@@ -6,6 +6,7 @@
 // when the eye first comes near and kept while it stays about.
 import { SHADOWMAP_GLSL, REAL_GLSL, STILL_LAYER } from './real.js';
 import { shoresInto } from './shores.js';
+import { LETTERS } from './palace.js';
 
 export const KIND = { shelter: 0, tramSign: 1, busSign: 2, bench: 3, seat: 4, bin: 5, bollard: 6, cycles: 7, postBox: 8, recycling: 9, kiosk: 10,
   table: 11, swing: 12, spring: 13, carousel: 14, seesaw: 15, climber: 16, slide: 17, fitness: 18, tower: 19, sandbox: 20, hoop: 21, playhouse: 22, hurdle: 23 };
@@ -261,6 +262,9 @@ export function kioskInto(b, [x, z], turn, number, ground) {
     const m = f + 1.9, slab = [0.30, 0.32, 0.335];
     own.box([m, 2.91, 0], [4.3, 0.18, 6.1], slab); own.box([m, 2.812, 0], [3.9, 0.016, 5.7], WHITE, 0, 'y');
     for (const u of [-0.9, 0.9]) own.box([m + u, 2.80, 0], [0.16, 0.012, 4.8], WHITE, 6, 'y');
+    // TISAK, on the sign and on the edge of the porch.
+    for (const [front, base, high] of [[f + 0.497, 2.25, 0.18], [m + 2.156, 2.84, 0.14]]) [...'TISAK'].forEach((q, i) => { for (const stroke of LETTERS[q].split('|')) { const pts = stroke.split(' ').map(v => v.split(',').map(Number)), k = high / 6, on = ([a, y], d) => [front, base + y * k + d[1], -((i - 2.4) * 5.6 + a) * k * 0.9 + d[0]];
+      for (let j = 0; j + 1 < pts.length; j++) { const [g0, g1] = [pts[j], pts[j + 1]], l = Math.hypot(g1[0] - g0[0], g1[1] - g0[1]), e = 0.55 * k, d = [-(g1[0] - g0[0]) / l * e, (g1[1] - g0[1]) / l * e], n = [-d[1], d[0]], sum = (s1, s2) => [d[0] * s1 + n[0] * s2, d[1] * s1 + n[1] * s2]; own.quad([on(g0, sum(-1, -1)), on(g1, sum(1, -1)), on(g1, sum(1, 1)), on(g0, sum(-1, 1))], [1, 0, 0], WHITE); } } });
     for (const [u, v] of [[-1.55, -2.8], [-1.55, 2.8], [1.95, -2.8], [1.95, 2.8]]) own.tube(m + u, v, 0, 2.82, 0.055, ZINC, 2, 0.055, 10, false);
   }
   for (let i = 0; i < own.pos.length; i += 3) {
