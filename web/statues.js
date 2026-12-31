@@ -34,8 +34,8 @@ export function benchesRight(data) {
   return { ...data, n, at: Float32Array.from([...keep.flatMap(i => [data.at[2 * i], data.at[2 * i + 1]]), ...BENCHES.flatMap(b => b.slice(0, 2))]),
     turn: with_(data.turn, BENCHES.map(b => b[2])), kind: Uint8Array.from(with_(data.kind, BENCHES.map(() => 3))), number: Uint8Array.from(with_(data.number, BENCHES.map(() => 0))) };
 }
-// The city model's own box of Strossmayer's pedestal, gone while ours stands; the place in uGoneMore after web/venues.js.
-const BOX = 53578, GONE = 7;
+// The city model's own box of Strossmayer's pedestal, gone while ours stands; the last place in uGoneMore.
+const BOX = 53578, GONE = 3;
 const BRONZE = 0, MARBLE = 20;
 const WOMAN = /\b(marija|majka|žena|djevojka|kupačica|balerina|katarina|ivana|ana|terezija|mother|woman|girl|dora|eva|vila|nimfa)\b/i;
 const SAINT = /\b(sv\.?|sveti|sveta|svetog|gospa|djevica|bogorodica|fra|kardinal|blaženi|biskup|papa|isus|krist|srce|saint|pope)(?=[\s.]|$)/i;

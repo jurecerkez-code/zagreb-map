@@ -145,6 +145,9 @@ test('a live feed that jumps 150 m never steps the drawn position', async ({ pag
       x: (swap ? fixture.p1.x : fixture.p0.x), z: (swap ? fixture.p1.z : fixture.p0.z), d: swap ? fixture.p1.d : fixture.p0.d, heading: 0 }] } });
   };
   await page.route(url => url.pathname === '/rt' || url.pathname.endsWith('/rt.json'), fulfill);
+  // What is measured is where a tram is from one frame to the next, not how fast a picture is painted. A small window
+  // gives a computer without a graphics card the frames the measure below asks for.
+  await page.setViewportSize({ width: 480, height: 300 });
   await boot(page);
   await settled(page);
   await expect.poll(() => page.evaluate(() => (window.__dbg?.trams?.list?.length || 0) > 0), { timeout: 180_000 }).toBe(true);
@@ -191,7 +194,9 @@ test('a live feed that jumps 150 m never steps the drawn position', async ({ pag
   console.log('[live-dbg] hook installed on trams.step; waiting through two poll cycles');
   // Wall-side invalidations keep the due frames flowing on a software box, so frames land whether or not the idle
   // tier would reach 20 fps on its own.
-  for (let i = 0; i < 40; i++) { await page.evaluate(() => window.__dbg.invalidate(1500)); await page.waitForTimeout(1500); }
+  // A minute holds both poll cycles; where a frame takes half a second to paint, it goes on until there are enough to
+  // measure by, for three minutes at most.
+  for (let i = 0, n = 0; i < 40 || (n <= 160 && i < 120); i++) { n = await page.evaluate(() => { window.__dbg.invalidate(1500); return window.__liveTrail.length; }); await page.waitForTimeout(1500); }
   const trail = await page.evaluate(() => window.__liveTrail);
   const real = trail.map(([t, x, z]) => [t, x, z]);
   console.log(`[live-dbg] trail=${trail.length} frames; drawn=`, JSON.stringify(await page.evaluate(() => window.__dbg.trams.drawn)));
