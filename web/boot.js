@@ -28,7 +28,7 @@ addEventListener('error', e => {
   box.id = 'curtain';
   box.className = 'curtain';
   box.innerHTML = `<div class="curtain-in"><p class="curtain-name">Zagreb</p><div class="curtain-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i></i></div>
-    <p class="curtain-line"><span class="curtain-what">${hr ? 'Učitavam grad' : 'Loading the city'}</span><span class="curtain-far"></span></p></div>`;
+    <p class="curtain-line"><span class="curtain-what">${hr ? 'Učitavam grad' : 'Loading the city'}</span><span class="curtain-far"></span></p><p class="curtain-fact"></p></div>`;
   box.querySelector('.curtain-bar').setAttribute('aria-label', hr ? 'Učitavanje grada' : 'Loading the city');
   asked.delete('lang');
   asked.delete('theme');   // an old link's palette, no longer a choice (web/look.js)
