@@ -264,7 +264,7 @@ export function towerMesh(m, KIND) {
 }
 
 // Where the stations stand and people walk round them: no tree grows there. [x, z, x, z, metres to either side].
-const YARDS = [[448.3, -5335, 447.1, -5368, 17], [420, -5280, 420, -5365, 16], [438.2, -5483.4, 435, -5506, 13], [435, -5506, 420.6, -5524, 13], [-1777.9, -8832, -1806, -8876, 17], [-1757, -8844, -1780, -8852, 11], [-2231, -9508, -2248, -9538, 15], [-2207, -9529, -2236, -9546, 10]];
+export const YARDS = [[448.3, -5335, 447.1, -5368, 17], [420, -5280, 420, -5365, 16], [438.2, -5483.4, 435, -5506, 13], [435, -5506, 420.6, -5524, 13], [-1777.9, -8832, -1806, -8876, 17], [-1757, -8844, -1780, -8852, 11], [-2231, -9508, -2248, -9538, 15], [-2207, -9529, -2236, -9546, 10]];
 export const onYard = (x, z) => YARDS.some(([a, b, c, d, r]) => { const t = Math.max(0, Math.min(1, ((x - a) * (c - a) + (z - b) * (d - b)) / ((c - a) ** 2 + (d - b) ** 2))); return Math.hypot(x - a - (c - a) * t, z - b - (d - b) * t) < r; });
 
 // Who waits for a cabin on the stations' floors, or has just left one: { x, z, up: metres over the ground at `foot`, foot,

@@ -38,9 +38,26 @@ export function monumentVariant(m) {
 }
 
 // Nearest segment, not nearest polyline vertex: square plazas and curved roads otherwise bias the front quite badly.
+// The box round each way, once for all who ask: a way whose box lies farther than the best so far is not walked.
+const BOXES = new WeakMap();
+function boxesOf(ways, points) {
+  const had = BOXES.get(points);
+  if (had?.ways === ways && had.n === ways.length) return had.box;
+  const box = new Float64Array(ways.length * 4);
+  ways.forEach((way, i) => {
+    let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+    for (let k = Number(way?.o) * 2, to = Math.min(points.length - 1, k + Number(way?.c) * 2); k < to; k += 2) { const x = points[k], z = points[k + 1]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (z < z0) z0 = z; if (z > z1) z1 = z; }
+    box.set([x0, z0, x1, z1], i * 4);
+  });
+  BOXES.set(points, { ways, n: ways.length, box });
+  return box;
+}
 export function nearestStreetDirection(x, z, ways = [], points = new Float32Array()) {
   let best = Infinity, target = null;
-  for (const way of ways || []) {
+  const list = ways || [], box = boxesOf(list, points);
+  for (let i = 0; i < list.length; i++) {
+    const way = list[i], bx = Math.max(0, box[i * 4] - x, x - box[i * 4 + 2]), bz = Math.max(0, box[i * 4 + 1] - z, z - box[i * 4 + 3]);
+    if (bx * bx + bz * bz > best) continue;
     const count = Number(way?.c), offset = Number(way?.o);
     if (!Number.isInteger(count) || !Number.isInteger(offset) || count < 2 || offset < 0) continue;
     for (let j = 0; j < count - 1; j++) {

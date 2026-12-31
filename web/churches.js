@@ -5,9 +5,9 @@
 // shows are like the ones it does. web/venues.js draws them, all in one mesh with the town's other great houses.
 import { palace } from './palace.js';
 
-const GOLD = [204, 164, 72], COPPER = [92, 112, 101], DARK = [44, 42, 42], round = (cx, cw, r, n, from = 0, to = 2 * Math.PI) => Array.from({ length: n }, (_, i) => { const a = from + (to - from) * i / (to - from > 6.28 ? n : n - 1); return [cx + r * Math.cos(a), cw + r * Math.sin(a)]; });
+const GOLD = [204, 164, 72], COPPER = [92, 112, 101], DARK = [44, 42, 42]; export const round = (cx, cw, r, n, from = 0, to = 2 * Math.PI) => Array.from({ length: n }, (_, i) => { const a = from + (to - from) * i / (to - from > 6.28 ? n : n - 1); return [cx + r * Math.cos(a), cw + r * Math.sin(a)]; });
 
-function chapel(m, KIND, turn) {
+export function chapel(m, KIND, turn) {
   const p = palace(m, KIND, turn);
   // A cross on a ball, its arms along u or along w.
   const cross = (u, w, y, h, tone = GOLD, along = 'w') => { p.lathe(u, w, y - 0.1, [[0.05, 0], [h * 0.09, h * 0.08], [0.05, h * 0.16]], KIND.PAINT, tone, 6); p.box(u, w, y, y + h, 0.05, 0.05, KIND.PAINT, tone); p.box(u, w, y + h * 0.62, y + h * 0.62 + 0.1, along === 'u' ? h * 0.26 : 0.05, along === 'u' ? 0.05 : h * 0.26, KIND.PAINT, tone); };

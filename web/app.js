@@ -34,7 +34,8 @@ import { makeStadium, boxesOf as boxesOfStadium, inside, BOWL } from './stadium.
 import { makeSport } from './sport.js';
 import { makeVenues, AIRFIELD, RING } from './venues.js';
 import { makeGuide, stand } from './guide.js';
-import { waiting, onYard } from './sljeme.js';
+import { waiting, onYard, YARDS } from './sljeme.js';
+import { roughly } from './lanes.js';
 import { makeWood, woodField } from './wood.js';
 import { makeAround } from './around.js';
 import { makeGraves } from './graves.js';
@@ -1713,10 +1714,11 @@ async function loadFacts() {
 // ---------- The two that go uphill ----------
 // The cable car to Sljeme (web/ropeway.js) and the funicular to the Upper Town (web/funicular.js): both run by the city's
 // own clock, and one can get into either (web/lifts.js).
-let ropeway = null, funicular = null, skilifts = null, ropewayData = null, underSeats = () => false;
+let ropeway = null, funicular = null, skilifts = null, ropewayData = null, underSeats = () => false, maybeRope = () => false;
 // The lane that is kept clear under the cable car's ropes, metres to either side, and the yards of its stations.
 const LANE = 9;
 const underRope = (x, z) => {
+  if (!maybeRope(x, z)) return false;                          // nearly everywhere, and asked for every cell of wood
   const line = ropewayData?.line ?? [];
   if (line.length && (onYard(x, z) || underSeats(x, z))) return true;
   for (let i = 1; i < line.length; i++) {
@@ -1740,6 +1742,8 @@ async function bringLifts() {
   await Promise.all([compiled(f.group, 'both'), compiled(w.group, 'both')]);
   scene.add(f.group, w.group, k.group);
   funicular = f; ropeway = w; skilifts = k; ropewayData = cable; underSeats = underLift(cable.lifts);
+  const lanes = [...cable.line.slice(1).map((b, i) => [cable.line[i][0], cable.line[i][1], b[0], b[1], LANE]), ...YARDS, ...cable.lifts.map(l => { const a = l.line[0], b = l.line.at(-1); return [a[0], a[1], b[0], b[1], 13 + 0.02 * Math.hypot(b[0] - a[0], b[1] - a[1])]; })];
+  maybeRope = roughly(lanes);
   veg?.bare(bareOf()); wood?.clear(woodField({ ...veg, bare: underRope }));
   arrive(300);
 }
