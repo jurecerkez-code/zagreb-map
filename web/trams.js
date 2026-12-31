@@ -328,6 +328,13 @@ export function makeNet(trams, shapeBuf, tripBuf, stopBuf) {
     return n ? { name: trams.stopNames[stops[c + 4]] || '', d: stops[c + 3] / 100, sec: stops[c + 1], index: n - 1 } : null;
   }
 
+  // The names of trip t's stops, in the order it calls at them.
+  function stopsOf(t) {
+    const out = [];
+    for (let i = stopStart[t]; i < stopStart[t + 1]; i++) { const name = trams.stopNames[stops[i * 5 + 4]] || ''; if (name && name !== out.at(-1)) out.push(name); }
+    return out;
+  }
+
   // Every trip running at second `sec` of the day: the schedule's own answer to how many trams are on the street.
   function runningAt(sec) {
     const out = [];
@@ -351,7 +358,7 @@ export function makeNet(trams, shapeBuf, tripBuf, stopBuf) {
 
   return {
     trams, trips, nTrips, tripByExternalId, tripOf, setDay, runs,
-    lineOf, headsignOf, pointAt, positionAt, projectAt, nextStopAt, runningAt, peakRunning, runAt, secondAt, clockOf,
+    lineOf, headsignOf, pointAt, positionAt, projectAt, nextStopAt, stopsOf, runningAt, peakRunning, runAt, secondAt, clockOf,
     shapeOf, startOf, endOf, lengthOf: t => shapeLength[shapeOf(t)],
   };
 }

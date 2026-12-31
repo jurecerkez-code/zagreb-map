@@ -100,6 +100,7 @@ const WIRE_FRAG = /* glsl */`
 const POLE_VERT = /* glsl */`
   in vec4 aAt;                // the foot or the lamp's middle; w: 0 a pole, 1 a lamp, 2 one of the centre's white poles
   out vec3 vN, vW;
+  out float vUp;              // metres over the pole's foot
   flat out float vLamp;
   // The centre's poles are white cast iron, as in the photographs of its houses: a drum, a slim shaft with a ring, a knob.
   const vec2 IRON[7] = vec2[7](vec2(0.175, -0.25), vec2(0.165, 1.24), vec2(0.092, 1.34), vec2(0.078, 5.70), vec2(0.104, 5.78), vec2(0.060, 8.02), vec2(0.0, 8.22));
@@ -119,7 +120,7 @@ const POLE_VERT = /* glsl */`
       if (ring == 5 && up > 0.99) r = 0.0;
       p = vec3(n.x * r, h - 0.25 * step(up, 0.01), n.z * r);
     }
-    vN = n; vLamp = aAt.w;
+    vN = n; vLamp = aAt.w; vUp = p.y;
     vW = aAt.xyz + p;
     gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0);
   }
@@ -131,6 +132,7 @@ const POLE_FRAG = /* glsl */`
   ${SHADOWMAP_GLSL}
   ${REAL_GLSL}
   in vec3 vN, vW;
+  in float vUp;
   flat in float vLamp;
   out vec4 o;
   void main() {
@@ -139,6 +141,9 @@ const POLE_FRAG = /* glsl */`
     bool lamp = vLamp > 0.5 && vLamp < 1.5;
     vec3 c = lamp ? vec3(0.80, 0.79, 0.75) : vLamp > 1.5 ? vec3(0.60, 0.60, 0.575) : vec3(0.105, 0.125, 0.115);
     vec3 lit = c * realLight(n, vis, lamp ? 1.0 : 0.8);
+    // A pole is round in the shade too: the sky is brighter on the sun's side of it, and by night the lamps stand to one side.
+    float side = dot(n.xz, normalize(uSun.xz + vec2(1e-4)));
+    if (!lamp) lit *= mix(1.0 + 0.20 * side, 0.62 + 0.46 * side, uNight) * (0.62 + 0.38 * smoothstep(0.0, 0.7, vUp));
     vec3 r = reflect(normalize(eye), n);
     lit += skyLin(r) * (0.03 + 0.25 * pow(1.0 - max(dot(-normalize(eye), n), 0.0), 4.0));
     lit = aerial(lit, eye);

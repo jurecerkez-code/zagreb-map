@@ -7,23 +7,24 @@
 import { SEATS } from './street.js';
 
 // x forward and y left of a section's middle, h over the rails; yaw left of forward and pitch up, as first looked.
-// The seats are at the back, the head turned half to the window: so the whole car lies ahead, its roof, its straps and
-// its people, and the street runs past beside it. Turned square to the pane, on a phone nothing of the tram was seen.
+// The seats are the single ones at the very back, the head turned to the window: the street runs past beside it and the
+// whole car lies ahead, its roof, its straps and its people. Turned square to the pane, on a phone nothing of the tram was seen.
 export const PLACES = {
-  right: { s: 4, x: -0.62, y: -0.58, h: 1.68, yaw: -0.46, pitch: 0.06, fov: 70, seat: [4, -0.7, -0.922] },
-  left: { s: 4, x: -0.62, y: 0.58, h: 1.68, yaw: 0.46, pitch: 0.06, fov: 70, seat: [4, -0.7, 0.922] },
-  front: { s: 0, x: 1.18, y: 0.30, h: 1.98, yaw: 0, pitch: -0.045, fov: 68 },
-  aisle: { s: 1, x: -2.9, y: -0.08, h: 2.0, yaw: -0.16, pitch: -0.04, fov: 76 },
+  right: { s: 4, x: -1.08, y: -0.74, h: 1.66, yaw: -0.40, pitch: 0.02, fov: 62, seat: [4, -1.15, -0.84] },
+  left: { s: 4, x: -1.08, y: 0.74, h: 1.66, yaw: 0.40, pitch: 0.02, fov: 62, seat: [4, -1.15, 0.84] },
+  front: { s: 0, x: 1.05, y: -0.46, h: 1.82, yaw: 0.05, pitch: -0.05, fov: 60 },      // at the glass behind the driver
+  aisle: { s: 3, x: -2.7, y: -0.06, h: 1.80, yaw: -0.10, pitch: -0.03, fov: 62 },
   outside: { s: 2, x: -9, y: -7.5, h: 3.1, yaw: 0.42, pitch: -0.05, fov: 46, out: true },
 };
 // Boarding one stands in the aisle: the car is 2.3 m wide, and only from there is it as roomy as it is, both rows of windows in view.
 export const ORDER = ['aisle', 'right', 'front', 'left', 'outside'];
 export const seatOf = place => (PLACES[place]?.seat ? SEATS.findIndex(s => s.s === PLACES[place].seat[0] && Math.abs(s.x - PLACES[place].seat[1]) < 0.01 && Math.abs(s.y - PLACES[place].seat[2]) < 0.01) : -1);
-// The seats kept empty for the view from a place: one's own, and those ahead of it whose heads would be all one saw.
+// The seats kept empty for the view from a place: one's own, and those just ahead whose heads would be all one saw.
 export function freeFor(place) {
-  const own = SEATS[seatOf(place)];
-  return own ? SEATS.map((s, i) => i).filter(i => { const s = SEATS[i], on = (s.x - own.x) * own.f; return s.s === own.s && Math.abs(s.y - own.y) < 0.5 && on > (Math.abs(s.y - own.y) < 0.1 ? -0.1 : 0.1) && on < 1.7; })
-    : PLACES[place] && !PLACES[place].out ? SEATS.map((s, i) => i).filter(i => { const s = SEATS[i], p = PLACES[place]; return s.s === p.s && s.x > p.x - 0.2 && s.x < p.x + 1.1; }) : [];
+  const p = PLACES[place], own = SEATS[seatOf(place)];
+  if (!p || p.out) return [];
+  const ahead = own ? 1.8 : 1.1, mine = s => s.s === p.s && (own ? s === own || s.y * own.y > 0 && s.x > own.x && s.x < own.x + ahead : s.x > p.x - 0.2 && s.x < p.x + ahead);
+  return SEATS.map((s, i) => i).filter(i => mine(SEATS[i]));
 }
 
 // The axes of a section's frame { x, y, z, fx, fy, fz }: forward, up and left.

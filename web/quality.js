@@ -63,6 +63,20 @@ export function crawlStep(i, costs, last = STEPS.length - 1) {
 // covered: the loading picture still stands in front of it, and nobody asked for a frame behind it.
 export const holdsPicture = ({ opened, houses, ready, cost, covered = false }) => covered || (opened < 0 ? houses > 0 && (!ready || cost >= 25) : opened < 3);
 
+// How long the map rests after a frame, in ms, by what still changes in it (web/app.js).
+// While the city loads, a slow device draws a quarter of the time and loads for the rest; a fast one never notices. Before
+// the map opens, and while its picture still covers it, nobody waits for a frame, only for the city: a tenth of the time then.
+export const cityFirst = (cost, open) => (cost < 40 ? 0 : Math.min(60000, (open ? 4 : 10) * cost));
+// fast: a hand, a flight or a ride moves the view, and nothing rests. arriving: a layer that just came in rises. weather,
+// people, trams: they move of their own accord, and that never takes all of a slow device: two thirds of it stay for the
+// cards and the buttons, and as long as the city loads they wait like everything else. A still map changes nothing: the GPU idles.
+export function restOf({ fast, loading, arriving, open, cost, steady, weather, people, trams }) {
+  if (fast || (!loading && arriving)) return 0;
+  if (loading) return arriving ? steady : open && (weather || people || trams()) ? Math.max(33, steady) : Infinity;
+  const ambient = ms => (cost < 60 ? ms : Math.max(ms, Math.min(3000, 3 * cost)));
+  return weather || people ? ambient(33) : trams() ? ambient(50) : Infinity;
+}
+
 // Asks the GPU when it is done with a frame, without ever waiting for the answer: `sent` right after the frame's
 // draws (true if this is the frame that is timed), `back` at the start of every later one, which gives the frame's cost once and null otherwise.
 export function makeStopwatch(gl) {

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { easeShown, prefAfterClick, unknownShown, UNKNOWN_IN_S } from '../unknown.js';
 import { WAVE_S } from '../fall.js';
+import { cityFirst, restOf } from '../quality.js';
 
 const app = readFileSync(new URL('../app.js', import.meta.url), 'utf8');
 const source = (startMarker, endMarker) => {
@@ -33,13 +34,13 @@ function unknownDrawLifecycle({ playing = true, pref = 'auto', shown = 0, settle
     postcard: { on: false }, camera: {}, trams: null, ride: null,
     quality: { frame() {} }, stepHoverTips() {}, cameraMoves: () => false,
     realWant: 0, life: null, mapRevealed: true, loaded: 1, frameMs: [16],
-    draws: [], curtain: { up: false },
+    draws: [], curtain: { up: false }, cityFirst, restOf,
   };
   const coveredSource = app.match(/covered: (.+?) \}\)\) return;/)[1];
   const factory = new Function('env', `
     const { uniforms, config, maskTarget, calm, easeShown, prefAfterClick, unknownShown, UNKNOWN_IN_S, WAVE_S, controls, filmNote, T, store, writePref,
       syncUnknownSwitch, drawHist, clearTimeout, setTimeout, postcard, camera, trams, ride, quality, cameraMoves,
-      stepHoverTips, realWant, life, mapRevealed, loaded, frameMs, draws, curtain } = env;
+      stepHoverTips, realWant, life, mapRevealed, loaded, frameMs, draws, curtain, cityFirst, restOf } = env;
     let playing = ${playing}, unknownPref = ${JSON.stringify(pref)}, unknownSolo = false, unknownWas = null;
     let arrivalTimer = null, dirtyUntil = 0, frameDue = -1, weatherMoved = false, lastDueAt = 0, due = 0, peeking = 0;
     let arrivedUntil = 0, settled = ${settled}, drew = false, drewAt = -Infinity, drawnMs = ${cost}, pace = 0;

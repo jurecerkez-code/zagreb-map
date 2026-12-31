@@ -55,7 +55,7 @@ test('a car keeps its distance: it brakes for one that stands and pulls away on 
   let x = 0, v = 13.9;
   for (let t = 0; t < 40; t += 0.05) { v = Math.max(0, v + idm(v, 13.9, 100 - x, 0) * 0.05); x += v * 0.05; }
   assert.ok(x > 90 && x < 100 && v < 0.3, `${x} ${v}`);
-  assert.ok(typeof laneOff === 'function' && SEATS.length > 30);
+  assert.ok(typeof laneOff === 'function' && SEATS.length === 41);
   assert.ok(busyness(17, 300) > busyness(3, 300));
 });
 
@@ -107,6 +107,7 @@ test('who holds a strap in the tram has a hand at it, and stands in the aisle', 
   const { gunzipSync } = await import('./unpack.mjs');
   const { parsePeople, gripOf, GRIP } = await import('../people.js');
   const { atStrap, STRAPS } = await import('../street.js');
+  const { RAIL } = await import('../tram-plan.js');
   const g = gunzipSync(readFileSync(new URL('../models/people.bin.gz', import.meta.url)));
   const { people, parents } = parsePeople(g.buffer.slice(g.byteOffset, g.byteOffset + g.length));
   for (const p of people) {
@@ -115,8 +116,8 @@ test('who holds a strap in the tram has a hand at it, and stands in the aisle', 
     for (const y of [0.4, -0.4]) for (const turn of [-0.5, 0, 0.5]) {
       const at = atStrap({ s: 1, x: 0.05, y }, turn, grip), f = [Math.cos(at.h), -Math.sin(at.h)], l = [Math.sin(at.h), Math.cos(at.h)];
       const hand = [0, 1].map(k => [at.x, at.y][k] + grip[2] * f[k] + grip[0] * l[k]);
-      assert.ok(Math.abs(hand[1] - Math.sign(y) * 0.56) < 1e-9);
-      assert.ok(STRAPS[1].some(x => Math.abs(x - hand[0]) < 1e-9));
+      assert.ok(Math.abs(hand[1] - Math.sign(y) * RAIL.y) < 1e-9);
+      assert.ok(STRAPS[1][y > 0 ? 1 : 0].some(x => Math.abs(x - hand[0]) < 1e-9));
       assert.ok(Math.abs(at.y) < 0.45, `stands ${at.y.toFixed(2)} m off the middle`);
     }
   }

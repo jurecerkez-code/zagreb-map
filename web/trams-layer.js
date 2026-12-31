@@ -6,7 +6,8 @@
 // The vehicle is the Blender model (web/tram-model.js): a 3 KB shell for the whole fleet, and the full one with its
 // cabin (360 KB, fetched when the first one comes near) for the few round the eye. Both are instanced, so a day's
 // fleet is some thirty draw calls near one and four from the air. Between the two, a tram too far off to look into is the
-// full model without its seats, straps, bogies and cab, on the same buffers: a third of the triangles.
+// full model without its seats, straps, bogies and cab, on the same buffers: a third of the triangles. The one tram the
+// visitor rides is a closer model still, its inside made for the eye that sits in it, fetched as the ride begins.
 //
 // Under the pointer, hitAt walks the drawn trams' own boxes (the pick pass leaves the trams out, as it leaves the boats
 // out: it reads a building id from a pixel) and reports how far along the ray the tram lies, so app.js can ask the pick
@@ -14,7 +15,8 @@
 import { steady } from './net.js';
 import { parseTrams, makeNet, tramNow, tramInfo, tramHtml, matchLive, LIVE, spaceOut, spacing, glideAll, easeLate } from './trams.js';
 import { gunzip } from './gz.js';
-import { poseTram, hitTram, makeTramSet, loadTram, WIDTH } from './tram-model.js';
+import { poseTram, hitTram, makeTramSet, makeCarSun, loadTram } from './tram-model.js';
+import { makePanels, makeDesk } from './tram-panels.js';
 import { MOVER_LAYER } from './real.js';
 import { localRtAllowed } from './startup-load.js';
 
@@ -24,7 +26,8 @@ const NEAR_CAP = 9;         // and how many can be
 const LOOK_M = 110;         // and inside which its seats can be told: past it the model goes without them
 const LIFT = 0.02;          // metres of the rail's head over the ground
 
-export async function makeTrams({ THREE, base, scene, camera, surfaceAt, uniforms, on = true, models = 'models/', compiled = async () => {} }) {
+// small: a phone, which takes the smaller sheet of printed things and the smaller map of the sun in the car.
+export async function makeTrams({ THREE, renderer, base, scene, camera, surfaceAt, uniforms, on = true, small = false, models = 'models/', compiled = async () => {} }) {
   const meta = await (await steady(`${base}trams.json`)).json();
   const trams = parseTrams(meta);
   const [shapeBuf, tripBuf, stopBuf, railBuf] = await Promise.all(['trams_shapes.bin.gz', 'trams_trips.bin.gz',
@@ -69,7 +72,7 @@ export async function makeTrams({ THREE, base, scene, camera, surfaceAt, uniform
 
   // ---- the vehicles
   const cap = Math.max(net.peakRunning(), 320);
-  const far = makeTramSet({ THREE, uniforms, model: await loadTram(THREE, models, true), cap, name: 'tram', detailed: false });
+  const far = makeTramSet({ THREE, uniforms, model: await loadTram(THREE, models, '-far'), cap, name: 'tram', detailed: false });
   far.group.traverse(o => o.layers.enable(MOVER_LAYER));     // the shells cast the shadows of the whole fleet
   group.add(far.group);
   let near = null, mid = null, asked = null;
@@ -82,6 +85,18 @@ export async function makeTrams({ THREE, base, scene, camera, surfaceAt, uniform
     group.add(near.group, mid.group);
     return near;
   }));
+  // The ridden tram's own model. Until it is here the ride is in the plain one, and stays there if it never comes.
+  let inner = null, askedIn = null, carSun = null;
+  let panels = null;
+  const loadInside = () => (askedIn ??= Promise.all([loadNear(), loadTram(THREE, models, '-in')]).then(async ([plain, model]) => {
+    panels ??= { ...makePanels({ THREE, scale: small ? 1 : 2 }), desk: makeDesk({ THREE }) };
+    const set = makeTramSet({ THREE, uniforms, model, cap: 1, name: 'tram-in', detailed: true, panels });
+    carSun = makeCarSun({ THREE, renderer, near: plain, shared: set.shared, size: small ? 1024 : 2048, every: small ? 3 : 2 });
+    await Promise.all([compiled(set.group), set.lit]);
+    group.add(set.group);
+    inner = set;
+    return inner;
+  }).catch(e => { askedIn = null; throw e; }));
 
   const ground = (x, z) => surfaceAt(x, z) + LIFT;
   // A point of trip t's track, straight on past both of its ends: a tram at the terminus is as long as any other.
@@ -141,7 +156,7 @@ export async function makeTrams({ THREE, base, scene, camera, surfaceAt, uniform
 
   let show = on;
   group.visible = show;
-  let ticks = 0, drawn = [], riding = null;
+  let ticks = 0, drawn = [], riding = null, eyeAt = { section: 1, x: 0 };
   const apart = spacing(), moving = new Map();    // who waits behind whom; where each tram really is, and how fast
   const rows = new Map();      // trip -> its row of the display's texture
 
@@ -187,7 +202,7 @@ export async function makeTrams({ THREE, base, scene, camera, surfaceAt, uniform
     if (close.length) loadNear().catch(() => {});
     const full = new Set(near ? close.map(e => e.trip) : []);
     for (const t of rows.keys()) if (!full.has(t)) rows.delete(t);
-    let n = 0, m = 0, q = 0;
+    let n = 0, m = 0, q = 0, own = 0;
     for (const e of drawn) {
       e.pose = poseTram(trackOf(e.trip), ground, e.d);
       far.put(n++, e.pose);
@@ -200,17 +215,32 @@ export async function makeTrams({ THREE, base, scene, camera, surfaceAt, uniform
         const line = net.lineOf(e.trip);
         near.writeSign(r, line?.short || line?.id || '', (net.headsignOf(e.trip) || '').toLocaleUpperCase('hr'));
       }
-      const as = { row: rows.get(e.trip), ridden: e.trip === riding, run: e.d, speed: e.speed, notch: e.notch, door: e.door };
-      if (as.ridden || e.eye < LOOK_M) near.put(m++, e.pose, as); else mid.put(q++, e.pose, as);
+      const as = { row: rows.get(e.trip), ridden: e.trip === riding, speed: e.speed, notch: e.notch, door: e.door };
+      if (as.ridden && inner) { dressInside(e); inner.put(own++, e.pose, { ...as, row: 0 }); }
+      else if (as.ridden || e.eye < LOOK_M) near.put(m++, e.pose, as);
+      else mid.put(q++, e.pose, as);
     }
     // The shells of the trams drawn in full stay in the buffers' tail: the shadow pass wants them, the eye does not.
     far.end(n);
     near?.end(m);
     mid?.end(q);
+    inner?.end(own);
     far.hide(new Set(drawn.map((e, i) => (full.has(e.trip) ? i : -1)).filter(i => i >= 0)));
     rails.visible = !(uniforms.uCarOn?.value > 0.5);          // the real street has its own, of steel (web/carpet.js)
     // heights follow the ground slowly: the hills slider and a terrain that lands after the trams
     if (++ticks % 120 === 1 && rails.visible) liftRails();
+  }
+
+  // What the ridden tram says inside: its sign, the line's map with the stops of this very run, the stop that comes next,
+  // and the sun where it stands.
+  function dressInside(e) {
+    const line = net.lineOf(e.trip), number = line?.short || line?.id || '', to = net.headsignOf(e.trip) || '';
+    inner.writeSign(0, number, to.toLocaleUpperCase('hr'));
+    const s = statusOf(e), sec = tramClock();
+    panels.desk.show({ speed: (e.speed || 0) * 3.6, stop: s?.stop || to, doors: e.door > 0.05, line: `${number} ${to}`, clock: `${Math.floor(sec / 3600) % 24}:${String(Math.floor(sec / 60) % 60).padStart(2, '0')}` });
+    inner.say((s?.stop || to).toLocaleUpperCase('hr'));
+    panels.line({ number, colour: /^#?f{3,6}$/i.test(line?.colour || 'fff') ? '#1450b4' : line.colour, stops: net.stopsOf(e.trip) });
+    carSun.step({ pose: e.pose, ...eyeAt, sun: uniforms.uSun.value, night: uniforms.uNight.value > 0.5, door: e.door });
   }
 
   // ---- under the pointer
@@ -274,10 +304,12 @@ export async function makeTrams({ THREE, base, scene, camera, surfaceAt, uniform
     newRails: trams.rails.index.filter(w => w.zet).map(w => railPts.slice(w.offset * 2, (w.offset + w.count) * 2)),
     step, hitAt, boarding, statusOf, wakes, placeOf, trackOf, loadNear,
     // The tram the visitor sits in: it is always the full model, and its panes know which side they are seen from.
-    ride(trip) { riding = trip ?? null; return riding === null ? null : loadNear(); },
+    ride(trip) { riding = trip ?? null; if (riding === null) { carSun?.off(); return null; } return loadInside(); },
+    // Where in it the visitor is: the section, and metres forward of its middle.
+    eyeIn(section, x) { eyeAt = { section, x }; },
     setNight() {},                                     // the model takes the map's own light (web/real.js)
     get on() { return show; },
-    get near() { return near; },
+    get near() { return near; }, get inner() { return inner; }, get panels() { return panels; },
     // Issue #23: the render loop asks this before it grants trams their 20 fps idle tier — one drawn tram inside the
     // camera's frustum keeps the cadence, an empty frustum drops the frame rate to zero.
     inView(cam) {

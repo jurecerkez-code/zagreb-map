@@ -3,6 +3,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { PLACES, ORDER, seatOf, freeFor, axes, fovFor, makeHead, eyeOf } from '../passenger.js';
 import { poseTram, SECTIONS, WIDTH } from '../tram-model.js';
+import { SEATS } from '../street.js';
+import { PLAN, SECTION_MESH } from '../tram-plan.js';
 
 const pose = poseTram(d => ({ x: d, z: 0 }), () => 0, 0), rest = { fwd: 0, left: 0, up: 0, yaw: 0, pitch: 0, roll: 0 };
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -41,11 +43,25 @@ test('from a seat one sees that one sits in a tram: the roof, the car ahead and 
   }
 });
 
-test('the seats ahead stay empty, and no others', () => {
-  assert.equal(freeFor('right').length, 5);                        // one's own, and the two pairs ahead
-  assert.ok(freeFor('right').includes(seatOf('right')) && !freeFor('right').includes(seatOf('left')));
-  assert.ok(freeFor('aisle').length > 0 && freeFor('aisle').every(i => !freeFor('right').includes(i)));
+test('one\'s own seat stays empty and the one whose sitter would be all one saw, and no others', () => {
+  for (const side of ['right', 'left']) {
+    const free = freeFor(side), own = SEATS[seatOf(side)];
+    assert.equal(free.length, 2, side);
+    assert.ok(free.includes(seatOf(side)));
+    assert.ok(free.every(i => SEATS[i].s === own.s && SEATS[i].y * own.y > 0 && SEATS[i].x >= own.x));
+  }
+  assert.ok(!freeFor('right').some(i => freeFor('left').includes(i)));
+  assert.ok(freeFor('aisle').length <= 2 && freeFor('front').length <= 2, 'the tram is not emptied for the view');
   assert.deepEqual(freeFor('outside'), []);
+});
+
+test('the eye of one who sits is over that seat, and who stands does not stand in one, nor in a pole', () => {
+  for (const name of ORDER.filter(n => !PLACES[n].out)) {
+    const p = PLACES[name], own = SEATS[seatOf(name)];
+    if (own) { assert.ok(p.s === own.s && Math.abs(p.x - own.x) < 0.2 && Math.abs(p.y - own.y) < 0.2, name); continue; }
+    for (const s of SEATS.filter(s => s.s === p.s)) assert.ok(Math.hypot(s.x - p.x, s.y - p.y) > 0.42, `${name} stands in the seat at ${s.x}, ${s.y}`);
+    for (const [x, y] of PLAN[SECTION_MESH[p.s]].poles) assert.ok(Math.hypot(x - p.x, y - p.y) > 0.2, `${name} stands in the pole at ${x}, ${y}`);
+  }
 });
 
 test('the axes are square and the sight line is a unit, whatever the head does', () => {

@@ -27,6 +27,8 @@ page.on('requestfinished', async r => {
 });
 const result = { base, network: '4 Mbit/s CDP', phases: {}, errors, missing, rejected, optional404 };
 let phase = 'launch';
+// What held the first load up the longest, [ms since it began, for how long]: a slow run says where it stood still.
+const held = () => page.evaluate(() => window.__loadAudit.held.sort((a, b) => b[1] - a[1]).slice(0, 12).sort((a, b) => a[0] - b[0]));
 const deadline = setTimeout(() => {
   result.fatal = `probe did not finish within ${DEADLINE_MS} ms (stuck in "${phase}")`;
   console.error(`LOAD BUDGET: probe failed: ${result.fatal}`);
@@ -38,7 +40,8 @@ const deadline = setTimeout(() => {
   process.exit(1);
 }, DEADLINE_MS);
 await context.addInitScript(() => {
-  window.__loadAudit = { revealedAt: null, requests: [] };
+  window.__loadAudit = { revealedAt: null, requests: [], held: [] };
+  new PerformanceObserver(l => { for (const e of l.getEntries()) window.__loadAudit.held.push([Math.round(e.startTime), Math.round(e.duration)]); }).observe({ type: 'longtask', buffered: true });
   const sample = () => {
     const loader = document.getElementById('loading');
     if (!loader?.hidden || window.__loadAudit.revealedAt !== null) return;
@@ -65,6 +68,7 @@ try {
   }, null, { timeout: 240_000 });
   result.phases.fullMs = Date.now() - started;
   result.stats = await page.evaluate(() => window.__dbg.stats());
+  result.longTasks = await held();
   await page.waitForTimeout(3000);
   // The second visit starts on an empty tab. A reload waits for the old page to finish the picture it is on, which in
   // software GL is seconds, and counts them as the new page's.
@@ -87,6 +91,7 @@ try {
   });
 } catch (error) {
   result.fatal = error.stack || String(error);
+  result.longTasks ??= await held().catch(() => null);
   process.exitCode = 1;
 } finally {
   clearTimeout(deadline);
