@@ -145,9 +145,9 @@ test('on a phone: both tabs fit, the timeline reads without sideways scrolling, 
   await ctx.close();
 });
 
-for (const look of ['arg', 'kalk', 'blatimme', 'paper']) {
-  test(`What's new reads in the ${look} look (axe: no contrast or ARIA problems)`, async ({ page }) => {
-    await open(page, `?theme=${look}#about/news`);
+{
+  test(`What's new reads (axe: no contrast or ARIA problems)`, async ({ page }) => {
+    await open(page, '#about/news');
     await expect(page.locator('#about-panel-news')).toBeVisible();
     const found = (await new AxeBuilder({ page }).include('#about').analyze()).violations
       .filter(v => v.impact === 'serious' || v.impact === 'critical').map(v => `${v.id}: ${v.nodes.map(n => n.target).join(', ')}`);

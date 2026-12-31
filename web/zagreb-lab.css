@@ -537,8 +537,6 @@
 [data-ui="lab"] .about .tabs button[aria-selected="true"] { background: var(--surface-overlay); color: var(--ink); text-decoration: none; }
 [data-ui="lab"] .about .about-close,
 [data-ui="lab"] .look .look-close { background: var(--bg); color: var(--accent); }
-[data-ui="lab"] .look .look-name { font-family: Inter, Arial, sans-serif; font-feature-settings: var(--tablk); }
-[data-ui="lab"] .look button[aria-pressed="true"] { background: var(--surface-overlay); }
 [data-ui="lab"] .look input[type="range"] { accent-color: var(--accent); }
 
 [data-ui="paper"] .lab-control-label,

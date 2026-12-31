@@ -469,16 +469,16 @@ test('a link\'s ?relief= sets the Hills slider until it is moved, which drops it
   test.skip(!config.terrain, 'this build has no terrain');
   await risen(page);
   expect((await terrain(page)).relief).toBe(config.terrain.reliefMax);
-  await page.goto('/?relief=1.5&theme=kalk');
+  await page.goto('/?relief=1.5&lang=en');
   await risen(page);
   expect((await terrain(page)).relief).toBe(1.5);
   await page.locator('.look-open').click();
   expect(await sliderUi(page)).toEqual(['1.5', '1.5×', '1.5×', 'Ground heights exaggerated 1.5×']);
-  expect(new URL(page.url()).search).toBe('?relief=1.5&theme=kalk');
+  expect(new URL(page.url()).search).toBe('?relief=1.5&lang=en');
   await page.locator('#look [data-relief]').focus();
   await page.keyboard.press('ArrowRight');
   expect(await sliderUi(page)).toEqual(['2', '2×', '2×', 'Ground heights exaggerated 2×']);
-  expect(new URL(page.url()).search).toBe('?theme=kalk');
+  expect(new URL(page.url()).search).toBe('?lang=en');
   expect(await page.evaluate(() => localStorage.getItem('hfh-relief'))).toBe('2');
   await page.reload();
   await risen(page);
@@ -615,7 +615,7 @@ test('a build without terrain draws the flat map with no Ground row', async ({ p
   expect(await terrain(page)).toMatchObject({ state: 'flat', relief: 0, chunks: 0 });
   expect(await page.evaluate(() => window.__dbg.camera.far)).toBe(60_000);
   await page.locator('.look-open').click();
-  await expect(page.locator('#look .look-card').first()).toBeVisible();
+  await expect(page.locator('#look [data-atmos]').first()).toBeVisible();
   expect(await page.locator('#look [data-relief], #relief-title').count()).toBe(0);
   expect(terrainAsked).toBe(0);
   expect(errors).toEqual([]);

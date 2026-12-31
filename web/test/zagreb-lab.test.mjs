@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { DEFAULT_LOOK, initialLook } from '../look.js';
+import { DEFAULT_LOOK } from '../look.js';
 import { THEMES } from '../themes.js';
 import { LAB_UI, PAPER_UI, chromeKind, chromeTokens } from '../zagreb-lab.js';
 
@@ -15,14 +15,9 @@ const contrast = (a, b) => {
   return (hi + 0.05) / (lo + 0.05);
 };
 
-test('@zagreb-lab Lab is the first-run chrome while Foto stays the default map look', () => {
+test('@zagreb-lab Lab is the first-run chrome while Foto is the map\'s one look', () => {
   assert.equal(DEFAULT_LOOK, 'foto');
-  assert.equal(chromeKind(initialLook('', null)), 'lab');
-  assert.deepEqual(Object.keys(THEMES)[0], 'lab');
-  for (const [query, stored, expected] of [
-    ['', null, 'foto'], ['', 'paper', 'paper'], ['', 'bogus', 'foto'],
-    ['?theme=blatimme', 'paper', 'blatimme'], ['?theme=bogus', null, 'foto'],
-  ]) assert.equal(initialLook(query, stored), expected);
+  assert.equal(chromeKind(DEFAULT_LOOK), 'lab');
 });
 
 test('@zagreb-lab map and chrome remain separate scene/paper decisions', () => {

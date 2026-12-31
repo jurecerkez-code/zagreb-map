@@ -1,5 +1,7 @@
 # Zagreb Lab worksheet
 
+> Since 31.12.2026 the page has one look, the city as it is (`foto`), under this chrome. The other palettes in `web/themes.js` are no longer offered, remembered or reachable by `?theme=` (`web/look.js`); what follows about choosing a look is history.
+
 Issue: [zagreb-map #34](https://github.com/jurecerkez-code/zagreb-map/issues/34). The page chrome is deliberately separate from the map renderer, period gateway and elevation pipeline.
 
 ## Public references actually read

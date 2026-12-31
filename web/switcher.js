@@ -1,20 +1,17 @@
-// The Look button and its panel: one card per look (web/look.js), each with the look's name in its own font and
-// a strip of its twelve period colours on its own ground, the current one pressed. A popover under the button on
-// a desktop, a bottom sheet on a phone (styles.css). A tap switches at once and the panel stays open, so the looks
-// can be compared; Escape, the close button, a click outside or the focus leaving closes it. Tab or the arrow keys
-// move between the cards, Enter or Space picks one. The atmosphere row, headed Weather (Clear, Snow, Rain, Fog: app.js
+// The Look button and its panel: the weather over the map, what is shown on it and how high its hills stand. A popover
+// under the button on a desktop, a bottom sheet on a phone (styles.css). A tap switches at once and the panel stays open;
+// Escape, the close button, a click outside or the focus leaving closes it. Tab or the arrow keys move along the weathers,
+// Enter or Space picks one. The atmosphere row, headed Weather (Clear, Snow, Rain, Fog: app.js
 // adds them from web/weather.js), appears once there is an atmosphere besides 'none'. "Show on the map" holds the
 // map's layer switches (Tunnelbanan, the boats, the plaques, the photo highlight); while one differs from its default
 // (most are off by default, the boats on), a dot on the Look button says so with the panel closed. A second row of
 // switches (extras: the Quests and walks switch) sits under its own heading and never lights the dot. The Ground row's
 // Hills slider scales the relief; it has the arrow keys while focused.
-import { THEMES } from './themes.js';
-
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 // button: the Look button; panel: an empty <dialog>; looks: createLooks(); t: app.js's string table. relief (
-// optional): {available, value, max, step, disabled, choose(v), label(v), note()}, the Hills slider, a row under the
-// looks once available, from 0 (flat) to max, with its value (label: "Flat", "1×") and its honesty line (what the map
+// optional): {available, value, max, step, disabled, choose(v), label(v), note()}, the Hills slider, a row of its own
+// once available, from 0 (flat) to max, with its value (label: "Flat", "1×") and its honesty line (what the map
 // shows now); disabled (the terrain did not load) dims it and a move snaps back, changing nothing.
 // layers (optional): {title(), items()}, items() the switches to show, each {id, label, on, set(v), default?, hint?:
 // {id, cls, text}}; the button keeps the id, a hint line shows while on; default (false unless given) is the switch's
@@ -45,22 +42,13 @@ export function mountSwitcher({ button, panel, looks, t, relief = null, layers =
       <div class="${cls}" role="group" aria-labelledby="${id}">${items.map(L => `<div class="est-row">
         <button class="switch" id="${L.id}" data-layer aria-pressed="${L.on}"${L.hint ? ` aria-describedby="${L.hint.id}"` : ''}><span class="toggle" aria-hidden="true"></span>${
         esc(L.label)}</button>${L.hint ? `<span class="${L.hint.cls}" id="${L.hint.id}"${L.on ? '' : ' hidden'}>${esc(L.hint.text)}</span>` : ''}</div>`).join('')}</div>`;
-  const card = l => {
-    const th = THEMES[l.id];
-    return `<button class="look-card" data-look="${l.id}" aria-pressed="${l.id === looks.current}"
-      style="--card-bg:${th.ui['--panel']};--card-ink:${th.ui['--ink']};--card-ground:${th.land};--card-font:'${th.font}'">
-      <span class="look-strip" aria-hidden="true">${th.periods.map(c => `<i style="background:${c}"></i>`).join('')}</span>
-      <span class="look-name">${esc(t(l.name))}</span>
-      <svg class="look-check" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="10"/><path d="M5.6 10.4l2.9 2.9 5.9-6.4"/></svg></button>`;
-  };
   function render() {
-    const focused = panel.contains(document.activeElement) && document.activeElement.dataset.look;
+    const focused = panel.contains(document.activeElement) && document.activeElement.dataset.atmos;
     const slid = panel.contains(document.activeElement) && 'relief' in document.activeElement.dataset;
     const layerFocus = panel.contains(document.activeElement) && 'layer' in document.activeElement.dataset && document.activeElement.id;
     (button.querySelector('span') || button).textContent = t('Look');
     panel.innerHTML = `
       <header><h2 id="look-title">${t('Look')}</h2><button class="look-close" aria-label="${t('Close')}">×</button></header>
-      <div class="look-cards" role="group" aria-labelledby="look-title">${looks.items.map(card).join('')}</div>
       ${atmos.items.length > 1 ? `<h3 id="atmos-title">${t('Weather')}</h3>
       <div class="look-atmos" role="group" aria-labelledby="atmos-title">${atmos.items.map(a =>
         `<button data-atmos="${a.id}" aria-pressed="${a.id === atmos.current}">${esc(t(a.name))}</button>`).join('')}</div>` : ''}
@@ -75,16 +63,14 @@ export function mountSwitcher({ button, panel, looks, t, relief = null, layers =
         <output id="relief-value" for="relief-range" aria-hidden="true">${esc(relief.label(relief.value))}</output></div>
         <span class="relief-note" id="relief-note">${esc(relief.note())}</span></div>` : ''}`;
     markLayers();
-    if (focused) panel.querySelector(`[data-look="${focused}"]`)?.focus();
+    if (focused) panel.querySelector(`[data-atmos="${focused}"]`)?.focus();
     if (layerFocus) panel.querySelector(`#${layerFocus}`)?.focus();
     if (slid) panel.querySelector('[data-relief]')?.focus();
   }
-  // A switch only moves the pressed mark, so the focused card keeps the focus.
+  // A switch only moves the pressed mark, so the focused button keeps the focus.
   const mark = () => {
-    panel.querySelectorAll('[data-look]').forEach(b => b.setAttribute('aria-pressed', b.dataset.look === looks.current));
     panel.querySelectorAll('[data-atmos]').forEach(b => b.setAttribute('aria-pressed', b.dataset.atmos === atmos.current));
   };
-  looks.subscribe(mark);
   atmos.subscribe(mark);
   // The Hills slider changes in place too (a drag keeps its hold): its value, as read out and as shown, whether it can
   // be moved, and its line.
@@ -109,15 +95,14 @@ export function mountSwitcher({ button, panel, looks, t, relief = null, layers =
   panel.addEventListener('click', e => {
     const b = e.target.closest('button');
     if (!b) return;
-    if (b.dataset.look) looks.set(b.dataset.look);
-    else if ('layer' in b.dataset) { const L = allItems().find(L => L.id === b.id); L?.set(!L.on); }
+    if ('layer' in b.dataset) { const L = allItems().find(L => L.id === b.id); L?.set(!L.on); }
     else if (b.dataset.atmos) atmos.set(b.dataset.atmos);
     else if (b.classList.contains('look-close')) close(true);
   });
-  // Arrow keys move along the cards (and along the atmospheres), wrapping at the ends.
+  // Arrow keys move along the atmospheres, wrapping at the ends.
   panel.addEventListener('keydown', e => {
     const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
-    const row = e.target.closest('.look-cards, .look-atmos');
+    const row = e.target.closest('.look-atmos');
     if (!step || !row) return;
     e.preventDefault();
     const bs = [...row.querySelectorAll('button')], i = bs.indexOf(e.target);
@@ -140,7 +125,7 @@ export function mountSwitcher({ button, panel, looks, t, relief = null, layers =
     render();
     panel.show();
     button.setAttribute('aria-expanded', 'true');
-    panel.querySelector('[data-look][aria-pressed="true"]')?.focus();
+    (panel.querySelector('[data-atmos][aria-pressed="true"]') ?? panel.querySelector('.look-close')).focus();
     document.addEventListener('keydown', onKey);
     document.addEventListener('pointerdown', outside, true);
   }

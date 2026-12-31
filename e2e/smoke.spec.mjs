@@ -500,113 +500,36 @@ test('the title reads "Today" at load when the oldest year is off the timeline g
   expect(errors).toEqual([]);
 });
 
-// The Look switcher (web/look.js, web/switcher.js): each look applies at once, with no reload, and is remembered;
-// ?theme= in a link beats the remembered one. A first visit, with nothing remembered, is in Ärg.
-test('the look switcher changes the look in place and remembers it', async ({ page }) => {
+// One look, the city as it is (web/look.js): a palette picked in an earlier version, or the view by year it left behind,
+// does not come back from the browser's storage or from the address, and the panel offers none.
+test('the map opens as the city is, whatever an earlier visit chose', async ({ page }) => {
   const errors = watchErrors(page);
-  await page.goto('/');
+  await page.addInitScript(() => { localStorage.setItem('hfh-look', 'lab'); localStorage.setItem('zagreb-real', '0'); });
+  await page.goto('/?theme=lab&lang=en');
   await expect(page.locator('#loading')).toBeHidden({ timeout: 60_000 });
-  const html = page.locator('html');
-  await expect(html).toHaveAttribute('data-theme', 'arg');
-  // The page's CSS ground, the WebGL clear colour (the sky), the buildings' first period colour, the street names.
-  const drawn = () => page.evaluate(() => {
-    const sky = { copy(c) { Object.assign(this, { r: c.r, g: c.g, b: c.b }); return this; } };
-    window.__dbg.renderer.getClearColor(sky);
-    const hex = v => Math.round(v * 255).toString(16).padStart(2, '0');
-    const chip = document.querySelector('#panel-body .swatch.unknown > i');
-    return { bg: getComputedStyle(document.documentElement).getPropertyValue('--bg').trim(), sky: `#${hex(sky.r)}${hex(sky.g)}${hex(sky.b)}`,
-      p1: `#${window.__dbg.uniforms.uPalette.value[0].getHexString()}`, hatch: window.__dbg.uniforms.uHatch.value,
-      chip: chip && getComputedStyle(chip).backgroundImage, ...window.__dbg.stats() };
-  });
-  // "Year unknown" is hatched in Ärg only: in the shader, and on the legend chip.
-  const hatched = (now, id) => {
-    expect(now.hatch).toBe(id === 'arg' ? 1 : 0);
-    if (now.chip !== null) expect(now.chip.startsWith('repeating-linear-gradient')).toBe(id === 'arg');
-  };
-  await expect.poll(async () => (await drawn()).labels, { timeout: 15_000 }).toBeGreaterThan(0);
-  await terrainSettled(page);
-  const before = await drawn();
-  hatched(before, 'arg');
-  // ... and on the band of a card for a building with no year, the same as the legend chip.
-  const band = await page.evaluate(() => {
-    const D = window.__dbg;
-    let g = 0;
-    while (g < 1e6 && D.building(g).yflag !== 7) g++;
-    D.pinCard(g, 300, 300);
-    const head = getComputedStyle(document.querySelector('#card .card-head')).backgroundImage;
-    D.pinCard(-1);
-    return head;
-  });
-  expect(band).toBe(before.chip);
-  await page.evaluate(() => { window.__sameDocument = true; }); // a reload would lose it
-  // The legend is recoloured in place, not rebuilt: its scroll, focus and anything typed in it stay.
-  await page.evaluate(() => { window.__swatch = document.querySelector('#panel-body .swatch[data-i="0"] > i'); });
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'foto');
+  await expect(page.locator('body')).toHaveClass(/\breal\b/);
+  expect(new URL(page.url()).searchParams.has('theme')).toBe(false);
+  expect(await page.evaluate(() => [localStorage.getItem('hfh-look'), localStorage.getItem('zagreb-real')])).toEqual([null, null]);
 
   const button = page.locator('.look-open'), panel = page.locator('#look');
   await button.click();
   await expect(panel).toBeVisible();
-  await expect(button).toHaveAttribute('aria-expanded', 'true');
-  await expect(panel.locator('.look-card')).toHaveCount(Object.keys(THEMES).length);
-  await expect(panel.locator('.look-card[aria-pressed="true"]')).toHaveAttribute('data-look', 'arg');
-  await expect(panel.locator('.look-card[aria-pressed="true"]')).toBeFocused();
-  // The weather row (web/weather.js; e2e/weather.spec.mjs switches it): Clear, Snow, Rain and Fog, Clear pressed.
-  await expect(panel.locator('#atmos-title')).toHaveText('Weather');
+  await expect(panel.locator('[data-look]')).toHaveCount(0);
+  await expect(panel).not.toContainText(/Zagreb Lab|Patina|Classic|Foto/);
   await expect(panel.locator('.look-atmos button')).toHaveText(['Clear', 'Snow', 'Rain', 'Fog']);
-  await expect(panel.locator('.look-atmos [aria-pressed="true"]')).toHaveAttribute('data-atmos', 'none');
-
-  const rgbOf = hex => `rgb(${[1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)).join(', ')})`;
-  for (const id of ['kalk', 'paper', 'arg', 'blatimme']) {
-    await panel.locator(`.look-card[data-look="${id}"]`).click();
-    await expect(html).toHaveAttribute('data-theme', id);
-    await expect(panel.locator('.look-card[aria-pressed="true"]')).toHaveAttribute('data-look', id);
-    await expect(panel).toBeVisible(); // it stays open, to compare
-    // the names come back, drawn again in the new look's font
-    await expect.poll(async () => (await drawn()).labels, { timeout: 15_000 }).toBeGreaterThan(0);
-    const now = await drawn();
-    expect(now.theme).toBe(id);
-    expect(now.bg).toBe(THEMES[id].ui['--bg']);
-    expect(now.sky).toBe(THEMES[id].sky);
-    expect(now.p1).toBe(THEMES[id].periods[0]);
-    hatched(now, id);
-    // The "Year unknown" switch's label reads the ink when it is on and the muted ink when it is off, in every look
-    // (review R1: `.swatch.unknown .switch` once beat the on-state rule). Read from the style sheet with the attribute
-    // set both ways for a moment, with no frame between, so the choice stays untouched.
-    expect(await page.evaluate(() => {
-      const sw = document.querySelector('#panel-body .swatch.unknown button.switch'), was = sw.getAttribute('aria-pressed');
-      const read = pressed => { sw.setAttribute('aria-pressed', pressed); return getComputedStyle(sw).color; };
-      const colours = { on: read('true'), off: read('false') };
-      sw.setAttribute('aria-pressed', was);
-      return colours;
-    })).toEqual({ on: rgbOf(THEMES[id].ui['--ink']), off: rgbOf(THEMES[id].ui['--muted']) });
-  }
-  await expect(page).toHaveURL(/[?&]theme=blatimme/);
-  expect(await page.evaluate(() => window.__sameDocument)).toBe(true);
-  expect(await page.evaluate(() => window.__swatch.isConnected && getComputedStyle(window.__swatch).backgroundColor))
-    .toBe(rgbOf(THEMES.blatimme.periods[0]));
-  // Every switch disposes the old names' textures: the same names on screen, no more textures than before.
-  expect((await drawn()).textures).toBeLessThanOrEqual(before.textures);
-
-  // Keyboard: the arrows move between the cards, Escape closes and gives the focus back to the button.
+  await expect(panel.locator('[data-atmos="none"]')).toBeFocused();
   await page.keyboard.press('ArrowRight');
-  await expect(panel.locator('.look-card[data-look="paper"]')).toBeFocused();
+  await expect(panel.locator('[data-atmos="snow"]')).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(panel).toBeHidden();
   await expect(button).toBeFocused();
-  await expect(button).toHaveAttribute('aria-expanded', 'false');
-  await page.keyboard.press('Enter');
-  await expect(panel).toBeVisible();
-  await expect(panel.locator('.look-card[data-look="blatimme"]')).toBeFocused();
-  // A click outside closes it.
-  await page.locator('#year').click();
-  await expect(panel).toBeHidden();
-
-  // The choice is remembered without the URL, and a ?theme= link beats it.
-  await page.goto('/');
+  // By year is a view of this visit; the next one opens as the city is again.
+  await page.locator('.modes button[data-mode="0"]').click();
+  await expect(page.locator('body')).not.toHaveClass(/\breal\b/);
+  await page.goto('/?lang=en');
   await expect(page.locator('#loading')).toBeHidden({ timeout: 60_000 });
-  await expect(html).toHaveAttribute('data-theme', 'blatimme');
-  await page.goto('/?theme=kalk');
-  await expect(page.locator('#loading')).toBeHidden({ timeout: 60_000 });
-  await expect(html).toHaveAttribute('data-theme', 'kalk');
+  await expect(page.locator('body')).toHaveClass(/\breal\b/);
   expect(errors).toEqual([]);
 });
 
@@ -941,9 +864,7 @@ test('a city file that fails to load shows the failure message', async ({ page }
   await expect(loading).toBeVisible();
   // The Look button does not wait for the city: it works here too.
   await page.locator('.look-open').click();
-  await expect(page.locator('#look .look-card')).toHaveCount(Object.keys(THEMES).length);
-  await page.locator('#look .look-card[data-look="kalk"]').click();
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'kalk');
+  await expect(page.locator('#look')).toBeVisible();
   expect(errors).toEqual([]);
 });
 
@@ -1360,7 +1281,7 @@ const tallyGaps = (page, titles) => page.evaluate(async titles => {
   return out;
 }, titles);
 
-test('the title over the count never touches the count line, in every look, on a desktop and a phone', async ({ page }) => {
+test('the title over the count never touches the count line, on a desktop and a phone', async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto('/');
   await expect(page.locator('#loading')).toBeHidden({ timeout: 60_000 });
@@ -1368,13 +1289,8 @@ test('the title over the count never touches the count line, in every look, on a
   const names = config.periods.map(p => p.label);
   const titles = [['Today', false], ['1890–1919', false], ['1900–Today', false], ['until 1900', false], ['1950', false],
     ['I dag', false], ['1900–i dag', false], ['fram till 1900', false], ...names.map(n => [n, true])];
-  const look = page.locator('.look-open'), panel = page.locator('#look');
   const bad = [];
-  for (const id of Object.keys(THEMES)) {
-    await look.click();
-    await panel.locator(`.look-card[data-look="${id}"]`).click();
-    await expect(page.locator('html')).toHaveAttribute('data-theme', id);
-    await page.keyboard.press('Escape');
+  for (const id of ['foto']) {
     for (const [device, size] of [['desktop', { width: 1400, height: 900 }], ['narrow desktop', { width: 900, height: 700 }],
       ['phone', { width: 390, height: 844 }]]) {
       await page.setViewportSize(size);
@@ -1392,18 +1308,13 @@ test('the title over the count never touches the count line, in every look, on a
 // Review round 1, finding 7: in Classic the count read "77 , 743". Its font (Schibsted Grotesk) has tabular forms of the
 // comma and the full stop as wide as a figure, and the counts asked for tabular figures. Measured as drawn: a grouped
 // number in the count line, a legend count and a card value, each glyph's width from a Range. The comma must be much
-// narrower than the figure before it, in every look.
-test('a count\'s thousands comma is drawn narrow in every look, never as wide as a figure', async ({ page }) => {
+// narrower than the figure before it.
+test('a count\'s thousands comma is drawn narrow, never as wide as a figure', async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto('/');
   await expect(page.locator('#loading')).toBeHidden({ timeout: 60_000 });
-  const look = page.locator('.look-open'), panel = page.locator('#look');
   const bad = [];
-  for (const id of Object.keys(THEMES)) {
-    await look.click();
-    await panel.locator(`.look-card[data-look="${id}"]`).click();
-    await expect(page.locator('html')).toHaveAttribute('data-theme', id);
-    await page.keyboard.press('Escape');
+  for (const id of ['foto']) {
     const widths = await page.evaluate(async () => {
       const font = getComputedStyle(document.documentElement).getPropertyValue('--font').trim();
       await document.fonts.load(`400 14px ${font}`);

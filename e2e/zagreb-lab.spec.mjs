@@ -22,8 +22,8 @@ test.beforeEach(async ({ page }) => {
     const reason = request.failure()?.errorText || '';
     if (reason !== 'net::ERR_ABORTED') errors.push(`requestfailed: ${request.url()} ${reason}`);
   });
-  // Nothing remembered but the look these specs are about: a first visit opens in the real one (e2e/home.spec.mjs).
-  await page.addInitScript(() => { localStorage.clear(); sessionStorage.clear(); localStorage.setItem('zagreb-real', '0'); });
+  // Nothing remembered. These specs are about the view by year, which the address asks for (open, below).
+  await page.addInitScript(() => { localStorage.clear(); sessionStorage.clear(); });
 });
 test.afterEach(async ({ page }) => {
   // Two optional local routes, both known to 404 on a static server and both named by scripts/boot_smoke.mjs:
@@ -34,7 +34,7 @@ test.afterEach(async ({ page }) => {
 });
 
 async function open(page, query = '?lang=en&try=scenes,search,walks') {
-  await page.goto('/' + query);
+  await page.goto(`/${query}&real=0`);
   await expect(page.locator('#loading')).toBeHidden({ timeout: 60_000 });
   await page.evaluate(() => document.fonts.ready);
   // The live tram feed prevents a network-idle wait. Wait for every map pack instead,
@@ -106,7 +106,7 @@ async function glassContrast(page, selector) {
 const offenders = rows => rows.filter(row => row.ratio < row.need)
   .map(row => `"${row.text}" ${row.ratio.toFixed(2)}:1 < ${row.need}:1 (${row.size}px/${row.weight} on rgb(${row.ground.join(',')}))`);
 
-test('@zagreb-lab @design-a11y desktop first-run tokens, local fonts and every Look application', async ({ page }) => {
+test('@zagreb-lab @design-a11y desktop first-run tokens, local fonts and the Look panel', async ({ page }) => {
   await open(page);
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'foto');
   expect(await page.evaluate(() => window.__dbg.stats().theme)).toBe('foto');
@@ -148,9 +148,7 @@ test('@zagreb-lab @design-a11y desktop first-run tokens, local fonts and every L
   await expect(page.locator('#lab-more-button')).toBeVisible();
   await page.locator('.look-open').click();
   await expect(page.locator('#look')).toBeVisible();
-  await expect(page.locator('#look')).toContainText('Zagreb Lab');
-  await expect(page.locator('#look')).toContainText('Foto');
-  await expect(page.locator('#look')).toContainText('Classic');
+  await expect(page.locator('#look [data-atmos]')).toHaveCount(4);
   await page.keyboard.press('Escape');
   await expect(page.locator('.look-open')).toBeFocused();
   expect(await serious(page)).toEqual([]);
@@ -196,17 +194,6 @@ test('@zagreb-lab More uses the real secondary controls and returns keyboard foc
   await expect(trigger).toBeFocused();
   await expect(trigger).toHaveAttribute('aria-expanded', 'false');
 
-});
-
-test('@zagreb-lab Paper restores the original controls and exact Calliope ground', async ({ page }) => {
-  await open(page, '?lang=en&theme=arg&try=scenes,search,walks');
-  await expect(page.locator('html')).toHaveAttribute('data-ui', 'paper');
-  await expect(page.locator('.corner .buttons > .north-open')).toBeVisible();
-  await expect(page.locator('.about-open')).toBeVisible(); // upstream keeps About beside the language buttons
-  await expect(page.locator('#lab-more-button')).toBeHidden();
-  await expect(page.locator('#lab-layers')).toBeHidden();
-  const bg = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--bg').trim());
-  expect(bg).toBe('#F4EFE6');
 });
 
 test('@zagreb-lab Layers and Search preserve the current map behavior', async ({ page }) => {

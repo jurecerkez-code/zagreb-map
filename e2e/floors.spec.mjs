@@ -19,11 +19,11 @@ const magenta = async page => page.evaluate(async b64 => {
   return n;
 }, (await page.screenshot()).toString('base64'));
 
-test('Floors draws the look\'s ramp, says where the floors come from, and follows a look switch', async ({ page }) => {
+test('Floors draws the look\'s ramp and says where the floors come from', async ({ page }) => {
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
-  await page.goto('/?theme=arg');
+  await page.goto('/?real=0');
   await expect(page.locator('#loading')).toBeHidden({ timeout: 60_000 });
   const cfg = await page.evaluate(async () => {
     const { version } = await (await fetch('data/current.json')).json();
@@ -59,12 +59,5 @@ test('Floors draws the look\'s ramp, says where the floors come from, and follow
   } else {
     await expect(note).toHaveText('Floors are estimated from each building\'s height (≈).');
   }
-  // a look switch recolours the ramp in place and the shader with it
-  await page.locator('.look-open').click();
-  await page.locator('.look-card', { hasText: 'Blå timmen' }).click();
-  for (const c of THEMES.blatimme.floors) expect(await bg()).toContain(hexToRgb(c));
-  expect(await bg()).toBe(gradient(THEMES.blatimme.floors));
-  expect(await page.evaluate(() => window.__dbg.uniforms.uFloors.value.map(c => '#' + c.getHexString())))
-    .toEqual(THEMES.blatimme.floors);
   expect(errors).toEqual([]);
 });
