@@ -7,7 +7,7 @@ import { palace } from './palace.js';
 const SASH = [44, 42, 42], WHITE = [212, 212, 206], CLOTH = { blue: [34, 62, 138], red: [176, 34, 38], white: [222, 222, 218] };
 
 // What these houses share, on top of palace(): walls of glass counted in floors and bays, plain windows, flat roofs.
-function modern(m, KIND, turn = 0) {
+export function modern(m, KIND, turn = 0) {
   const p = palace(m, KIND, turn);
   let along = 0, seed = 11;
   const chance = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return 20 + (seed >> 12) % 230; };
