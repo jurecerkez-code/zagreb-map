@@ -138,9 +138,10 @@ const looks = createLooks();
 // monuments, facts, cable car and tour (all of them stand on the map), the attributes (a card opens at the first click) and
 // the churches in full (the first thing people fly to). A visitor who saves data gets the first view, and the rest behind it.
 const WHOLE = OPENS_REAL && !navigator.connection?.saveData;
-// What that weighs; on a slow line the map opens after so long without it. Who has been here has it on the device: what
-// still takes long then is the device itself, and waiting longer brings it no closer.
-const REST_BYTES = 21e6, REST_WAIT_MS = navigator.serviceWorker?.controller ? 20000 : 45000;
+// What that weighs. On a slow line the map opens after 45 s without it. Who has been here has it on the device: what still
+// takes long then is the device itself, where one picture can take 20 s, so 30 s after the page began nobody waits for more.
+const REST_BYTES = 21e6, BEEN_HERE = !!navigator.serviceWorker?.controller;
+const restWait = () => (BEEN_HERE ? Math.max(0, 30000 - performance.now()) : 45000);
 // Noncritical city work waits for the reveal, with each idle job registered once.
 const afterReveal = makeStartupQueue({
   // Everything the first picture shows, at once: the picture of the city in front of it goes when they are all in.
@@ -2057,7 +2058,7 @@ function liftCurtain(first, rest) {
     await Promise.all(alsoFirst);
     // And the photograph of the ground it stands on, or it would sharpen square by square under the visitor's eyes.
     for (const from = performance.now(); clipmap?.busy && performance.now() - from < TILES_WAIT_MS;) { stepClipmap(); await new Promise(requestAnimationFrame); }
-    if (WHOLE) await Promise.race([Promise.all([rest, everyTile.promise]), new Promise(done => setTimeout(done, REST_WAIT_MS))]);
+    if (WHOLE) await Promise.race([Promise.all([rest, everyTile.promise]), new Promise(done => setTimeout(done, restWait()))]);
     await compiled.idle?.();
     await drawn(1);
     curtain.lift();
