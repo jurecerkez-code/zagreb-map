@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import * as THREE from '../vendor/three.module.js';
 import { cover, CENTAR, AVENUE, SCREENS, centarMesh, avenueMesh } from '../malls.js';
 import { mason, KIND, VENUES, makeVenues } from '../venues.js';
+import { COMES_W } from '../growth.js';
 
 const size = r => Math.abs(r.reduce((s, [x, z], i) => { const [p, q] = r[(i + 1) % r.length]; return s + x * q - p * z; }, 0)) / 2;
 test('a ring is covered whole and once, whichever way it runs', () => {
@@ -26,16 +27,16 @@ test('the red screens stand along the four fronts to the park', () => {
   for (const [a, b] of SCREENS) assert.ok(Math.hypot(b[0] - a[0], b[1] - a[1]) > 38 && Math.max(a[1], b[1]) < 4725);
 });
 test('while one stands, the city model’s blocks under it are gone, and there is room for all of them', async () => {
-  const app = readFileSync(new URL('../app.js', import.meta.url), 'utf8'), room = Number(app.match(/uniform vec4 uGoneMore\[(\d+)\]/)[1]);
-  assert.ok(app.includes(`i < ${room}; i++) gone = gone`) && app.includes(`uGoneMore: { value: [${Array.from({ length: room }, (_, i) => i).join(', ')}]`));
-  const all = VENUES.flatMap(v => v.at.gids ?? []);
-  assert.ok(all.length <= 4 * (room - 4) && new Set(all).size === all.length);
-  const uniforms = { uReal: { value: 1 }, uYear: { value: 2026 }, uGoneMore: { value: Array.from({ length: room }, () => new THREE.Vector4(-1, -1, -1, -1)) } }, asked = [];
+  const app = readFileSync(new URL('../app.js', import.meta.url), 'utf8'), all = VENUES.flatMap(v => v.at.gids ?? []);
+  assert.ok(app.includes('uniform sampler2D uBuilt;') && app.includes(`gone = gone || texelFetch(uBuilt, ivec2(own % ${'${COMES_W}'}, own / ${'${COMES_W}'}), 0).r > 0.5;`), 'the city’s shader asks the table');
+  assert.ok(app.includes('uniforms.uBuilt.value?.version'), 'and the shadow map is drawn anew when it changes');
+  assert.ok(all.length > 60 && new Set(all).size === all.length && Math.max(...all) < COMES_W * 640);
+  const uniforms = { uReal: { value: 1 }, uYear: { value: 2026 }, uBuilt: { value: null } }, asked = [];
   const v = makeVenues({ THREE, uniforms, surfaceAt: (x, z) => { asked.push([x, z]); return 3; }, venues: VENUES.filter(q => q.at === AVENUE) }), camera = { position: new THREE.Vector3(AVENUE.x, 100, AVENUE.z) };
-  const gone = () => uniforms.uGoneMore.value.flatMap(q => q.toArray()).filter(n => n >= 0);
+  const gone = () => [...uniforms.uBuilt.value.image.data].flatMap((on, i) => (on ? [i] : []));
   v.step(camera); assert.deepEqual(gone(), [], 'they stay until it is built');
   await new Promise(r => setTimeout(r, 20)); v.step(camera);
-  assert.deepEqual(gone(), AVENUE.gids); assert.deepEqual(asked.at(-1), AVENUE.foot);
+  assert.deepEqual(gone(), [...AVENUE.gids].sort((a, b) => a - b)); assert.deepEqual(asked.at(-1), AVENUE.foot);
   uniforms.uYear.value = 1990; v.step(camera); assert.deepEqual(gone(), []);
   uniforms.uYear.value = 2026; uniforms.uReal.value = 0; v.step(camera); assert.deepEqual(gone(), []);
   assert.ok(CENTAR.gids.length === 3);

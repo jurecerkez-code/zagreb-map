@@ -4,22 +4,29 @@
 // first time somebody comes within sight of it. Kinds of surface, one shader for them all: see KIND.
 import { SHADOWMAP_GLSL, REAL_GLSL, STILL_LAYER } from './real.js';
 import { CLIPMAP_GLSL } from './ortho-clipmap.js';
+import { COMES_W } from './growth.js';
 import { CENTAR, AVENUE, centarMesh, avenueMesh } from './malls.js';
 import { PAVILION, MSU, pavilionMesh, msuMesh } from './museums.js';
 import { LOTRSCAK, ART, NSK, lotrscakMesh, artMesh, nskMesh } from './sights.js';
 import { VILLA, SABOR, villaMesh, saborMesh } from './government.js';
+import { HNK, hnkMesh } from './theatre.js';
+import { MIMARA, MUO, ETNO, mimaraMesh, muoMesh, etnoMesh } from './galleries.js';
+import { HAZU, MODERNA, HNB, ARHIV, hazuMesh, modernaMesh, hnbMesh, arhivMesh } from './academy.js';
+import { TRANSFIGURATION, BASILICA, BLAISE, CATHERINE, MOSQUE, MIROGOJ, transfigurationMesh, basilicaMesh, blaiseMesh, catherineMesh, mosqueMesh, mirogojMesh } from './churches.js';
+import { TEACHERS, STARCEVIC, POST, teachersMesh, starcevicMesh, postMesh } from './houses.js';
+import { WESTIN, LISINSKI, HALL, DUBROVNIK, VJESNIK, ZAGREPCANKA, CIBONA, EUROTOWER, HOTO, KOCKICA, IBLER, STATION, westinMesh, lisinskiMesh, hallMesh, dubrovnikMesh, vjesnikMesh, zagrepcankaMesh, cibonaMesh, eurotowerMesh, hotoMesh, kockicaMesh, iblerMesh, stationMesh } from './towers.js';
 import { LOWER, ANGLE, BRESTOVAC, SUMMIT, TOWER, lowerMesh, angleMesh, brestovacMesh, summitMesh, towerMesh } from './sljeme.js';
 
-export const KIND = { CONCRETE: 0, SKIN: 1, GLASS: 2, MEMBRANE: 3, METAL: 4, SKYLIGHT: 5, PAINT: 6, LAMP: 7, ROOF: 8, PANEL: 9, PHOTO: 10, PANE: 11, FOLD: 12, BEACON: 13, INDOOR: 14, GROUND: 15, STONE: 16, WATER: 17, PLASTER: 18, TILES: 19, LIGHTS: 20, CURTAIN: 21 };
+export const KIND = { CONCRETE: 0, SKIN: 1, GLASS: 2, MEMBRANE: 3, METAL: 4, SKYLIGHT: 5, PAINT: 6, LAMP: 7, ROOF: 8, PANEL: 9, PHOTO: 10, PANE: 11, FOLD: 12, BEACON: 13, INDOOR: 14, GROUND: 15, STONE: 16, WATER: 17, PLASTER: 18, TILES: 19, LIGHTS: 20, CURTAIN: 21, WINDOW: 22, RAIL: 23, SHEET: 24, OFFICE: 25, BLUE: 26, BRONZE: 27 };
 const FAR = 12000;                                                     // metres: drawn until, and made within
 
 // Geometry in metres from the building's own middle, y over its ground.
 export function mason() {
   const pos = [], nor = [], tint = [], uv = [], idx = [];
-  const vertex = (p, n, kind, st = [0, 0], c = [255, 255, 255]) => { pos.push(...p); nor.push(...n, kind); tint.push(...c, 255); uv.push(...st); return pos.length / 3 - 1; };
+  const vertex = (p, n, kind, st = [0, 0], c = [255, 255, 255]) => { pos.push(...p); nor.push(...n, kind); tint.push(c[0], c[1], c[2], c[3] ?? 255); uv.push(...st); return pos.length / 3 - 1; };
   const sub = (a, b) => a.map((v, i) => v - b[i]), cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
   const unit = v => { const l = Math.hypot(...v) || 1; return v.map(c => c / l); };
-  const tri = (...i) => idx.push(...i);
+  const tri = (...i) => idx.push(...i), normal = (from, to) => unit(sub(to, from));
   function quad(a, b, c, d, kind, st, tone) {
     const n = unit(cross(sub(c, a), sub(d, b))), s = st ?? [[0, 0], [0, 0], [0, 0], [0, 0]], i = [a, b, c, d].map((p, k) => vertex(p, n, kind, s[k], tone));
     tri(i[0], i[1], i[2], i[0], i[2], i[3]);
@@ -45,7 +52,7 @@ export function mason() {
   }
   // Every height since the point numbered from, put through f: what is drawn level, laid on a street that falls.
   const bend = (from, f) => { for (let i = 3 * from + 1; i < pos.length; i += 3) pos[i] = f(pos[i]); };
-  return { quad, sheet, box, vertex, tri, bend, count: () => pos.length / 3, out: () => ({ pos: new Float32Array(pos), nor: new Float32Array(nor), tint: new Uint8Array(tint), uv: new Float32Array(uv), idx: new Uint32Array(idx) }) };
+  return { quad, sheet, box, vertex, tri, normal, bend, count: () => pos.length / 3, out: () => ({ pos: new Float32Array(pos), nor: new Float32Array(nor), tint: new Uint8Array(tint), uv: new Float32Array(uv), idx: new Uint32Array(idx) }) };
 }
 
 // ---------- Arena Zagreb ----------
@@ -201,20 +208,31 @@ export function ringMesh() {
 
 export const VENUES = [{ name: 'arena', at: ARENA, since: 2008, build: () => arenaMesh() }, { name: 'terminal', at: TERMINAL, since: 2017, build: terminalMesh }, { name: 'biocentar', at: RING, since: 2015, build: ringMesh },
   { name: 'centar', at: CENTAR, since: 2010, build: () => centarMesh(mason(), KIND) }, { name: 'avenue', at: AVENUE, since: 2007, build: () => avenueMesh(mason(), KIND) },
-  ...[['villa', VILLA, 1964, villaMesh], ['sabor', SABOR, 1911, saborMesh], ['lotrscak', LOTRSCAK, 0, lotrscakMesh], ['art', ART, 1898, artMesh], ['nsk', NSK, 1995, nskMesh], ['pavilion', PAVILION, 1938, pavilionMesh], ['msu', MSU, 2009, msuMesh], ['zicara-lower', LOWER, 2022, lowerMesh], ['zicara-angle', ANGLE, 2022, angleMesh], ['zicara-brestovac', BRESTOVAC, 2022, brestovacMesh], ['zicara-summit', SUMMIT, 2022, summitMesh], ['tv-tower', TOWER, 1976, towerMesh]]
-    .map(([name, at, since, mesh]) => ({ name, at, since, build: () => { const m = mason(); mesh(m, KIND); return m.out(); } }))];
-// The city model's own blocks that go while one of these stands, by their numbers: their places in uGoneMore. The one
-// between them is the pedestal's (web/statues.js).
-const GONE = 3, MORE = 8;
+  ...[['villa', VILLA, 1964, villaMesh], ['sabor', SABOR, 1911, saborMesh, 'town'], ['lotrscak', LOTRSCAK, 0, lotrscakMesh, 'town'], ['art', ART, 1898, artMesh, 'town'], ['nsk', NSK, 1995, nskMesh, 'town'], ['pavilion', PAVILION, 1938, pavilionMesh, 'town'], ['msu', MSU, 2009, msuMesh, 'town'], ['zicara-lower', LOWER, 2022, lowerMesh], ['zicara-angle', ANGLE, 2022, angleMesh], ['zicara-brestovac', BRESTOVAC, 2022, brestovacMesh], ['zicara-summit', SUMMIT, 2022, summitMesh], ['tv-tower', TOWER, 1976, towerMesh],
+    ['hnk', HNK, 1895, hnkMesh, 'town'], ['mimara', MIMARA, 1895, mimaraMesh, 'town'], ['muo', MUO, 1888, muoMesh, 'town'],
+    ['etno', ETNO, 1903, etnoMesh, 'town'], ['hazu', HAZU, 1880, hazuMesh, 'town'], ['moderna', MODERNA, 1882, modernaMesh, 'town'],
+    ['hnb', HNB, 1927, hnbMesh, 'town'], ['arhiv', ARHIV, 1913, arhivMesh, 'town'],
+    ['westin', WESTIN, 1975, westinMesh, 'town'], ['lisinski', LISINSKI, 1973, lisinskiMesh, 'town'], ['hall', HALL, 1958, hallMesh, 'town'],
+    ['dubrovnik', DUBROVNIK, 1929, dubrovnikMesh, 'town'], ['vjesnik', VJESNIK, 1972, vjesnikMesh, 'town'], ['zagrepcanka', ZAGREPCANKA, 1976, zagrepcankaMesh, 'town'],
+    ['cibona', CIBONA, 1987, cibonaMesh, 'town'], ['eurotower', EUROTOWER, 2006, eurotowerMesh, 'town'], ['hoto', HOTO, 2004, hotoMesh, 'town'],
+    ['kockica', KOCKICA, 1968, kockicaMesh, 'town'], ['ibler', IBLER, 1958, iblerMesh, 'town'], ['station', STATION, 1987, stationMesh, 'town'],
+    ['preobrazenje', TRANSFIGURATION, 1866, transfigurationMesh, 'town'], ['basilica', BASILICA, 1902, basilicaMesh, 'town'], ['blaz', BLAISE, 1914, blaiseMesh, 'town'], ['katarina', CATHERINE, 1632, catherineMesh, 'town'],
+    ['mosque', MOSQUE, 1987, mosqueMesh, 'town'], ['mirogoj', MIROGOJ, 1927, mirogojMesh, 'town'],
+    ['teachers', TEACHERS, 1889, teachersMesh, 'town'], ['starcevic', STARCEVIC, 1895, starcevicMesh, 'town'], ['post', POST, 1904, postMesh, 'town']]
+    .map(([name, at, since, mesh, set]) => ({ name, at, since, set, build: () => { const m = mason(); mesh(m, KIND); return m.out(); } }))];
+// Houses with a `set` stand in one mesh with the rest of it: one draw for a whole quarter of museums. It is made within
+// SET_FAR of the first of them, a house at a time, so that no frame waits for all. A low one far out is drawn only from
+// nearer: its place says from where (`see`).
+const SET_FAR = 6500;
 
 const VERT = /* glsl */`
   in vec4 aNor, aTint;
   in vec2 aUv;
   out vec3 vN, vW, vT;
   out vec2 vUv, vPhoto;
-  flat out float vKind, vFoot;
+  flat out float vKind, vFoot, vSeed;
   void main() {
-    vN = aNor.xyz; vKind = aNor.w; vUv = aUv; vPhoto = aUv + modelMatrix[3].xz; vFoot = modelMatrix[3].y; vT = pow(aTint.rgb, vec3(2.2));
+    vN = aNor.xyz; vKind = aNor.w; vSeed = aTint.a; vUv = aUv; vPhoto = aUv + modelMatrix[3].xz; vFoot = modelMatrix[3].y; vT = pow(aTint.rgb, vec3(2.2));
     vec4 w = modelMatrix * vec4(position, 1.0);
     vW = w.xyz;
     gl_Position = projectionMatrix * viewMatrix * w;
@@ -229,12 +247,14 @@ const FRAG = /* glsl */`
   ${CLIPMAP_GLSL}
   in vec3 vN, vW, vT;
   in vec2 vUv, vPhoto;
-  flat in float vKind, vFoot;
+  flat in float vKind, vFoot, vSeed;
   out vec4 o;
   float h2(vec2 p) { vec3 q = fract(p.xyx * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
   float n2(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(h2(i), h2(i + vec2(1, 0)), f.x), mix(h2(i + vec2(0, 1)), h2(i + vec2(1, 1)), f.x), f.y); }
   // A line w wide every so many metres: its share of the pixel.
   float every(float v, float step_, float w) { float px = max(fwidth(v), 1e-4), d = abs(fract(v / step_ + 0.5) - 0.5) * step_; return clamp((w + px) * 0.5 / px - d / px, 0.0, 1.0) * min(1.0, w / px); }
+  // How much of the pixel lies in the first w of every unit: exact, so that a tower's rows never shimmer.
+  float share(float v, float w) { float px = max(fwidth(v), 1e-4), a = v - 0.5 * px, b = a + px; return clamp((floor(b) * w + min(fract(b), w) - floor(a) * w - min(fract(a), w)) / px, 0.0, 1.0); }
   void main() {
     vec3 eye = vW - cameraPosition, n = normalize(vN), c = vT, glow = vec3(0.0);
     if (dot(n, eye) > 0.0) n = -n;
@@ -272,7 +292,35 @@ const FRAG = /* glsl */`
     else if (vKind < 5.5) { c = mix(vec3(0.05, 0.06, 0.07), vec3(0.30), max(every(p.x + p.y, 1.4, 0.10), every(p.x - p.y, 1.4, 0.10))); gloss = 0.5; glow = vec3(1.0, 0.86, 0.62) * uNight * 0.5; }
     else if (vKind < 6.5) { gloss = 0.07; }
     else if (vKind < 7.5) glow = vec3(1.0, 0.95, 0.85) * uNight * 5.0;
-    else if (vKind > 20.5) {
+    else if (vKind > 24.5) {
+      // A curtain wall counted in bays and floors: vSeed of every floor is its band, the rest glass between thin posts, a
+      // blind down here and there where people work, a room lit by night; from afar the panes run into one tone.
+      vec2 cell = floor(p);
+      float far = smoothstep(0.35, 1.3, max(fwidth(p.x), fwidth(p.y))), who = mix(h2(cell), 0.5, far), solid = 1.0 - (1.0 - share(p.y, vSeed)) * (1.0 - share(p.x + 0.035, 0.07));
+      vec3 pane = vKind > 26.5 ? vec3(0.185, 0.078, 0.030) : vKind > 25.5 ? vec3(0.024, 0.052, 0.105) : vec3(0.046, 0.058, 0.066);
+      pane = mix(pane * (0.65 + 0.7 * who), pane * 1.6 + 0.10, 0.6 * step(0.08, vSeed) * mix(step(0.82, h2(cell + 19.0)), 0.18, far));
+      c = mix(pane, c, solid);
+      gloss = (vKind > 26.5 ? 0.10 : 0.26) * (1.0 - solid);
+      glow = vec3(1.0, 0.82, 0.55) * uNight * mix(step(0.58, h2(cell + 31.0)) * (0.35 + 0.6 * who), 0.27, far) * (1.0 - solid);
+    } else if (vKind > 23.5) {
+      // Sheet metal the weather has dulled, copper gone green or zinc: standing seams up the slope, streaks down it.
+      c *= 0.80 + 0.20 * n2(vec2(p.x * 0.25, p.y * 1.7)) + 0.10 * n2(vW.xz * 0.7);
+      c *= 1.0 - 0.30 * every(p.y, 0.62, 0.05) * near;
+      gloss = 0.03;
+    } else if (vKind > 22.5) {
+      // Turned balusters between two rails, and the air between them.
+      float across = abs(fract(p.x / 0.27) - 0.5) * 0.27, body = 0.046 + 0.034 * sin(clamp((0.62 - p.y) / 0.62, 0.0, 1.0) * 3.14) + 0.02 * smoothstep(0.86, 1.0, p.y), px = fwidth(p.x);
+      if (px < 0.10 && across > body) discard;                                  // from afar they are one grey band
+      c *= px < 0.10 ? 0.72 + 0.30 * smoothstep(body, 0.0, across) : 0.62;
+    } else if (vKind > 21.5) {
+      // A window in the depth of its wall: the sash's bars, a dark room, more or less of a curtain drawn over it.
+      float bars = max(every(p.x, 1.0, 0.13), every(p.y, 1.0, 0.09)), fold = 0.5 + 0.5 * sin(p.x * 26.0 + vSeed * 40.0), drawn = fract(vSeed * 7.3);
+      float cloth = smoothstep(0.02, 0.0, 0.42 * drawn - abs(fract(p.x * 0.5) - 0.5)) * step(0.25, drawn);
+      vec3 pane = mix(vec3(0.050, 0.062, 0.070) * (0.7 + 0.6 * vSeed), vec3(0.27, 0.28, 0.27) * (0.85 + 0.15 * fold * near), cloth * 0.8);
+      c = mix(pane, c, bars);
+      gloss = 0.11 * (1.0 - bars);
+      glow = vec3(1.0, 0.80, 0.52) * uNight * step(0.45, fract(vSeed * 13.7)) * (0.35 + 0.5 * vSeed) * (1.0 - bars) * (0.7 + 0.3 * cloth);
+    } else if (vKind > 20.5) {
       // A tall pane with a pale curtain drawn behind it.
       float fold = 0.5 + 0.5 * sin(p.x * 34.0 + 2.0 * n2(vec2(p.x * 3.0, 1.0)));
       c = mix(vec3(0.20, 0.235, 0.23), vec3(0.33, 0.375, 0.37), mix(0.5, fold, near)) * (0.9 + 0.2 * h2(floor(p / vec2(1.95, 9.0))));
@@ -362,7 +410,7 @@ const FRAG = /* glsl */`
     // comes down; each pane of a glass front hangs a hair askew, and breaks the picture.
     vec3 street = vec3(0.11, 0.11, 0.10);
     if (gloss > 0.12 && m.y < 0.02) {
-      vec2 pane = floor(p / vec2(1.55, 1.9));
+      vec2 pane = vKind > 24.5 ? floor(p) : floor(p / vec2(1.55, 1.9));
       m = normalize(m + (vec3(h2(pane), h2(pane + 7.0), h2(pane + 13.0)) - 0.5) * (0.010 + 0.025 * near));
       vec2 hit = vW.xz + m.xz * min(max(vW.y - vFoot, 0.5) / max(-m.y, 0.04), 400.0);
       float wide = max(length(gx), length(gy)) + 0.004 * distance(hit, vW.xz);
@@ -378,16 +426,51 @@ const FRAG = /* glsl */`
   }
 `;
 
+// The city model's own blocks that go while one of these stands: a texel for every building's number, 255 where it is gone
+// (web/app.js uBuilt).
+function goneTable(THREE, uniforms) {
+  const all = new Uint8Array(COMES_W * 640), table = new THREE.DataTexture(all, COMES_W, 640, THREE.RedFormat, THREE.UnsignedByteType);   // #24: data texture, not display colour: which blocks are gone
+  let was = [];
+  uniforms.uBuilt.value = table;
+  return now => {
+    if (now.length === was.length && now.every((g, i) => g === was[i])) return;
+    for (const g of was) all[g] = 0;
+    for (const g of now) all[g] = 255;
+    was = now;
+    table.needsUpdate = true;
+  };
+}
+
+// Many houses as one: each keeps its own ground, and is there or not on its own.
+export function together(houses) {
+  const at = [];
+  let nV = 0, nI = 0;
+  for (const h of houses) { at.push({ v: nV, i: nI, n: h.mesh.pos.length / 3 }); nV += h.mesh.pos.length / 3; nI += h.mesh.idx.length; }
+  const out = { pos: new Float32Array(3 * nV), nor: new Float32Array(4 * nV), tint: new Uint8Array(4 * nV), uv: new Float32Array(2 * nV), idx: new Uint32Array(nI), count: 0 };
+  houses.forEach(({ at: { x, z }, mesh: m }, k) => {
+    const { v, n } = at[k];
+    out.nor.set(m.nor, 4 * v); out.tint.set(m.tint, 4 * v); out.uv.set(m.uv, 2 * v);
+    for (let i = 0; i < n; i++) {
+      out.pos[3 * (v + i)] = m.pos[3 * i] + x; out.pos[3 * (v + i) + 2] = m.pos[3 * i + 2] + z;
+      if (m.nor[4 * i + 3] === KIND.PHOTO) { out.uv[2 * (v + i)] += x; out.uv[2 * (v + i) + 1] += z; }   // its place on the photograph
+    }
+  });
+  // House k on the ground at y.
+  const raise = (k, y) => { const { v, n } = at[k], p = houses[k].mesh.pos; for (let i = 0; i < n; i++) out.pos[3 * (v + i) + 1] = p[3 * i + 1] + y; };
+  // Only these are drawn.
+  const show = which => { let o = 0; for (const k of which) { const { v } = at[k]; for (const i of houses[k].mesh.idx) out.idx[o++] = i + v; } out.count = o; };
+  return { out, raise, show, range: k => at[k] };
+}
+
 export function makeVenues({ THREE, uniforms, surfaceAt, ready = async () => {}, invalidate = () => {}, venues = VENUES }) {
-  const group = new THREE.Group(), made = new Map();
+  const group = new THREE.Group(), made = new Map(), sets = new Map(), hide = uniforms.uBuilt ? goneTable(THREE, uniforms) : () => {};
   group.name = 'venues';
   let material = null;
   // foot: where its heights are counted from, for one whose own ground the City's contours take for its roof.
   const stands = v => surfaceAt(...(v.at.foot ?? [v.at.x, v.at.z])) + (v.at.up ?? 0);
-  async function make(v) {
-    made.set(v, null);
+  function meshOf(m, name) {
     material ??= new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, uniforms, vertexShader: VERT, fragmentShader: FRAG, side: THREE.DoubleSide });
-    const m = v.build(), g = new THREE.BufferGeometry();
+    const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(m.pos, 3));
     g.setAttribute('aNor', new THREE.BufferAttribute(m.nor, 4));
     g.setAttribute('aTint', new THREE.BufferAttribute(m.tint, 4, true));
@@ -395,13 +478,45 @@ export function makeVenues({ THREE, uniforms, surfaceAt, ready = async () => {},
     g.setIndex(new THREE.BufferAttribute(m.idx, 1));
     g.computeBoundingSphere();
     const mesh = new THREE.Mesh(g, material);
-    mesh.name = v.name;
-    mesh.position.set(v.at.x, stands(v), v.at.z);
+    mesh.name = name;
     mesh.layers.enable(STILL_LAYER);
+    return mesh;
+  }
+  async function make(v) {
+    made.set(v, null);
+    const mesh = meshOf(v.build(), v.name);
+    mesh.position.set(v.at.x, stands(v), v.at.z);
     await ready(mesh);
     made.set(v, mesh);
     group.add(mesh);
     invalidate();
+  }
+  async function makeSet(name) {
+    const set = { of: venues.filter(v => v.set === name), mesh: null, all: null, feet: [], shown: '' };
+    sets.set(name, set);
+    const houses = [];
+    for (const v of set.of) { houses.push({ at: v.at, mesh: v.build() }); await new Promise(r => setTimeout(r)); }
+    set.all = together(houses);
+    set.of.forEach((v, k) => set.all.raise(k, set.feet[k] = stands(v)));
+    const mesh = meshOf(set.all.out, name);
+    await ready(mesh);
+    set.mesh = mesh;
+    group.add(mesh);
+    invalidate();
+  }
+  // Which of a set stand now, and on what ground.
+  function stepSet(name, near, gone) {
+    const set = sets.get(name);
+    if (!set) { if (near.some(Boolean)) makeSet(name).catch(e => console.warn(`${name} was not built`, e)); return; }
+    if (!set.mesh) return;
+    const g = set.mesh.geometry, stand = set.of.map((_, k) => k).filter(k => near[k]), key = stand.join();
+    if (key !== set.shown) { set.shown = key; set.all.show(stand); g.index.needsUpdate = true; g.setDrawRange(0, set.all.out.count); }
+    set.mesh.visible = stand.length > 0;
+    for (const k of stand) {
+      const y = stands(set.of[k]);
+      if (Math.abs(y - set.feet[k]) > 0.01) { const { v, n } = set.all.range(k); set.all.raise(k, set.feet[k] = y); g.attributes.position.addUpdateRange(3 * v, 3 * n); g.attributes.position.needsUpdate = true; }
+      gone.push(...(set.of[k].at.gids ?? []));
+    }
   }
   return {
     group,
@@ -410,8 +525,8 @@ export function makeVenues({ THREE, uniforms, surfaceAt, ready = async () => {},
       const on = uniforms.uReal.value === 1, eye = camera.position;
       group.visible = on;
       const gone = [], far = v => Math.hypot(eye.x - v.at.x, eye.z - v.at.z);
-      // The nearest first: there is room for thirty-two of the blocks they replace.
-      for (const v of [...venues].sort((a, b) => far(a) - far(b))) {
+      for (const v of venues) {
+        if (v.set) continue;
         const near = on && far(v) < FAR && uniforms.uYear.value >= v.since;
         if (near && !made.has(v)) make(v).catch(e => console.warn(`${v.name} was not built`, e));
         const mesh = made.get(v);
@@ -420,8 +535,8 @@ export function makeVenues({ THREE, uniforms, surfaceAt, ready = async () => {},
         mesh.position.y = stands(v);
         if (near) gone.push(...(v.at.gids ?? []));
       }
-      const room = uniforms.uGoneMore?.value ?? [];
-      [...room.slice(GONE, 7), ...room.slice(MORE)].forEach((q, i) => q.set(...[0, 1, 2, 3].map(k => gone[4 * i + k] ?? -1)));
+      for (const name of new Set(venues.map(v => v.set).filter(Boolean))) stepSet(name, venues.filter(v => v.set === name).map(v => on && far(v) < (v.at.see ?? SET_FAR) && uniforms.uYear.value >= v.since), gone);
+      hide(gone);
     },
   };
 }

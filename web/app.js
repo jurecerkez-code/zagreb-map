@@ -852,7 +852,7 @@ const uniforms = {
   uFilm: { value: new THREE.Vector4(0, 1, 1, 1) }, uComes: { value: null },
   uTown: { value: new THREE.Vector4() }, uTownMap: { value: null }, uFields: { value: null },
   // the boxes and the ground that the modelled square and churches replace (web/trg.js, web/cathedral.js, web/marko.js)
-  uGone: { value: new THREE.Vector3(-1, -1, -1) }, uGoneToo: { value: new THREE.Vector3(-1, -1, -1) }, uGoneMore: { value: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(() => new THREE.Vector4(-1, -1, -1, -1)) }, uPit: { value: new THREE.Vector3() },
+  uGone: { value: new THREE.Vector3(-1, -1, -1) }, uGoneToo: { value: new THREE.Vector3(-1, -1, -1) }, uGoneMore: { value: [0, 1, 2, 3].map(() => new THREE.Vector4(-1, -1, -1, -1)) }, uBuilt: { value: null }, uPit: { value: new THREE.Vector3() },
   uBlind: { value: 0 },
   uFogColor: { value: col(THEME.sky) },
   // #24: display-space partner to the working colour. syncDisplaySky updates both sky paths.
@@ -1004,7 +1004,8 @@ const WAVE_GLSL = /* glsl */`
 const VERT = /* glsl */`
   uniform float uReal;
   uniform vec3 uGone, uGoneToo;
-  uniform vec4 uGoneMore[12];
+  uniform vec4 uGoneMore[4];
+  uniform sampler2D uBuilt;
   in float bld;
   in float wall;         // half-signed length of this vertex's wall in decimetres: -L at its left end, +L at its right
   uniform sampler2D uAttr;
@@ -1096,7 +1097,9 @@ const VERT = /* glsl */`
     bool gone = abs(a.w - uGone.x) < 0.5;
     #ifndef PICK
       gone = gone || abs(a.w - uGone.y) < 0.5 || abs(a.w - uGone.z) < 0.5;       // a click still finds the block a church's model stands for,
-      for (int i = 0; i < 12; i++) gone = gone || any(lessThan(abs(uGoneMore[i] - a.w), vec4(0.5)));       // and the station's, the hotel's, the stadium's and the malls'
+      for (int i = 0; i < 4; i++) gone = gone || any(lessThan(abs(uGoneMore[i] - a.w), vec4(0.5)));       // and the station's, the hotel's, the stadium's
+      int own = int(a.w + 0.5);
+      gone = gone || texelFetch(uBuilt, ivec2(own % ${COMES_W}, own / ${COMES_W}), 0).r > 0.5;             // and every house of web/venues.js
     #endif
     gone = gone || any(lessThan(abs(uGoneToo - a.w), vec3(0.5)));
     if (uRoofless > 0.5 && texelFetch(uAttr, tc + ivec2(2, 0), 0).z > 4.5) gone = true;                    // one walks under it, and sees under it
@@ -5777,7 +5780,7 @@ function castShadows() {
   const at = performance.now(), loads = !settled || loaded < config.tiles.length;
   if (falls || loads || at < arrivedUntil) { if (at - mapsTick >= Math.max(falls ? 700 : 500, loads ? 6 * drawnMs : 0)) mapsTick = at; } else mapsTick = 0;
   const settle = mapsTick;
-  const key = `${housesMoved},${uniforms.uYear.value | 0},${uniforms.uForce.value},${uniforms.uGone.value.toArray()},${uniforms.uGoneToo.value.toArray()},${uniforms.uGoneMore.value.map(v => v.toArray())},${uniforms.uMode.value},${uRelief.value},${uniforms.uMask.value.join('')},${veg ? 1 : 0},${settle && !ride ? settle : 's'}`;
+  const key = `${housesMoved},${uniforms.uYear.value | 0},${uniforms.uForce.value},${uniforms.uGone.value.toArray()},${uniforms.uGoneToo.value.toArray()},${uniforms.uGoneMore.value.map(v => v.toArray())},${uniforms.uBuilt.value?.version},${uniforms.uMode.value},${uRelief.value},${uniforms.uMask.value.join('')},${veg ? 1 : 0},${settle && !ride ? settle : 's'}`;
   const lit = roads?.lampsAt(uniforms.uReal.value > 0.5, dist);
   if (uniforms.uReal.value > 0) skyMap.draw({ centre: shadowAt, radius: ride ? 240 : THREE.MathUtils.clamp(dist * 0.9, 240, 3600),
     lamps: uniforms.uNight.value > 0.5 ? lit ?? [] : null, key: `${key},${terrainMeshes.length},${uniforms.uNight.value},${roads ? 1 : 0}` });

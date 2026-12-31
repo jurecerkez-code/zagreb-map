@@ -512,11 +512,15 @@ const FRAG = /* glsl */`
       c *= 1.0 - 0.60 * smoothstep(0.43, 0.48, abs(fract(vUv.x / 0.14) - 0.5)) * f;
       c *= 1.0 - 0.35 * uWet; sheen = 0.02 + 0.18 * uWet;
     } else if (vWhat > 16.5) {                                    // shrubs in the colour of their leaves; flowers over them
-      float f = 1.0 - smoothstep(15.0, 60.0, d), k = n2(vW.xz * 21.0 + vW.y * 17.0), big = n2(vW.xz * 1.3 + vW.y);
+      // Leaves and flower heads only while a pixel is finer than they are; past that their mean, or the bed would glitter.
+      float px = max(length(dFdx(vW)), length(dFdy(vW))), f = 1.0 - smoothstep(0.008, 0.03, px), g = 1.0 - smoothstep(0.03, 0.11, px), k = mix(0.5, n2(vW.xz * 21.0 + vW.y * 17.0), g), big = n2(vW.xz * 1.3 + vW.y);
       n = normalize(n + (vec3(h2(floor(vW.xy * 30.0)), h2(floor(vW.yz * 30.0) + 7.0), h2(floor(vW.zx * 30.0) + 3.0)) - 0.5) * 1.1 * f);
       vec3 leaf = vWhat > 17.5 ? vec3(0.045, 0.085, 0.025) : vC;
       c = leaf * (0.55 + 0.75 * k + 0.35 * big);
-      if (vWhat > 17.5) c = mix(c, vC * (0.8 + 0.5 * h2(floor(vW.xz * 18.0))), smoothstep(0.50, 0.60, mix(0.56, n2(vW.xz * 11.0 + vW.y * 5.0), f)));
+      if (vWhat > 17.5) {                                         // planted in drifts, some of a paler kind, green between them
+        vec3 head = mix(mix(vC, vec3(dot(vC, vec3(0.34))), 0.22), vec3(0.55, 0.46, 0.34), 0.45 * smoothstep(0.42, 0.60, n2(vW.xz * 0.75)));
+        c = mix(c, head * mix(1.0, 0.75 + 0.5 * h2(floor(vW.xz * 18.0)), f), mix(0.52, smoothstep(0.44, 0.56, n2(vW.xz * 11.0 + vW.y * 5.0)), g) * (0.70 + 0.30 * smoothstep(0.25, 0.45, big)));
+      }
       ao = 0.45 + 0.5 * k; sheen = 0.0;
     } else if (vWhat > 15.5) { sun = 0.45; ao = 0.62; glow = 0.16 * uNight; c *= vec3(1.12, 1.0, 0.84); }        // inside a cabin: half the sun, and of the sky what the land and the lining send back
     else if (vWhat > 14.5) {                                      // a clock's face: vHow.x the minutes since midnight

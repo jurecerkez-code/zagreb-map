@@ -17,7 +17,7 @@ export function frame(m, KIND, turn = 0) {
   }
   function walls(ring, y0, y1, kind, tone, top = ring) {
     let run = 0;
-    ring.forEach((a, i) => { const j = (i + 1) % ring.length, b = ring[j], l = Math.hypot(b[0] - a[0], b[1] - a[1]); if (l > 0.02) m.quad(P(...a, y0), P(...b, y0), P(...top[j], y1), P(...top[i], y1), kind, [[run, y0], [run + l, y0], [run + l, y1], [run, y1]], tone); run += l; });
+    ring.forEach((a, i) => { const j = (i + 1) % ring.length, b = ring[j], l = Math.hypot(b[0] - a[0], b[1] - a[1]); if (l > 0.02) m.quad(P(...a, y0), P(...b, y0), P(...top[j], y1), P(...top[i], y1), kind, kind === KIND.SHEET ? [[y0, run], [y0, run + l], [y1, run + l], [y1, run]] : [[run, y0], [run + l, y0], [run + l, y1], [run, y1]], tone); run += l; });
   }
   function lid(ring, y, kind, tone) { const at = ring.map(q => m.vertex(P(...q, y), [0, 1, 0], kind, q, tone)); for (const t of cover(ring)) m.tri(...t.map(i => at[i])); }
   // A moulding round it: d out, from y0 to y1.
@@ -38,7 +38,9 @@ export function frame(m, KIND, turn = 0) {
     const disc = (t, y, r, out, kind, tone, n = 14) => { const nor = P(d[1], -d[0], 0), v = Array.from({ length: n }, (_, i) => m.vertex(on(t + r * Math.cos(i / n * 2 * Math.PI), y + r * Math.sin(i / n * 2 * Math.PI), out), nor, kind, [0, 0], tone)); for (let i = 1; i + 1 < n; i++) m.tri(v[0], v[i], v[i + 1]); };
     // A strip standing before the wall.
     function strip(t0, t1, y0, y1, out, kind, tone) { pane(t0, t1, y0, y1, out, kind, tone); for (const t of [t0, t1]) m.quad(on(t, y0), on(t, y0, out), on(t, y1, out), on(t, y1), kind, null, tone); m.quad(on(t0, y1), on(t1, y1), on(t1, y1, out), on(t0, y1, out), kind, null, tone); }
-    return { l, on, pane, arch, disc, strip };
+    // The same place in the house's own axes, for what is turned on a lathe there.
+    const at = (t, out = 0) => [a[0] + d[0] * t + d[1] * out, a[1] + d[1] * t - d[0] * out];
+    return { l, a, b, faces: [d[1], -d[0]], on, at, pane, arch, disc, strip };
   }
   // Every side of a ring in turn, the open air on its right whichever way the ring runs.
   const sides = (ring, each) => { const r = area(ring) > 0 ? ring : [...ring].reverse(); r.forEach((a, i) => each(side(a, r[(i + 1) % r.length]), i)); };
