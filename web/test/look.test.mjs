@@ -56,6 +56,7 @@ test('no part of the page remembers a palette or the view by year', () => {
     const source = readFileSync(new URL(`../${name}`, import.meta.url), 'utf8');
     for (const key of OLD_KEYS) assert.ok(!source.includes(key), `${name}: ${key}`);
     assert.ok(!source.includes('data-look='), name);
+    assert.ok(!/setItem\('zagreb-view'/.test(source), `${name}: only a test's browser is told to open by year`);
   }
 });
 

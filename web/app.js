@@ -1976,11 +1976,12 @@ function showProgress() {
   curtain.show(net.far, LANG, weak ? null : T(net.far.got < net.far.all ? 'ui.loading.files' : 'ui.loading.build'));
 }
 // The map opens as the city is, every time, unless the address asks for something that only the coloured map shows.
-// ?real=1 and ?real=0 say it outright.
+// ?real=1 and ?real=0 say it outright. A browser told so opens by year (playwright.config.mjs); the page never writes that.
 const COLOURED = ['layer', 'photos', 'scene', 'hgtshow'];
 function opensReal() {
   if (QUERY.has('real')) return QUERY.get('real') !== '0';
-  return !COLOURED.some(k => QUERY.has(k));
+  if (COLOURED.some(k => QUERY.has(k))) return false;
+  try { return localStorage.getItem('zagreb-view') !== 'years'; } catch { return true; }
 }
 // What a visitor who comes nearer will want next: the churches in full, there before they are flown to.
 const nearAhead = () => { if (opensReal() && !navigator.connection?.saveData) ahead(['cathedral-near', 'marko-near', 'maria-near'].map(n => `models/${n}.bin.gz`)); };

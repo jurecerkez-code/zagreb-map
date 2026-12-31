@@ -504,7 +504,7 @@ test('the title reads "Today" at load when the oldest year is off the timeline g
 // does not come back from the browser's storage or from the address, and the panel offers none.
 test('the map opens as the city is, whatever an earlier visit chose', async ({ page }) => {
   const errors = watchErrors(page);
-  await page.addInitScript(() => { localStorage.setItem('hfh-look', 'lab'); localStorage.setItem('zagreb-real', '0'); });
+  await page.addInitScript(() => { localStorage.removeItem('zagreb-view'); localStorage.setItem('hfh-look', 'lab'); localStorage.setItem('zagreb-real', '0'); });
   await page.goto('/?theme=lab&lang=en');
   await expect(page.locator('#loading')).toBeHidden({ timeout: 60_000 });
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'foto');
