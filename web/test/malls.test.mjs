@@ -29,7 +29,7 @@ test('while one stands, the city model’s blocks under it are gone, and there i
   const app = readFileSync(new URL('../app.js', import.meta.url), 'utf8'), room = Number(app.match(/uniform vec4 uGoneMore\[(\d+)\]/)[1]);
   assert.ok(app.includes(`i < ${room}; i++) gone = gone`) && app.includes(`uGoneMore: { value: [${Array.from({ length: room }, (_, i) => i).join(', ')}]`));
   const all = VENUES.flatMap(v => v.at.gids ?? []);
-  assert.ok(all.length <= 4 * (room - 3) && new Set(all).size === all.length);
+  assert.ok(all.length <= 4 * (room - 4) && new Set(all).size === all.length);
   const uniforms = { uReal: { value: 1 }, uYear: { value: 2026 }, uGoneMore: { value: Array.from({ length: room }, () => new THREE.Vector4(-1, -1, -1, -1)) } }, asked = [];
   const v = makeVenues({ THREE, uniforms, surfaceAt: (x, z) => { asked.push([x, z]); return 3; }, venues: VENUES.filter(q => q.at === AVENUE) }), camera = { position: new THREE.Vector3(AVENUE.x, 100, AVENUE.z) };
   const gone = () => uniforms.uGoneMore.value.flatMap(q => q.toArray()).filter(n => n >= 0);

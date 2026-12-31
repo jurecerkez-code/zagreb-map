@@ -447,7 +447,8 @@ export const WALLS_GLSL = /* glsl */`
       self = mix(1.0, self, near);
     }
     // The eave's shade, the cornice under it on the two old types, the splashed foot, and streaks of weather.
-    float t = top - rel;
+    // A gable (no length, web/worker.js) ends at the slope of its roof and not at one height: it has no cornice, only plaster.
+    float t = len > 0.05 ? top - rel : 9.0;
     float ao = mix(0.62, 1.0, smoothstep(0.0, 1.1, t)) * mix(0.70, 1.0, smoothstep(0.0, 1.6, abs(rel - foot)));
     if (st < 2 && kind < 0.5 && t < 0.62 && top > 7.0) {
       col = mix(plaster, vec3(0.80, 0.78, 0.73), 0.7) * (0.80 + 0.20 * step(0.17, fract(t * 3.4)));

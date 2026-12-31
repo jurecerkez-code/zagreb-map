@@ -5,9 +5,11 @@
 import { SHADOWMAP_GLSL, REAL_GLSL, STILL_LAYER } from './real.js';
 import { CLIPMAP_GLSL } from './ortho-clipmap.js';
 import { CENTAR, AVENUE, centarMesh, avenueMesh } from './malls.js';
+import { PAVILION, MSU, pavilionMesh, msuMesh } from './museums.js';
+import { LOTRSCAK, ART, NSK, lotrscakMesh, artMesh, nskMesh } from './sights.js';
 import { LOWER, ANGLE, BRESTOVAC, SUMMIT, TOWER, lowerMesh, angleMesh, brestovacMesh, summitMesh, towerMesh } from './sljeme.js';
 
-export const KIND = { CONCRETE: 0, SKIN: 1, GLASS: 2, MEMBRANE: 3, METAL: 4, SKYLIGHT: 5, PAINT: 6, LAMP: 7, ROOF: 8, PANEL: 9, PHOTO: 10, PANE: 11, FOLD: 12, BEACON: 13, INDOOR: 14, GROUND: 15 };
+export const KIND = { CONCRETE: 0, SKIN: 1, GLASS: 2, MEMBRANE: 3, METAL: 4, SKYLIGHT: 5, PAINT: 6, LAMP: 7, ROOF: 8, PANEL: 9, PHOTO: 10, PANE: 11, FOLD: 12, BEACON: 13, INDOOR: 14, GROUND: 15, STONE: 16, WATER: 17, PLASTER: 18, TILES: 19, LIGHTS: 20 };
 const FAR = 12000;                                                     // metres: drawn until, and made within
 
 // Geometry in metres from the building's own middle, y over its ground.
@@ -196,19 +198,20 @@ export function ringMesh() {
 
 export const VENUES = [{ name: 'arena', at: ARENA, since: 2008, build: () => arenaMesh() }, { name: 'terminal', at: TERMINAL, since: 2017, build: terminalMesh }, { name: 'biocentar', at: RING, since: 2015, build: ringMesh },
   { name: 'centar', at: CENTAR, since: 2010, build: () => centarMesh(mason(), KIND) }, { name: 'avenue', at: AVENUE, since: 2007, build: () => avenueMesh(mason(), KIND) },
-  ...[['zicara-lower', LOWER, 2022, lowerMesh], ['zicara-angle', ANGLE, 2022, angleMesh], ['zicara-brestovac', BRESTOVAC, 2022, brestovacMesh], ['zicara-summit', SUMMIT, 2022, summitMesh], ['tv-tower', TOWER, 1976, towerMesh]]
+  ...[['lotrscak', LOTRSCAK, 0, lotrscakMesh], ['art', ART, 1898, artMesh], ['nsk', NSK, 1995, nskMesh], ['pavilion', PAVILION, 1938, pavilionMesh], ['msu', MSU, 2009, msuMesh], ['zicara-lower', LOWER, 2022, lowerMesh], ['zicara-angle', ANGLE, 2022, angleMesh], ['zicara-brestovac', BRESTOVAC, 2022, brestovacMesh], ['zicara-summit', SUMMIT, 2022, summitMesh], ['tv-tower', TOWER, 1976, towerMesh]]
     .map(([name, at, since, mesh]) => ({ name, at, since, build: () => { const m = mason(); mesh(m, KIND); return m.out(); } }))];
-// The city model's own blocks that go while one of these stands (uGoneMore, from this place on), by their numbers.
-const GONE = 3;
+// The city model's own blocks that go while one of these stands, by their numbers: their places in uGoneMore. The one
+// between them is the pedestal's (web/statues.js).
+const GONE = 3, MORE = 8;
 
 const VERT = /* glsl */`
   in vec4 aNor, aTint;
   in vec2 aUv;
   out vec3 vN, vW, vT;
-  out vec2 vUv;
-  flat out float vKind;
+  out vec2 vUv, vPhoto;
+  flat out float vKind, vFoot;
   void main() {
-    vN = aNor.xyz; vKind = aNor.w; vUv = aUv; vT = pow(aTint.rgb, vec3(2.2));
+    vN = aNor.xyz; vKind = aNor.w; vUv = aUv; vPhoto = aUv + modelMatrix[3].xz; vFoot = modelMatrix[3].y; vT = pow(aTint.rgb, vec3(2.2));
     vec4 w = modelMatrix * vec4(position, 1.0);
     vW = w.xyz;
     gl_Position = projectionMatrix * viewMatrix * w;
@@ -222,8 +225,8 @@ const FRAG = /* glsl */`
   ${REAL_GLSL}
   ${CLIPMAP_GLSL}
   in vec3 vN, vW, vT;
-  in vec2 vUv;
-  flat in float vKind;
+  in vec2 vUv, vPhoto;
+  flat in float vKind, vFoot;
   out vec4 o;
   float h2(vec2 p) { vec3 q = fract(p.xyx * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
   float n2(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(h2(i), h2(i + vec2(1, 0)), f.x), mix(h2(i + vec2(0, 1)), h2(i + vec2(1, 1)), f.x), f.y); }
@@ -266,7 +269,35 @@ const FRAG = /* glsl */`
     else if (vKind < 5.5) { c = mix(vec3(0.05, 0.06, 0.07), vec3(0.30), max(every(p.x + p.y, 1.4, 0.10), every(p.x - p.y, 1.4, 0.10))); gloss = 0.5; glow = vec3(1.0, 0.86, 0.62) * uNight * 0.5; }
     else if (vKind < 6.5) { gloss = 0.07; }
     else if (vKind < 7.5) glow = vec3(1.0, 0.95, 0.85) * uNight * 5.0;
-    else if (vKind > 14.5) {
+    else if (vKind > 19.5) {
+      // Glass on slender iron: small panes, some of the bars stouter than the rest.
+      float bars = max(max(every(p.x, 0.72, 0.045), every(p.y, 0.95, 0.045)), max(every(p.x, 4.32, 0.13), every(p.y, 1.9, 0.09))), pane = h2(floor(p / vec2(0.72, 0.95)));
+      c = mix(vec3(0.050, 0.068, 0.080) * (0.75 + 0.5 * pane), vec3(0.30, 0.34, 0.37), bars);
+      gloss = 0.24 * (1.0 - bars);
+      glow = vec3(1.0, 0.82, 0.55) * uNight * 0.60 * (1.0 - bars);
+    } else if (vKind > 18.5) {
+      // Flat tiles in courses, each fired a little differently.
+      float row = floor(p.y / 0.24), along = p.x / 0.2 + 0.5 * mod(row, 2.0);
+      c *= (0.62 + 0.34 * h2(vec2(floor(along), row)) * near + 0.17 * (1.0 - near) + 0.16 * n2(vW.xz * 0.9)) * (1.0 - 0.38 * every(p.y, 0.24, 0.03) * near);
+    } else if (vKind > 17.5) {
+      // Plaster: smooth, weathered under the ledges, lit from below by night.
+      c *= 0.80 + 0.13 * n2(vec2(p.x * 1.1 + vW.x * 0.2, p.y * 0.35 + vW.z * 0.2)) + 0.07 * n2(vW.xz * 4.0 + vW.y * 5.0);
+      c *= 1.0 - 0.10 * smoothstep(0.6, 0.95, n2(vec2(p.x * 1.9, p.y * 0.16)));
+      glow = c * vec3(1.0, 0.86, 0.66) * uNight * 0.16;
+    } else if (vKind > 16.5) {
+      // Shallow water over pale stone, stirred by the jet in its middle.
+      float t = uNow * 0.9;
+      n = normalize(vec3((n2(vW.xz * 2.1 + t) - 0.5) * 0.16 + (n2(vW.xz * 6.3 - t) - 0.5) * 0.10, 1.0, (n2(vW.zx * 2.1 - t) - 0.5) * 0.16 + (n2(vW.zx * 6.3 + t) - 0.5) * 0.10));
+      c = vec3(0.16, 0.30, 0.29) * (0.8 + 0.4 * n2(vW.xz * 1.3 + n.xz * 6.0));
+      gloss = 0.05;
+    } else if (vKind > 15.5) {
+      // Ashlar: courses of pale limestone, each block a tone of its own, rain down it.
+      float row = floor(p.y / 0.62), along = p.x / 1.55 + 0.5 * mod(row, 2.0);
+      float seam = max(every(p.y, 0.62, 0.012), every(p.x + 0.775 * mod(row, 2.0), 1.55, 0.012)) * near;
+      c *= (0.80 + 0.14 * h2(vec2(floor(along), row)) + 0.08 * n2(vW.xz * 5.0 + vW.y * 7.0)) * (1.0 - 0.32 * seam);
+      c *= 1.0 - 0.14 * smoothstep(0.55, 0.95, n2(vec2(p.x * 1.4, p.y * 0.12)));
+      glow = c * vec3(1.0, 0.86, 0.66) * uNight * 0.10;
+    } else if (vKind > 14.5) {
       // Made ground: the photograph where it lies level, close by with the grain of gravel; a lawn where it falls away.
       vec4 ph = uClipOn > 0.5 ? orthoAt(vW.xz, gx, gy) : vec4(0.0);
       float grain = n2(vW.xz * 9.0) * 0.5 + n2(vW.xz * 31.0) * 0.5, lawn = smoothstep(0.985, 0.93, n.y + 0.03 * (n2(vW.xz * 0.9) - 0.5));
@@ -299,8 +330,8 @@ const FRAG = /* glsl */`
       gloss = 0.30 * (1.0 - bars);
       glow = vec3(1.0, 0.86, 0.62) * uNight * 0.75 * (1.0 - bars);
     } else if (vKind > 9.5) {
-      // A flat roof: the City's photograph of it.
-      vec4 ph = uClipOn > 0.5 ? orthoAt(vW.xz, gx, gy) : vec4(0.0);
+      // A flat roof: the City's photograph of it, at the place on it that the corner names.
+      vec4 ph = uClipOn > 0.5 ? orthoAt(vPhoto, gx, gy) : vec4(0.0);
       c = mix(c * (0.9 + 0.2 * n2(p * 0.7)), ph.rgb * 0.70, ph.a);
     } else if (vKind > 8.5) {
       // Metal panels on a front, their joints, and a little of the sky in them.
@@ -318,7 +349,19 @@ const FRAG = /* glsl */`
     if (uSnow > 0.0) c = mix(c, vec3(0.84, 0.87, 0.92), uSnow * smoothstep(0.4, 0.8, n.y) * 0.9);
     vec3 lit = c * realLight(n, mapShadow(vW, n).x, 1.0), m = reflect(normalize(eye), n);
     float fres = gloss + (1.0 - gloss) * pow(1.0 - clamp(-dot(normalize(eye), n), 0.0, 1.0), 5.0) * step(0.01, gloss);
-    lit = mix(lit, skyLin(vec3(m.x, abs(m.y), m.z)), fres);
+    // What a front mirrors to an eye above it is the street, not the sky: the City's photograph of it, where the glance
+    // comes down; each pane of a glass front hangs a hair askew, and breaks the picture.
+    vec3 street = vec3(0.11, 0.11, 0.10);
+    if (gloss > 0.12 && m.y < 0.02) {
+      vec2 pane = floor(p / vec2(1.55, 1.9));
+      m = normalize(m + (vec3(h2(pane), h2(pane + 7.0), h2(pane + 13.0)) - 0.5) * (0.010 + 0.025 * near));
+      vec2 hit = vW.xz + m.xz * min(max(vW.y - vFoot, 0.5) / max(-m.y, 0.04), 400.0);
+      float wide = max(length(gx), length(gy)) + 0.004 * distance(hit, vW.xz);
+      vec4 ph = uClipOn > 0.5 ? orthoAt(hit, vec2(wide, 0.0), vec2(0.0, wide)) : vec4(0.0);
+      street = mix(street, ph.rgb * 0.62, ph.a);
+    }
+    vec3 seen = mix(skyLin(vec3(m.x, abs(m.y), m.z)), street * realLight(vec3(0.0, 1.0, 0.0), 0.8, 1.0), smoothstep(0.02, -0.10, m.y));
+    lit = mix(lit, seen, fres);
     o = vec4(aerial(lit + glow, eye), 1.0);
     #define gl_FragColor o
     #include <tonemapping_fragment>
@@ -331,7 +374,7 @@ export function makeVenues({ THREE, uniforms, surfaceAt, ready = async () => {},
   group.name = 'venues';
   let material = null;
   // foot: where its heights are counted from, for one whose own ground the City's contours take for its roof.
-  const stands = v => surfaceAt(...(v.at.foot ?? [v.at.x, v.at.z]));
+  const stands = v => surfaceAt(...(v.at.foot ?? [v.at.x, v.at.z])) + (v.at.up ?? 0);
   async function make(v) {
     made.set(v, null);
     material ??= new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, uniforms, vertexShader: VERT, fragmentShader: FRAG, side: THREE.DoubleSide });
@@ -358,7 +401,7 @@ export function makeVenues({ THREE, uniforms, surfaceAt, ready = async () => {},
       const on = uniforms.uReal.value === 1, eye = camera.position;
       group.visible = on;
       const gone = [], far = v => Math.hypot(eye.x - v.at.x, eye.z - v.at.z);
-      // The nearest first: there is room for sixteen of the blocks they replace.
+      // The nearest first: there is room for thirty-two of the blocks they replace.
       for (const v of [...venues].sort((a, b) => far(a) - far(b))) {
         const near = on && far(v) < FAR && uniforms.uYear.value >= v.since;
         if (near && !made.has(v)) make(v).catch(e => console.warn(`${v.name} was not built`, e));
@@ -368,7 +411,8 @@ export function makeVenues({ THREE, uniforms, surfaceAt, ready = async () => {},
         mesh.position.y = stands(v);
         if (near) gone.push(...(v.at.gids ?? []));
       }
-      uniforms.uGoneMore?.value.slice(GONE, 7).forEach((q, i) => q.set(...[0, 1, 2, 3].map(k => gone[4 * i + k] ?? -1)));
+      const room = uniforms.uGoneMore?.value ?? [];
+      [...room.slice(GONE, 7), ...room.slice(MORE)].forEach((q, i) => q.set(...[0, 1, 2, 3].map(k => gone[4 * i + k] ?? -1)));
     },
   };
 }

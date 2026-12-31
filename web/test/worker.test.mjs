@@ -210,6 +210,19 @@ test('a cone that lost its tip gets it back, as steep as the rest', () => {
   assert.equal(openEdges(whole), 12);                          // the eave, and nothing else
 });
 
+// A hipped roof of 20 by 10 m, its eave at 60 dm and its ridge at 90, without the slope at one end.
+const hipped = [[[0, 60, 0], [200, 60, 0], [150, 90, 50]], [[0, 60, 0], [150, 90, 50], [50, 90, 50]], [[0, 60, 100], [200, 60, 100], [150, 90, 50]], [[0, 60, 100], [150, 90, 50], [50, 90, 50]], [[0, 60, 0], [50, 90, 50], [0, 60, 100]]];
+test('a hipped roof that lost the slope at its end gets it back', () => {
+  const house = (x, z) => x >= 0 && x <= 200 && z >= 0 && z <= 100, whole = sewn(roofOf(hipped), house);
+  assert.equal(whole.rtri.length / 3, 6);
+  assert.equal(openEdges(whole), 4);                           // the eave, all the way round
+});
+
+test('an end that opens on the rest of the house is left as it is', () => {
+  const longer = (x, z) => x >= 0 && x <= 400 && z >= 0 && z <= 100;
+  assert.equal(sewn(roofOf(hipped), longer).rtri.length / 3, 5);
+});
+
 test('a yard in the outline stays a yard', () => {
   const cut = roofOf(cone()), yard = (x, z) => Math.hypot(x - 200, z - 200) > 19;
   assert.equal(sewn(cut, yard).ry.length, cut.ry.length);

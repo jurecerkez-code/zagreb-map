@@ -21,7 +21,7 @@ export function cover(ring) {
 }
 
 // Tools for a building of blocks: places in metres of the map, made about `at`.
-function kit(m, KIND, at) {
+export function kit(m, KIND, at) {
   const p = ([x, z], y) => [x - at.x, y, z - at.z], WHITE = [192, 192, 188];
   // Walls round a ring; each side unrolled by its length.
   function walls(ring, y0, y1, kind, tone) {
