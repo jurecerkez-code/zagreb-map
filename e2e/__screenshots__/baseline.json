@@ -1,22 +1,22 @@
 {
  "home": {
-  "mean": 89.15,
-  "stddev": 40.02,
+  "mean": 88.89,
+  "stddev": 40.12,
   "png": "home.png"
  },
  "near": {
-  "mean": 99.72,
-  "stddev": 40.36,
+  "mean": 98.81,
+  "stddev": 40.83,
   "png": "near.png"
  },
  "far": {
-  "mean": 80.63,
-  "stddev": 56.86,
+  "mean": 80.9,
+  "stddev": 56.79,
   "png": "far.png"
  },
  "real": {
-  "mean": 133.6,
-  "stddev": 36.54,
+  "mean": 133.23,
+  "stddev": 37.14,
   "png": "real.png"
  }
 }

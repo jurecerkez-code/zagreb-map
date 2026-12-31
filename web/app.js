@@ -65,7 +65,7 @@ import { mountBoatTip } from './boat-tip.js';
 import { estimateTone, inkOn, rgba, luma, rgb, unknownFill } from './tone.js';
 import { THEMES, SHADING, SUN_LIGHT } from './themes.js';
 import { chromeKind, chromeTokens, labSpecification, mountLabChrome } from './zagreb-lab.js';
-import { createLooks } from './look.js';
+import { DEFAULT_LOOK, YEARS_LOOK, createLooks, opensReal as opensRealAt } from './look.js';
 import { mountSwitcher } from './switcher.js';
 import { initialCollapsed, LEGEND_KEY, photoOnlyFrom, photoOnlyHref, markPhotos, plaquesOnFrom, plaquesHref, PLAQUE_KEY,
   questsOnFrom, QUESTS_KEY } from './panel.js';
@@ -126,9 +126,10 @@ import { turnedAbout } from './names.js';
 // Nothing comes back: no convertSRGBToLinear, no manual conversions anywhere.
 THREE.ColorManagement.enabled = true;
 
-// The look (web/themes.js foto, web/look.js): one, the city as it is. THEME owns the scene; zagreb-lab.js owns the page's
-// chrome. The page's own colours and font are set here already, before the city loads, so the loading line is drawn in it;
+// The look (web/look.js): Foto, the city as it is, or Classic, the city by year (setReal). THEME owns the scene;
+// zagreb-lab.js owns the page's chrome. The page's own colours and font are set here already, before the city loads, so the loading line is drawn in it;
 // applyLook (see Looks below) gives it to everything drawn in the look's colours.
+const OPENS_REAL = opensRealAt(location.search), opensReal = () => OPENS_REAL;
 const looks = createLooks();
 // Noncritical city work waits for the reveal, with each idle job registered once.
 const afterReveal = makeStartupQueue({
@@ -152,7 +153,7 @@ function applyPageLook(name) {
   const ui = chromeTokens(name);
   for (const [k, v] of Object.entries(ui)) document.documentElement.style.setProperty(k, v);
   document.documentElement.style.setProperty('--sky', THEME.sky);
-  // Map lettering keeps the scene font; the chrome independently uses Lab Inter or Paper typography.
+  // Map lettering keeps the scene font; the chrome has its own.
   document.documentElement.style.setProperty('--font', `"${THEMES[chromeKind(name)].font}"`);
   document.documentElement.dataset.theme = name;
   document.documentElement.dataset.ui = chromeKind(name);
@@ -254,7 +255,8 @@ const layerUi = { ready: false, title: () => T('ui.layers.title'), items: () => 
 // Under its own heading, the "Quests and walks" switch: shows or hides their buttons (see Walks below), when the build has them.
 const extraUi = { title: () => T('ui.explore.title'), items: () => !layerUi.ready || !(FEATURES.quests || FEATURES.walks) ? [] : [
   { id: 'quests-walks-on', label: T('ui.questsWalks'), on: questsWalksOn, set: setQuestsWalks }] };
-const switcher = mountSwitcher({ button: document.querySelector('.look-open'), panel: document.getElementById('look'), looks, t,
+let pickLook = null;   // setReal, once the map stands
+const switcher = mountSwitcher({ button: document.querySelector('.look-open'), panel: document.getElementById('look'), looks, t, pick: id => pickLook?.(id),
   relief: reliefUi, layers: layerUi, extras: extraUi });
 const current = await getJson('data/current.json', { cache: 'no-cache' }, needed).catch(halt);
 const { version } = current;
@@ -1974,14 +1976,6 @@ function showProgress() {
   document.documentElement.style.setProperty('--came', net.pct / 100);
   net.far = shareOf({ files: net.files.values(), houses: loaded / revealAt, layers: net.layers });
   curtain.show(net.far, LANG, weak ? null : T(net.far.got < net.far.all ? 'ui.loading.files' : 'ui.loading.build'));
-}
-// The map opens as the city is, every time, unless the address asks for something that only the coloured map shows.
-// ?real=1 and ?real=0 say it outright. A browser told so opens by year (playwright.config.mjs); the page never writes that.
-const COLOURED = ['layer', 'photos', 'scene', 'hgtshow'];
-function opensReal() {
-  if (QUERY.has('real')) return QUERY.get('real') !== '0';
-  if (COLOURED.some(k => QUERY.has(k))) return false;
-  try { return localStorage.getItem('zagreb-view') !== 'years'; } catch { return true; }
 }
 // What a visitor who comes nearer will want next: the churches in full, there before they are flown to.
 const nearAhead = () => { if (opensReal() && !navigator.connection?.saveData) ahead(['cathedral-near', 'marko-near', 'maria-near'].map(n => `models/${n}.bin.gz`)); };
@@ -5425,7 +5419,7 @@ document.querySelectorAll('.lang [data-lang]').forEach(b => b.onclick = () => se
 // ---------- Looks ----------
 // Gives the look to everything drawn in its colours:
 // the page, sky and fog, land and water, the buildings' palette, the street names (redrawn in the look's font), the
-// legend, the timeline and an open card. Called once, at startup.
+// legend, the timeline and an open card. Called at startup and by setReal; nothing reloads.
 function applyLook(name) {
   invalidate(400);   // everything drawn in the look's colours re-inks; the new sky eases for a breath (#23)
   applyPageLook(name);
@@ -5670,7 +5664,10 @@ function setReal(on, { now = false } = {}) {
     loadTrg().catch(optional('The square')), loadCathedral().catch(optional('The cathedral')), loadMarko().catch(optional('St Mark’s')), loadColumn().catch(optional('The column')), loadParks().catch(optional('The parks')), loadFountains(), loadLandmarks(), loadStadium(), loadSport().catch(optional('The pitches'))]));
   }
   wantStatues();
-  if (now || calm.matches) uniforms.uReal.value = realWant;
+  // Foto and the real city are one thing, and so are Classic and the coloured one. On the way out there is no easing: the
+  // photograph is off at once, and half a real city without it is neither.
+  if (looks.set(on ? DEFAULT_LOOK : YEARS_LOOK)) { applyLook(looks.current); applyNightSky(uniforms.uNight.value > 0.5); }
+  if (now || !on || calm.matches) uniforms.uReal.value = realWant;
   document.body.classList.toggle('real', realOn());
   document.querySelector('.modes [data-real]').setAttribute('aria-pressed', String(realOn()));
   document.querySelectorAll('.modes [data-mode]').forEach(b => b.setAttribute('aria-pressed', String(!realOn() && +b.dataset.mode === uniforms.uMode.value)));
@@ -6292,6 +6289,7 @@ function applyHover(x, y, gid) {
 // History scenes (web/scene-player.js): the Stories button and ?scene=<id>, both only with FEATURES.scenes. The year goes through the timeline's own
 // setHandle, the from-handle first to rest so the to-handle can reach the scene's year.
 setReal(opensReal(), { now: true });
+pickLook = id => { if (playing) stopPlay(); setReal(id === DEFAULT_LOOK); };
 let storyReal = false;                 // the look a story gives back: it is told in the colours of the years
 const scenePlayer = mountScenePlayer({ THREE, scene: storyGroup, faint: setFaint, camera, controls, origin: config.origin, surfaceAt, calm,
   lang: () => LANG, setLang: FEATURES.lang ? setLang : null, stopFlight: () => { flight = null; }, opening,

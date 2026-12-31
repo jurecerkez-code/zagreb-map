@@ -1,19 +1,19 @@
 // Zagreb Lab is the page chrome, not a second rendering engine. The map keeps its
 // period/estimate shaders; only the worksheet, typography and control dock change.
-// Reference colours are transcribed from the public sources listed in docs/zagreb-lab.md.
+// The dark ground is neutral, so that no hue of the page's lies over the picture of the city.
 export const LAB_UI = Object.freeze({
-  '--ui-bg': '#0b0d33', '--ui-glass': 'rgba(11,13,51,.72)', '--ui-surface': '#11144a',
-  '--ui-line': '#2b3170', '--ui-line-strong': '#3d4390',
-  '--ui-fg': '#ecebf7', '--ui-muted': '#9a9ccc', '--ui-faint': '#5d6199',
-  '--ui-gold': '#d8b55a', '--ui-gold-light': '#e3c46f', '--ui-link': '#8f96ff',
+  '--ui-bg': '#16181b', '--ui-glass': 'rgba(22,24,27,.76)', '--ui-surface': '#202327',
+  '--ui-line': '#3b4046', '--ui-line-strong': '#535961',
+  '--ui-fg': '#f2f1ed', '--ui-muted': '#adb1b7', '--ui-faint': '#757b83',
+  '--ui-gold': '#d8b55a', '--ui-gold-light': '#e3c46f', '--ui-link': '#9cc3f5',
   '--ui-ok': '#6ee7a8', '--ui-bad': '#ff6b81',
   '--paper': '#F4EFE6', '--red': '#FE2A00', '--step': '8px',
   '--display': '"Inter",system-ui,sans-serif', '--mono': '"JetBrains Mono",ui-monospace,Menlo,monospace',
   // Legacy scene/component aliases are applied in the same loop as the canonical --ui tokens.
-  '--bg': '#0b0d33', '--panel': '#11144a', '--ink': '#ecebf7', '--muted': '#9a9ccc',
-  '--accent': '#d8b55a', '--link': '#8f96ff', '--card-bg': '#161a78',
-  '--card-ink': '#ecebf7', '--card-ground': '#0b0d33', '--line': '#2b3170',
-  '--muted-content': '#9a9ccc', '--accent-content': '#d8b55a',
+  '--bg': '#16181b', '--panel': '#202327', '--ink': '#f2f1ed', '--muted': '#adb1b7',
+  '--accent': '#d8b55a', '--link': '#9cc3f5', '--card-bg': '#292d32',
+  '--card-ink': '#f2f1ed', '--card-ground': '#16181b', '--line': '#3b4046',
+  '--muted-content': '#adb1b7', '--accent-content': '#d8b55a', '--surface-overlay': 'rgba(242,241,237,.22)',
 });
 export const PAPER_UI = Object.freeze({
   '--ui-bg': '#F4EFE6', '--ui-glass': 'rgba(244,239,230,.90)', '--ui-surface': '#FAF7F1',
@@ -26,12 +26,13 @@ export const PAPER_UI = Object.freeze({
   '--bg': '#F4EFE6', '--panel': '#FAF7F1', '--ink': '#171717', '--muted': '#665f58',
   '--accent': '#FE2A00', '--link': '#2F5FAE', '--card-bg': '#FFFDF9',
   '--card-ink': '#171717', '--card-ground': '#F4EFE6', '--line': '#E5DED2',
-  '--muted-content': '#665f58', '--accent-content': '#a82009',
+  '--muted-content': '#665f58', '--accent-content': '#a82009', '--surface-overlay': 'rgba(23,23,23,.14)',
 });
-// The default Foto scene keeps its photograph under Lab chrome; Paper is an explicit chrome variant.
-const PAPER_LOOKS = new Set(['arg', 'kalk', 'paper']);
+// Both looks of the page, Foto and Classic (paper), have the same controls in the same places; Classic has them on light
+// ground, Foto on a neutral dark one.
+const PAPER_LOOKS = new Set(['arg', 'kalk']);
 export const chromeKind = name => PAPER_LOOKS.has(name) ? 'paper' : 'lab';
-export const chromeTokens = name => chromeKind(name) === 'paper' ? PAPER_UI : LAB_UI;
+export const chromeTokens = name => chromeKind(name) === 'paper' || name === 'paper' ? PAPER_UI : LAB_UI;
 
 export function labSpecification(config, T) {
   if (!config || !Number.isFinite(config.stats?.buildings) || !Number.isFinite(config.yearMin)

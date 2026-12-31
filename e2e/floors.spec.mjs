@@ -32,10 +32,10 @@ test('Floors draws the look\'s ramp and says where the floors come from', async 
   await page.locator('.modes button[data-mode="1"]').click();
   const ramp = page.locator('#panel-body .ramp');
   const bg = () => ramp.evaluate(el => getComputedStyle(el).backgroundImage);
-  for (const c of THEMES.arg.floors) expect(await bg()).toContain(hexToRgb(c));
-  expect(await bg()).toBe(gradient(THEMES.arg.floors));
+  for (const c of THEMES.paper.floors) expect(await bg()).toContain(hexToRgb(c));
+  expect(await bg()).toBe(gradient(THEMES.paper.floors));
   const shader = await page.evaluate(() => window.__dbg.uniforms.uFloors.value.map(c => '#' + c.getHexString()));
-  expect(shader).toEqual(THEMES.arg.floors);
+  expect(shader).toEqual(THEMES.paper.floors);
   // the scale's labels stand on the same log scale as the colours: n floors at log n / log 40 of the bar, each label
   // shifted left by that share of its own width (so the end ones stay under the bar)
   const off = await page.evaluate(() => {
@@ -51,7 +51,7 @@ test('Floors draws the look\'s ramp and says where the floors come from', async 
   expect(await magenta(page)).toBeLessThan(100);
   await page.evaluate(() => window.__dbg.uniforms.uFloors.value.forEach(c => c.set('#ff00ff')));
   await expect.poll(() => magenta(page), { timeout: 10_000 }).toBeGreaterThan(2_000);
-  await page.evaluate(floors => window.__dbg.uniforms.uFloors.value.forEach((c, i) => c.set(floors[i])), THEMES.arg.floors);
+  await page.evaluate(floors => window.__dbg.uniforms.uFloors.value.forEach((c, i) => c.set(floors[i])), THEMES.paper.floors);
   const note = page.locator('#panel-body .note');
   if (cfg.stats.floorsOsm) {
     await expect(note).toHaveText(`${cfg.stats.floorsOsm.toLocaleString('en')} buildings take their floors from OpenStreetMap; ` +

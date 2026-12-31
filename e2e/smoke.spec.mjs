@@ -500,8 +500,8 @@ test('the title reads "Today" at load when the oldest year is off the timeline g
   expect(errors).toEqual([]);
 });
 
-// One look, the city as it is (web/look.js): a palette picked in an earlier version, or the view by year it left behind,
-// does not come back from the browser's storage or from the address, and the panel offers none.
+// Two looks (web/look.js): Foto, the city as it is, and Classic, the city by year. A palette picked in an earlier version,
+// or the view by year it left behind, does not come back from the browser's storage or from the address.
 test('the map opens as the city is, whatever an earlier visit chose', async ({ page }) => {
   const errors = watchErrors(page);
   await page.addInitScript(() => { localStorage.removeItem('zagreb-view'); localStorage.setItem('hfh-look', 'lab'); localStorage.setItem('zagreb-real', '0'); });
@@ -515,18 +515,27 @@ test('the map opens as the city is, whatever an earlier visit chose', async ({ p
   const button = page.locator('.look-open'), panel = page.locator('#look');
   await button.click();
   await expect(panel).toBeVisible();
-  await expect(panel.locator('[data-look]')).toHaveCount(0);
-  await expect(panel).not.toContainText(/Zagreb Lab|Patina|Classic|Foto/);
-  await expect(panel.locator('.look-atmos button')).toHaveText(['Clear', 'Snow', 'Rain', 'Fog']);
-  await expect(panel.locator('[data-atmos="none"]')).toBeFocused();
+  await expect(panel.locator('[data-look]')).toHaveText(['Foto', 'Classic']);
+  await expect(panel.locator('[data-atmos]')).toHaveText(['Clear', 'Snow', 'Rain', 'Fog']);
+  await expect(panel.locator('[data-look="foto"]')).toBeFocused();
+  await expect(panel.locator('[data-look="foto"]')).toHaveAttribute('aria-pressed', 'true');
+  // Classic is the city by year, and Foto is the city as it is again: never one in the other's colours.
   await page.keyboard.press('ArrowRight');
-  await expect(panel.locator('[data-atmos="snow"]')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'paper');
+  await expect(page.locator('body')).not.toHaveClass(/\breal\b/);
+  await expect(panel.locator('[data-look="paper"]')).toHaveAttribute('aria-pressed', 'true');
+  expect(await page.evaluate(() => window.__dbg.uniforms.uFoto.value)).toBe(0);
+  await panel.locator('[data-look="foto"]').click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'foto');
+  await expect(page.locator('body')).toHaveClass(/\breal\b/);
   await page.keyboard.press('Escape');
   await expect(panel).toBeHidden();
   await expect(button).toBeFocused();
   // By year is a view of this visit; the next one opens as the city is again.
   await page.locator('.modes button[data-mode="0"]').click();
   await expect(page.locator('body')).not.toHaveClass(/\breal\b/);
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'paper');
   await page.goto('/?lang=en');
   await expect(page.locator('#loading')).toBeHidden({ timeout: 60_000 });
   await expect(page.locator('body')).toHaveClass(/\breal\b/);
@@ -1290,7 +1299,7 @@ test('the title over the count never touches the count line, on a desktop and a 
   const titles = [['Today', false], ['1890–1919', false], ['1900–Today', false], ['until 1900', false], ['1950', false],
     ['I dag', false], ['1900–i dag', false], ['fram till 1900', false], ...names.map(n => [n, true])];
   const bad = [];
-  for (const id of ['foto']) {
+  for (const id of ['paper']) {
     for (const [device, size] of [['desktop', { width: 1400, height: 900 }], ['narrow desktop', { width: 900, height: 700 }],
       ['phone', { width: 390, height: 844 }]]) {
       await page.setViewportSize(size);
@@ -1314,7 +1323,7 @@ test('a count\'s thousands comma is drawn narrow, never as wide as a figure', as
   await page.goto('/');
   await expect(page.locator('#loading')).toBeHidden({ timeout: 60_000 });
   const bad = [];
-  for (const id of ['foto']) {
+  for (const id of ['paper']) {
     const widths = await page.evaluate(async () => {
       const font = getComputedStyle(document.documentElement).getPropertyValue('--font').trim();
       await document.fonts.load(`400 14px ${font}`);

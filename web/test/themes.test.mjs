@@ -75,10 +75,10 @@ for (const [name, th] of Object.entries(THEMES)) {
   });
 }
 
-// Patina, Foto and Zagreb Lab distinguish "Year unknown" with a dedicated hatch.
-test('Patina, Foto and Lab hatch "Year unknown"; the other looks do not', () => {
+// Patina and Zagreb Lab distinguish "Year unknown" with a dedicated hatch.
+test('Patina and Lab hatch "Year unknown"; the other looks do not', () => {
   for (const [name, th] of Object.entries(THEMES)) {
-    assert.equal('unknownHatch' in th, name === 'arg' || name === 'foto' || name === 'lab', name);
+    assert.equal('unknownHatch' in th, name === 'arg' || name === 'lab', name);
   }
 });
 
@@ -125,8 +125,10 @@ test('the shading constants are the shader\'s (#24 light model, golden-hour sun 
 });
 // The water every bank and slope is held apart from, on the same pipe as the land.
 const hWater = th => ground(th).water;
+// Foto takes Classic's colours (themes.js) and draws its ground and water from the photograph, so it is held to Classic's.
+const classic = name => name === 'paper' || name === 'foto';
 for (const [name, th] of Object.entries(THEMES)) {
-  const visions = name === 'paper' ? ['normal'] : VISION;
+  const visions = classic(name) ? ['normal'] : VISION;
   test(`${name}: the ground's slopes, quay walls and banks stand apart from the water (${visions.join(', ')})`, () => {
     const g = ground(th);
     for (const kind of visions) {
@@ -135,9 +137,9 @@ for (const [name, th] of Object.entries(THEMES)) {
       // #24 floors from the measured filmic margins (scripts/probe_theme.mjs, 2026-11): kalk's weakest
       // red-blind (protan) numbers are bank 1.4, wall 3.1, slope 6.1; Blå timme's worst is bank 6.1 (protan). The M4
       // look review still owns Kalkfärg's red-blind banks; paper is upstream's comparison palette, skipped as above.
-      g.slopes.forEach(c => far(c, name === 'paper' ? 4 : 4.5, 'slope'));
-      g.walls.forEach(c => far(c, name === 'paper' ? 1.2 : 2.5, 'wall'));
-      if (name !== 'paper') g.banks.forEach(c => far(c, BANK_MIN, 'bank'));
+      g.slopes.forEach(c => far(c, classic(name) ? 4 : 4.5, 'slope'));
+      g.walls.forEach(c => far(c, classic(name) ? 1.2 : 2.5, 'wall'));
+      if (!classic(name)) g.banks.forEach(c => far(c, BANK_MIN, 'bank'));
       assert.ok(dE(th.quay, th.land, kind) >= 6, `${kind}: quay / land ΔE ${dE(th.quay, th.land, kind).toFixed(1)}`);
     }
   });

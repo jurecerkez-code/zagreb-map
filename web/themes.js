@@ -109,12 +109,10 @@ export const THEMES = {
 // × (wallMin + wallLit · max(n·sun, 0)), lit like the buildings' walls. sun: the one low afternoon sun from the
 // south-west that the buildings and the ground share (app.js uSun, normalised there).
 export const SHADING = { dark: 0.6, light: 0.3, wallMin: 0.66, wallLit: 0.34, sun: [-0.55, 0.55, 0.62] };
-// Foto: the Ärg palette with every roof in its real photographed colour (data/<version>/roof_rgb.bin, sampled by
+// Foto: the city as it is, every roof in its real photographed colour (data/<version>/roof_rgb.bin, sampled by
 // scripts/sample_ortho.py from the City of Zagreb orthophoto, permission 29.10.2026) and the ground painted from the
-// photograph. Walls keep the period colour, so the age still reads. Foto is the default map look under Lab chrome;
-// the explicit Lab map look swaps the photographic ground for navy. ?fotoground=0 keeps the look's light land for
-// viewers who find the photo ground competing with period colours.
-THEMES.foto = { ...THEMES.arg, name: 'Foto' };
+// photograph. Where a period's colour shows in it (a card's band) it is Classic's, so a year has one colour on the page.
+THEMES.foto = { ...THEMES.paper, name: 'Foto' };
 
 // #24: measured directional light for the whole scene. Applied in working-linear space,
 // never as a second conversion or a per-view gamma adjustment.

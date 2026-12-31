@@ -7,7 +7,7 @@
 :root[data-ui] .masthead { top: calc(env(safe-area-inset-top, 0px) + 20px); left: 24px; right: auto; width: auto; max-width: min(400px, 34vw); }
 :root[data-ui] .masthead h1 { margin: 0; padding: 0; background: none; font: 650 34px/1 var(--display, Inter), system-ui, sans-serif; letter-spacing: -.035em; text-transform: none; }
 :root[data-ui] .masthead .dek { display: block; max-width: none; margin: 7px 0 0; font: 500 14px/1.4 var(--display, Inter), system-ui, sans-serif; }
-:root[data-ui="lab"] .masthead h1, :root[data-ui="lab"] .masthead .dek, .real .masthead h1, .real .masthead .dek { color: #fff; text-shadow: 0 1px 3px rgba(5, 8, 30, .55), 0 0 18px rgba(5, 8, 30, .45); }
+:root[data-ui="lab"] .masthead h1, :root[data-ui="lab"] .masthead .dek, .real .masthead h1, .real .masthead .dek { color: #fff; text-shadow: 0 1px 3px rgba(0, 0, 0, .55), 0 0 18px rgba(0, 0, 0, .45); }
 
 :root[data-ui] .modes { top: calc(env(safe-area-inset-top, 0px) + 18px); padding: 4px; border: 1px solid var(--ui-line); border-radius: 999px; background: var(--ui-glass);
   -webkit-backdrop-filter: blur(14px) saturate(140%); backdrop-filter: blur(14px) saturate(140%); }
@@ -38,15 +38,15 @@
 :root[data-ui="lab"] .panel .swatch[aria-pressed="true"] { border-color: transparent; background: transparent; }
 :root[data-ui="lab"] .panel .swatch:hover { background: var(--ui-surface); }
 :root[data-ui="lab"] .panel .swatch.unknown::after { display: none; }
-:root[data-ui="lab"] .veil-top { height: 128px; background: linear-gradient(rgba(8, 10, 34, .58), rgba(8, 10, 34, .26) 55%, transparent); }
-:root[data-ui="lab"] .veil-bottom { height: 170px; background: linear-gradient(transparent, rgba(8, 10, 34, .5)); }
+:root[data-ui="lab"] .veil-top { height: 128px; background: linear-gradient(rgba(12, 13, 15, .58), rgba(12, 13, 15, .26) 55%, transparent); }
+:root[data-ui="lab"] .veil-bottom { height: 170px; background: linear-gradient(transparent, rgba(12, 13, 15, .5)); }
 
 /* The two things to do first: get on a tram, and watch the city grow. */
 .home-acts { position: fixed; z-index: 9; left: 50%; bottom: calc(env(safe-area-inset-bottom, 0px) + 34px); transform: translateX(-50%); display: flex; align-items: center; gap: 10px; }
 .home-acts > button, .home-acts > a { flex: none; white-space: nowrap; }
 .grow-open, .guide-open, .table-open { display: inline-flex; align-items: center; gap: 9px; min-height: 48px; padding: 0 20px 0 16px; border: 1px solid rgba(255, 255, 255, .2); border-radius: 999px; cursor: pointer;
-  background: rgba(11, 13, 51, .74); color: #fff; font: 600 15px/1 var(--font, inherit); white-space: nowrap; -webkit-backdrop-filter: blur(14px) saturate(140%); backdrop-filter: blur(14px) saturate(140%); }
-.grow-open:hover, .guide-open:hover, .table-open:hover { background: rgba(30, 35, 96, .86); }
+  background: rgba(22, 24, 27, .74); color: #fff; font: 600 15px/1 var(--font, inherit); white-space: nowrap; -webkit-backdrop-filter: blur(14px) saturate(140%); backdrop-filter: blur(14px) saturate(140%); }
+.grow-open:hover, .guide-open:hover, .table-open:hover { background: rgba(52, 56, 62, .86); }
 .grow-open svg { width: 14px; height: 14px; fill: currentColor; }
 .home-acts > .table-open { color: #fff; text-decoration: none; }
 .table-open b { padding: 3px 6px; border-radius: 6px; background: rgba(255, 255, 255, .16); font-size: 12px; font-weight: 700; }
@@ -58,10 +58,10 @@ body:not(.real) .home-acts { left: 352px; bottom: calc(env(safe-area-inset-botto
 .real .panel, .real .timeline, .real .tally, .real .layers-open { display: none !important; }
 .real .veil-bottom { height: 120px; }
 .real .credits { bottom: calc(env(safe-area-inset-bottom, 0px) + 10px); right: 12px; }
-.real .credit-line { background: none; color: rgba(255, 255, 255, .86); text-shadow: 0 1px 3px rgba(5, 8, 30, .8); }
+.real .credit-line { background: none; color: rgba(255, 255, 255, .86); text-shadow: 0 1px 3px rgba(0, 0, 0, .8); }
 .real .credit-line a { color: inherit; }
 .real .howto { right: auto; left: 24px; bottom: calc(env(safe-area-inset-bottom, 0px) + 12px); max-width: min(27vw, 50vw - 490px); padding: 0; background: none; color: rgba(255, 255, 255, .9); font-size: 13px; line-height: 1.4;
-  text-shadow: 0 1px 3px rgba(5, 8, 30, .8); }
+  text-shadow: 0 1px 3px rgba(0, 0, 0, .8); }
 
 /* The worksheet's own specification, at the foot of the More sheet. */
 :root[data-ui] .lab-spec { display: flex; flex-wrap: wrap; gap: 2px 12px; max-width: none; margin: 14px 0 0; padding: 10px 2px 0; border-top: 1px solid var(--ui-line); border-radius: 0; background: none; color: var(--ui-muted); font: 400 12px/1.5 var(--mono); text-transform: none; }
@@ -120,7 +120,7 @@ body:not(.real) .home-acts { left: 352px; bottom: calc(env(safe-area-inset-botto
 .film-count span { font-size: 13.5px; font-weight: 500; line-height: 1.4; }
 .film-bar { grid-column: 1 / -1; display: flex; align-items: center; gap: 18px; pointer-events: auto; }
 .film-bar button { display: grid; flex: none; place-items: center; width: 48px; height: 48px; padding: 0; border: 0; border-radius: 50%; background: rgba(12, 15, 28, .62); color: #fff; cursor: pointer; }
-.film-bar button:hover { background: rgba(34, 40, 66, .9); }
+.film-bar button:hover { background: rgba(52, 56, 62, .9); }
 .film-bar button svg { width: 18px; height: 18px; fill: currentColor; }
 .film-close svg { fill: none !important; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
 .film-line { position: relative; flex: 1; min-width: 0; }
@@ -159,7 +159,7 @@ body:not(.real) .home-acts { left: 352px; bottom: calc(env(safe-area-inset-botto
 
 /* The building's card, About and the sheets over the real city: one dark sheet nearly without transparency, so small
    text needs no patch of its own behind it (zagreb-lab.css puts one there, for its clearer glass). */
-:root[data-ui] .real :is(.card, .card.pinned, .about, .lab-more, .look) { background: rgba(13, 16, 58, .95); }
+:root[data-ui] .real :is(.card, .card.pinned, .about, .lab-more, .look) { background: rgba(24, 26, 29, .95); }
 .real .card { border-radius: 16px; overflow: hidden auto; box-shadow: 0 18px 50px rgba(4, 6, 24, .38); }
 .real .card :is(.lab-kicker, .y, .dating a, .card-wrong, section, .fact), .real .about-tabs, .real .about :is(a, .lab-kicker) { background: transparent; }
 .real .card .lab-kicker { display: none; }
@@ -201,7 +201,7 @@ body:not(.real) .home-acts { left: 352px; bottom: calc(env(safe-area-inset-botto
 .guide-act[hidden] { display: none; }
 .guide-bar { display: flex; align-items: center; gap: 10px; pointer-events: auto; }
 .guide-bar > button { display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 9px; min-width: 48px; height: 48px; padding: 0; border: 0; border-radius: 999px; background: rgba(12, 15, 28, .66); color: #fff; font: 600 14.5px/1 var(--font, inherit); cursor: pointer; }
-.guide-bar > button:hover { background: rgba(34, 40, 66, .92); }
+.guide-bar > button:hover { background: rgba(52, 56, 62, .92); }
 .guide-bar svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .guide-play svg { fill: currentColor; stroke: none; }
 .guide-bar > .guide-share { padding: 0 19px 0 15px; }
@@ -244,3 +244,10 @@ body:not(.real) .home-acts { left: 352px; bottom: calc(env(safe-area-inset-botto
   .guide-text { margin-top: 6px; font-size: 14px; line-height: 1.4; }
 }
 @media (prefers-reduced-motion: reduce) { .guide, .guide-card { animation: none; } .guide-dark { transition: none; } }
+
+/* The Look panel stands inside the row of tools, whose glass would hold a fixed sheet to the row and let the count show
+   through it: the panel is solid, and on a phone the row has no glass while its sheet is up. */
+:root[data-ui="lab"] body:not(.real) .look { background: var(--panel); }
+@media (max-width: 720px) {
+  :root[data-ui="lab"] .corner .buttons:has(.look[open]) { -webkit-backdrop-filter: none; backdrop-filter: none; }
+}

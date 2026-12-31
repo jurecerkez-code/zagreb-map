@@ -108,8 +108,8 @@ const offenders = rows => rows.filter(row => row.ratio < row.need)
 
 test('@zagreb-lab @design-a11y desktop first-run tokens, local fonts and the Look panel', async ({ page }) => {
   await open(page);
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'foto');
-  expect(await page.evaluate(() => window.__dbg.stats().theme)).toBe('foto');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'paper');
+  expect(await page.evaluate(() => window.__dbg.stats().theme)).toBe('paper');
   await expect(page.locator('html')).toHaveAttribute('data-ui', 'lab');
   const tokens = await page.evaluate(() => {
     const css = getComputedStyle(document.documentElement);
@@ -121,13 +121,13 @@ test('@zagreb-lab @design-a11y desktop first-run tokens, local fonts and the Loo
       font: css.getPropertyValue('--font').trim(), overflow: document.documentElement.scrollWidth > innerWidth,
     };
   });
-  expect(tokens.bg).toBe('#0b0d33');
+  expect(tokens.bg).toBe('#F4EFE6');
   // Panels are glass (the issue's system): the legend and the timeline share one translucent ground over the
-  // map, --ui-glass, and not an opaque navy that would hide the photograph behind them.
+  // map, --ui-glass, and not an opaque ground that would hide the photograph behind them.
   expect(tokens.timeline).toBe(tokens.panel);
   const [r, g, b, a] = numbers(tokens.panel);
-  expect([r, g, b]).toEqual([11, 13, 51]);
-  expect(a).toBeCloseTo(0.72, 2);
+  expect([r, g, b]).toEqual([244, 239, 230]);
+  expect(a).toBeCloseTo(0.9, 2);
   expect(tokens.font).toContain('Inter');
   expect(tokens.overflow).toBe(false);
   const fonts = await page.evaluate(async () => {

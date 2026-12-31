@@ -7,22 +7,22 @@
 /* Inter's local latin and latin-ext faces are declared once in styles.css. */
 
 :root {
-  --sky: #0b0d33;
+  --sky: #16181b;
   --radius-chip: 999px;
   --radius-ctrl: 12px;
   --radius-small: 2px;
   --radius: 12px;
   --tablk: "tnum" 1, "tabl" 1, "zero" 1, "cv08" 1, "cv10" 1, "ss01" 1;
-  --surface-overlay: rgba(236, 235, 247, 0.22);
+  --surface-overlay: rgba(242, 241, 237, 0.22);
 }
 :root[data-ui="lab"] {
-  --bg: #0b0d33;
-  --panel: #11144a;
-  --ink: #ecebf7;
-  --muted: #9a9ccc;
+  --bg: #16181b;
+  --panel: #202327;
+  --ink: #f2f1ed;
+  --muted: #adb1b7;
   --accent: #d8b55a;
-  --link: #8f96ff;
-  --line: #2b3170;
+  --link: #9cc3f5;
+  --line: #3b4046;
 }
 :root[data-ui="paper"] {
   --bg: #F4EFE6;
@@ -202,7 +202,7 @@
 [data-ui="lab"] .corner .tally-count {
   display: block;
   margin-top: 8px;
-  /* Small text stays #ECEBF7 here: muted on 72% glass over bright Foto is only 3.385:1. */
+  /* Small text stays #f2f1ed here: muted on 72% glass over bright Foto is only 3.385:1. */
   color: var(--ui-fg);
   font: 400 12px/1.5 var(--font), system-ui, sans-serif;
   font-feature-settings: var(--tablk);
@@ -301,7 +301,7 @@
 [data-ui="lab"] .panel .swatch[aria-pressed="true"] .n { color: var(--ink); }
 [data-ui="lab"] .panel .swatch .n { font-feature-settings: var(--tablk); }
 [data-ui="lab"] .panel .swatch.unknown::after {
-  content: "#2B3170";
+  content: "#3b4046";
   grid-column: 1 / -1;
   justify-self: start;
   color: var(--muted);
@@ -411,7 +411,7 @@
   color: var(--ink);
   font-family: Inter, Arial, sans-serif;
 }
-[data-ui="lab"] .lab-more::backdrop { background: rgba(11, 13, 51, 0.58); }
+[data-ui="lab"] .lab-more::backdrop { background: rgba(22, 24, 27, 0.58); }
 [data-ui="lab"] .lab-more-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 [data-ui="lab"] .lab-more-head h2 {
   margin: 0;
@@ -664,7 +664,7 @@
 [data-ui="lab"] .corner .tally::before {
   top: 0;
   left: 12px;
-  background: linear-gradient(90deg, rgba(236, 235, 247, .82), transparent);
+  background: linear-gradient(90deg, rgba(242, 241, 237, .82), transparent);
 }
 [data-ui="lab"] .corner .tally::after {
   bottom: 0;

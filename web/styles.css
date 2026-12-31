@@ -107,17 +107,17 @@
    web/test/styles.test.mjs checks that the default base agrees with Zagreb Lab. */
 :root {
   /* The exact Zagreb Lab source tokens also appear in web/zagreb-lab.js. */
-  --ui-bg: #0b0d33;
-  --ui-glass: rgba(11,13,51,.72);
-  --ui-surface: #11144a;
-  --ui-line: #2b3170;
-  --ui-line-strong: #3d4390;
-  --ui-fg: #ecebf7;
-  --ui-muted: #9a9ccc;
-  --ui-faint: #5d6199;
+  --ui-bg: #16181b;
+  --ui-glass: rgba(22,24,27,.76);
+  --ui-surface: #202327;
+  --ui-line: #3b4046;
+  --ui-line-strong: #535961;
+  --ui-fg: #f2f1ed;
+  --ui-muted: #adb1b7;
+  --ui-faint: #757b83;
   --ui-gold: #d8b55a;
   --ui-gold-light: #e3c46f;
-  --ui-link: #8f96ff;
+  --ui-link: #9cc3f5;
   --ui-ok: #6ee7a8;
   --ui-bad: #ff6b81;
   --paper: #F4EFE6;
@@ -125,18 +125,19 @@
   --step: 8px;
   --display: "Inter",system-ui,sans-serif;
   --mono: "JetBrains Mono",ui-monospace,Menlo,monospace;
-  --bg: #0b0d33;
-  --panel: #11144a;
-  --ink: #ecebf7;
-  --muted: #9a9ccc;
-  --line: #2b3170;
+  --bg: #16181b;
+  --panel: #202327;
+  --ink: #f2f1ed;
+  --muted: #adb1b7;
+  --line: #3b4046;
   --accent: #d8b55a;
-  --link: #8f96ff;
-  --card-bg: #161a78;
-  --card-ink: #ecebf7;
-  --card-ground: #0b0d33;
-  --muted-content: #9a9ccc;
+  --link: #9cc3f5;
+  --card-bg: #292d32;
+  --card-ink: #f2f1ed;
+  --card-ground: #16181b;
+  --muted-content: #adb1b7;
   --accent-content: #d8b55a;
+  --surface-overlay: rgba(242,241,237,.22);
   --gutter: clamp(16px, 2.4vw, 32px);
   --font: "Inter";
   color-scheme: dark;
@@ -452,7 +453,7 @@ h1 { margin: 0; font-size: clamp(34px, 4.4vw, 56px); font-weight: 800; letter-sp
 .curtain { position: fixed; inset: 0; z-index: 1000; overflow: hidden; background: #10143a; color: #fff; transition: opacity .7s ease;
   display: grid; place-items: end center; cursor: progress; }
 .curtain img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
-.curtain::after { content: ''; position: absolute; inset: 0; background: linear-gradient(to top, rgba(9, 12, 40, .92), rgba(9, 12, 40, .55) 34%, rgba(9, 12, 40, .12) 70%); }
+.curtain::after { content: ''; position: absolute; inset: 0; background: linear-gradient(to top, rgba(16, 17, 19, .92), rgba(16, 17, 19, .55) 34%, rgba(16, 17, 19, .12) 70%); }
 .curtain-in { position: relative; z-index: 1; width: min(560px, calc(100% - 48px)); padding-bottom: max(9vh, calc(28px + env(safe-area-inset-bottom))); }
 .curtain-name { margin: 0 0 18px; font-size: clamp(40px, 8vw, 64px); font-weight: 650; letter-spacing: -.03em; line-height: 1; }
 .curtain-bar { height: 6px; border-radius: 3px; background: rgba(255, 255, 255, .22); overflow: hidden; }

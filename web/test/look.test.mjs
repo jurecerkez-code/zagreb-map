@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createLooks, OLD_KEYS, DEFAULT_LOOK } from '../look.js';
+import { createLooks, opensReal, OLD_KEYS, DEFAULT_LOOK, YEARS_LOOK } from '../look.js';
 import { THEMES } from '../themes.js';
 
 // A page for the look: its URL, its history and its localStorage, all in memory.
@@ -16,20 +16,38 @@ const fail = () => { throw new Error('SecurityError'); };
 // localStorage throws in some private windows and with blocked site data.
 const broken = { getItem: fail, setItem: fail, removeItem: fail };
 
-test('there is one look, the city as it is', () => {
-  assert.equal(DEFAULT_LOOK, 'foto');
-  assert.ok(THEMES[DEFAULT_LOOK]);
-  assert.equal(createLooks(page()).current, 'foto');
+test('there are two looks, Foto and Classic, and the map opens in Foto', () => {
+  const looks = createLooks(page());
+  assert.deepEqual(looks.items.map(l => [l.id, l.name]), [['foto', 'Foto'], ['paper', 'Classic']]);
+  assert.equal(looks.current, DEFAULT_LOOK);
+  const heard = [];
+  looks.subscribe((id, was) => heard.push([id, was]));
+  assert.equal(looks.set(YEARS_LOOK), true);
+  assert.equal(looks.set('lab'), false);
+  assert.deepEqual(heard, [['paper', 'foto']]);
 });
 
-// pipeline/city.py's PERIODS colours are the default look's, so the pipeline's stockholm.json and
-// the viewer's first paint agree.
-test("city.py's PERIODS colours are the default look's period colours", () => {
+test('an address that asks for the coloured map opens in Classic', () => {
+  const none = { getItem: () => null };
+  for (const q of ['', '?lang=hr', '?theme=paper', '?real=1&photos=1']) assert.equal(opensReal(q, none), true, q);
+  for (const q of ['?real=0', '?photos=1', '?layer=x', '?scene=x', '?hgtshow=1']) assert.equal(opensReal(q, none), false, q);
+  assert.equal(createLooks(page('https://husforhus.se/?real=0')).current, YEARS_LOOK);
+  assert.equal(opensReal('', broken), true);
+});
+
+// A year has one colour on the page, whichever look it is seen in.
+test('Foto and Classic share the colours of the years', () => {
+  assert.deepEqual(THEMES.foto.periods, THEMES.paper.periods);
+  assert.deepEqual(THEMES.foto.floors, THEMES.paper.floors);
+});
+
+// pipeline/city.py's PERIODS colours stand in the published city files; the page paints its looks' own over them.
+test("city.py's PERIODS colours are Patina's", () => {
   const py = readFileSync(new URL('../../pipeline/city.py', import.meta.url), 'utf8');
   const block = py.slice(py.indexOf('PERIODS = ['), py.indexOf(']', py.indexOf('PERIODS = [') + 12));
   const colours = [...block.matchAll(/^\s*\("p\d+",.*"(#[0-9a-f]{6})"\),$/gm)].map(m => m[1]);
   assert.equal(colours.length, 6, 'Zagreb has six dated construction bands');
-  assert.deepEqual(colours, THEMES[DEFAULT_LOOK].periods);
+  assert.deepEqual(colours, THEMES.arg.periods);
 });
 
 test('a palette picked before, or in an old link, does not come back, and what it left behind is cleared', () => {
@@ -55,7 +73,6 @@ test('no part of the page remembers a palette or the view by year', () => {
   for (const name of ['app.js', 'boot.js', 'switcher.js']) {
     const source = readFileSync(new URL(`../${name}`, import.meta.url), 'utf8');
     for (const key of OLD_KEYS) assert.ok(!source.includes(key), `${name}: ${key}`);
-    assert.ok(!source.includes('data-look='), name);
     assert.ok(!/setItem\('zagreb-view'/.test(source), `${name}: only a test's browser is told to open by year`);
   }
 });
