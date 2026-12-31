@@ -50,6 +50,23 @@ function rangedTotal(response) {
   return m ? Number(m[1]) : 0;
 }
 
+// The Cache Storage API (browsers, HTTPS only): a download that completes is stored under its URL, so the next visit
+// serves it from disk instead of the line. A phone that drops mid-way gets further every visit, and a reload never
+// re-fetches what it already has. The data path carries the build version (data/<version>/...), so a new build is a new
+// URL and nothing stale is ever served. Away from a browser (node --test) `caches` does not exist: both helpers no-op.
+const CACHE_NAME = 'zagreb-data';
+async function cached(url) {
+  if (typeof caches === 'undefined') return null;
+  try {
+    const hit = await caches.match(url);
+    return hit?.ok ? hit : null;
+  } catch { return null; }
+}
+function store(url, response) {
+  if (typeof caches === 'undefined') return;
+  caches.open(CACHE_NAME).then(cache => cache.put(url, response.clone())).catch(() => {});
+}
+
 // Read the body, appending every chunk to `parts` and advancing `st.n` the moment a chunk is in, so a download that breaks
 // mid-body keeps every byte it fetched so far and the next try resumes from there (a dropped read must not lose the count).
 // `got(bytes, all)` reports from the running total, which never goes back.
@@ -83,6 +100,8 @@ export async function steady(url, init = undefined, { tries = 6, rests = RESTS, 
     sent.delete(url);
     try { const answer = await early; if (answer.ok) return answer; } catch { /* once more, the ordinary way */ }
   }
+  const hit = await cached(url);
+  if (hit) return hit;
   const parts = [];          // bytes fetched so far, across tries
   const st = { n: 0, size: 0 };   // n: their total length (the next try resumes from here); size: the whole file's length once known
   for (let k = 1; ; k++) {
@@ -100,7 +119,9 @@ export async function steady(url, init = undefined, { tries = 6, rests = RESTS, 
       const all = new Uint8Array(st.n);
       let at = 0;
       for (const part of parts) { all.set(part, at); at += part.byteLength; }
-      return new Response(all.buffer, { status: 200, headers: response.headers });
+      const full = new Response(all.buffer, { status: 200, headers: response.headers });
+      store(url, full);
+      return full;
     } catch (error) {
       if (signal?.aborted || k >= tries) throw error;
       missed?.(k, error);

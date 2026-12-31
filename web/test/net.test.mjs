@@ -107,4 +107,24 @@ test('what is sent for ahead comes once, and a broken answer is asked for again'
   assert.equal(await (await steady('a')).text(), 'body of a', 'the next time it is fetched as ever');
   assert.deepEqual(asked, ['a', 'b', 'b', 'a']);
   assert.ok(far.some(([url, n]) => url === 'a' && n === 9));
-});
+  });
+
+  test('a completed download is cached, so the next visit does not fetch it again', async t => {
+    const store = new Map();
+    globalThis.caches = {
+      match: async url => store.get(url) || null,
+      open: async () => ({ put: async (url, resp) => { store.set(url, resp.clone()); } }),
+    };
+    try {
+      let calls = 0;
+      t.mock.method(globalThis, 'fetch', async url => { calls++; return new Response(`body of ${url}`); });
+      const first = await steady('a.bin');
+      assert.equal(await first.text(), 'body of a.bin');
+      assert.equal(calls, 1);
+      const second = await steady('a.bin');
+      assert.equal(await second.text(), 'body of a.bin');
+      assert.equal(calls, 1);   // served from the cache, no second fetch
+    } finally {
+      delete globalThis.caches;
+    }
+  });
