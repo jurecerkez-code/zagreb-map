@@ -66,6 +66,8 @@ Thirty-nine more great houses stand the same way, all drawn at once as one mesh:
 
 The cemeteries stand grave by grave: 141,000 of them in 24 cemeteries, Mirogoj with 52,000 the largest. The City draws the lawns it mows round each grave, and `pipeline/s43_graves.py` reads the graves out of the gaps: where each lies, how large it is and which way it runs. How light a slab is comes from the City's photograph. The headstones, crosses, lanterns and flowers on them (`web/graves.js`) are typical, and bear no name. A cemetery is fetched when somebody comes near it, 2 to 230 KB, and only what stands before the eye is drawn, in one draw.
 
+The City's data end at its border, and the land does not: behind Medvednica lies Zagorje, in the west Samobor's hills, in the south Turopolje. `web/country.js` draws them out to the haze, fifty kilometres off, from Copernicus' heights and one cloudless day of Sentinel-2 in the colours of the City's photograph (`pipeline/s44_country.py`): 0.35 MB, fetched last, one draw. A picture point there is thirty metres and more, so it is a view and no place to walk.
+
 The film "Watch the city grow" shows every house, though the records date only 3,891 of them well enough to say when each came. The others come with their neighbours, a tower outside the centre in the years of the planned estates, and none against what its record does say (`pipeline/s36_growth.py`): that is a guess, the film says so on the screen, and no card, count or filter of the map uses it. The land before the houses is a drawing too, laid from pieces of the City's photograph where fields and orchards still lie today (`pipeline/s37_fields.py`).
 
 ## The models

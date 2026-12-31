@@ -146,6 +146,9 @@ export async function makeRoads({ THREE, base, baseGrid = null, scene, surfaceAt
       ${DISPLAY_FOG_GLSL}
       varying float vU, vHalf, vCls, vDepth;
       varying vec3 vWorld;
+      uniform sampler2D uFade;
+      uniform vec2 uGridO, uGridN;
+      uniform float uCell;
       float hillAt(vec2 xz) {
         vec2 uv = (xz - uHgtO) / (uHgtCell * uHgtN);
         if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return -500.0;
@@ -182,6 +185,7 @@ export async function makeRoads({ THREE, base, baseGrid = null, scene, surfaceAt
       }
       void main() {
         vec2 planX = dFdx(vWorld.xz), planY = dFdy(vWorld.xz);
+        if (uReal > 0.5 && texture(uFade, ((vWorld.xz - uGridO) / uCell + 0.5) / uGridN).r < 0.01) discard;   // past the border the ground ends, and its roads with it
         // The film: over open land only a main road runs, a dirt one; the motorways came last.
         vec3 then_ = thenAt(vWorld.xz);
         float wild = then_.x, worn = wild > 0.5 ? mainAt(vWorld.xz) : 1.0;

@@ -403,6 +403,7 @@
   "about.sources.wikipedia": "Kratki tekstovi s Wikipedije, CC BY-SA 4.0, navedeni pod svakim tekstom.",
   "about.sources.commons": "Fotografije s Wikimedia Commonsa, navedene pod svakom fotografijom s vlastitom licencijom.",
   "about.sources.people": "Ljudi: tijela, odjeća i kosa iz MakeHumana (Data Collection AB, Joel Palmius, Jonas Hauquier; odijela Margaret Toigo), CC0. Nitko od njih nije stvarna osoba.",
+  "about.sources.country": "Okolica izvan granice grada: sadrži izmijenjene podatke Copernicus Sentinel 2023. i Copernicus DEM GLO-30, © DLR e.V. 2010–2014 i © Airbus Defence and Space GmbH 2014–2018, koje u programu COPERNICUS daju Europska unija i ESA; sva prava pridržana.",
   "about.sources.readers": "Izvještaji čitatelja: {n} pregledanih i prihvaćenih, na svakoj kartici navedeni samo kao „izvještaj čitatelja” s referencom.",
   "about.sources.odbl": "Baza zgrada karte (njezine pločice, kartice i datoteke pretrage) sadrži podatke iz OpenStreetMapa i objavljuje se u cijelosti pod licencijom Open Database License (ODbL 1.0); svaki izvor gore zadržava svoj navod.",
   "about.thanks.title": "Zahvale",

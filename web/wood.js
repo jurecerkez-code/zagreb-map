@@ -54,12 +54,26 @@ function smallOut(field, w, h, least) {
   }
 }
 
+// Towards the meadow the sheet slopes down under the crowns of the outermost trees: upright, it stood round the lawns of
+// Maksimir like a cliff. SLOPE: the most a cell may hold, by how many cells it lies from the wood's edge. What is kept
+// clear inside a wood (the lane of the cable car) has its trees like a wall on both sides, and keeps them.
+export const SLOPE = [0, 108, 146];
+function slopeDown(field, mask, much, w, h) {
+  const far = new Uint8Array(w * h), most = SLOPE.length;
+  for (let y = 0, k = 0; y < h; y++) for (let x = 0; x < w; x++, k++) far[k] = !much[mask[k]] ? 0 : !x || !y || x === w - 1 || y === h - 1 ? 1 : Math.min(most, 1 + Math.min(far[k - 1], far[k - w], far[k - w - 1], far[k - w + 1]));
+  for (let y = h - 1, k = w * h - 1; y >= 0; y--) for (let x = w - 1; x >= 0; x--, k--) {
+    if (far[k] > 1 && x < w - 1 && y < h - 1 && x) far[k] = Math.min(far[k], 1 + Math.min(far[k + 1], far[k + w], far[k + w + 1], far[k + w - 1]));
+    if (field[k] && far[k] < most) field[k] = Math.min(field[k], SLOPE[far[k]]);
+  }
+}
+
 // How much wood there is in each cell of the mask, 0 to 255; bare(x, z): what is kept clear. And a pyramid of its greatest,
 // so that a piece without any is left out.
 export function woodField({ mask, m, classes, bare = null, least = LEAST }) {
   const much = [0, ...classes.map(c => (c === 'forest' || c === 'wood' ? 255 : c === 'scrub' ? 96 : 0))], field = new Uint8Array(m.w * m.h);
   for (let k = 0; k < field.length; k++) if (much[mask[k]]) field[k] = bare?.(m.x0 + (k % m.w) * m.cell, m.z0 + Math.floor(k / m.w) * m.cell) ? 0 : much[mask[k]];
   if (least) smallOut(field, m.w, m.h, least);
+  slopeDown(field, mask, much, m.w, m.h);
   const steps = [];
   for (let side = 4; side <= 256; side *= 4) {
     const w = Math.ceil(m.w / side), h = Math.ceil(m.h / side), any = new Uint8Array(w * h), from = steps.at(-1);
