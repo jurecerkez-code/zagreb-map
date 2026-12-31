@@ -35,10 +35,10 @@ function drive({ dpr, hz, points = 390 * 664, base = 4, perMpx = 5, start = 1, q
 }
 const dragging = t => t % 6000 < 2500;                             // drags for two and a half seconds of every six
 
-test('the steps: at most two pixels a point, never under one on a fine screen, never under three quarters on a plain one', () => {
+test('the steps: at most two pixels a point, never under one pixel a point on any screen', () => {
   assert.deepEqual(ladder(3), [2, 1.75, 1.5, 1.25, 1]);
   assert.deepEqual(ladder(2), ladder(3));
-  assert.deepEqual(ladder(1), [1, 0.875, 0.75]);
+  assert.deepEqual(ladder(1), [1], 'on a plain screen there is no resale of pixels: machine drops frames instead');
   assert.ok(ladder(1.5).at(-1) >= 1 && ladder(1.5)[0] === 1.5);
   assert.deepEqual(ladder(undefined), ladder(1));
 });
@@ -85,7 +85,7 @@ test('the picture is as sharp while the map moves as while it stands, on a quick
     const { seen, changes, said } = drive({ hz: 60, base: 6, ...d }, 240, t => ({ moving: dragging(t), tier: 33 }));
     const late = seen.filter(f => f.t > 30000);
     assert.ok(changes <= 6, `${changes} changes in four minutes at ${d.dpr}: ${said.join('; ')}`);
-    assert.ok(Math.min(...late.map(f => f.ratio)) >= (d.dpr > 1 ? 1 : 0.75));
+    assert.ok(Math.min(...late.map(f => f.ratio)) >= 1, `never pixelated: ${Math.min(...late.map(f => f.ratio))}`);
     for (let i = 1; i < late.length; i++) if (late[i].moving !== late[i - 1].moving) assert.ok(late[i].ratio === late[i - 1].ratio || changes < 6);
   }
 });
@@ -174,18 +174,19 @@ test('while the page opens, the picture waits where it would cost the visitor ti
   assert.equal(at({ opened: 9, cost: 16, covered: true }), true, 'nor on a quick machine: nobody sees it');
 });
 
-test('where the processor draws, the coarsest plain picture gives a third more, and gets it back with the speed', () => {
+test('where the processor draws, the plain picture gives a third up, without pixelating, and gets it back with the speed', () => {
   const set = [], q = makeQuality({ renderer: { setPixelRatio: r => set.push(r) }, dpr: 1, say() {} });
   const run = (ms, n, from) => { for (let i = 0; i < n; i++) { q.cost(ms, from + i * ms); q.frame(from + i * ms, { moving: true }); } };
   run(HOPELESS_MS + 100, 3, 0);
-  assert.equal(q.ratio, 0.75); assert.ok(q.lite, 'first the coarsest step, drawn the plain way');
+  assert.equal(q.ratio, 1, 'native pixels, not the old 0.75 blurry floor');
+  assert.ok(q.lite, 'the slow path draws the plain way without pixelating');
   run(HOPELESS_MS + 100, 3, 10000);
-  assert.ok(Math.abs(q.ratio - 0.75 * BARE) < 0.002, 'still half a second a frame');
+  assert.ok(Math.abs(q.ratio - BARE) < 0.002, 'still half a second a frame, and still the plain cheaper draw');
   run(16, 200, 60000);
-  assert.ok(q.ratio >= 0.75 && !q.lite, `${q.ratio}`);
+  assert.ok(q.ratio >= 1 && !q.lite, `${q.ratio}`);
   const fine = makeQuality({ renderer: { setPixelRatio() {} }, dpr: 1, say() {} });
   for (let i = 0; i < 40; i++) { fine.cost(HOPELESS_MS - 100, i * 340); fine.frame(i * 340, { moving: true }); }
-  assert.equal(fine.ratio, 0.75, 'a slow graphics chip keeps its three quarters');
+  assert.equal(fine.ratio, 1, 'a slow chip holds native pixels; the cost falls on detail, not on resolution');
 });
 
 test('the city comes first: while it loads, nothing that moves by itself keeps a slow machine at its pictures', () => {

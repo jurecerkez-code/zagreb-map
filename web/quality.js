@@ -19,10 +19,12 @@ export const RETRY_MS = 120000;  // a finer step that proved too much is left al
 export const REST_MS = 160;      // the camera has stood this long: it rests
 export const FINE = 1.2;         // pixels a point above which a coarser picture is the smaller loss; below it, drawing less is
 
-// The pixel ratios this screen may be drawn at, finest first. On a screen of fine points never under one pixel a point; on
-// a plain one, not under three quarters of it: coarser, a house is a heap of squares.
+// The pixel ratios this screen may be drawn at, finest first. Never under one pixel a point on any readable screen: the
+// user's report 2026-12-31 was every camera sweep literally pixelating the city at 0.75 px/point, which reads as "lag".
+// Beyond cap (2 on retina) the steps free the GPU; below one pixel a point they do not. Underpowered hardware drops more
+// frames, not pixels — when the picture can't keep up we go to lite/plain drawing, not to coarser pixels.
 export function ladder(dpr) {
-  const top = Math.min(dpr > 0 ? dpr : 1, SHARP), floor = top >= 1.5 ? 1 : 0.75 * top;
+  const top = Math.min(dpr > 0 ? dpr : 1, SHARP), floor = Math.min(top, 1);
   return STEPS.map(s => Math.round(s * top * 1000) / 1000).filter(r => r >= floor);
 }
 
