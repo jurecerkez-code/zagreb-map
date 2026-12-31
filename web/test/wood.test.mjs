@@ -30,3 +30,14 @@ test('the field: woods full, scrub thin, meadows none, a lane under the ropes le
   assert.equal(field[4], 255); assert.equal(field[5], 0); assert.equal(field[25], 96); assert.equal(field[40], 0);
   assert.equal(stands(0, 0, 64), true); assert.equal(stands(48 * 16, 0, 64), false); assert.equal(stands(0, 0, 1024), true);
 });
+test('a grove in the town keeps its single trees: only a wood of some thirty hectares gets the sheet', () => {
+  const m = { w: 200, h: 80, cell: 16, x0: 0, z0: 0 }, mask = new Uint8Array(m.w * m.h), at = (x, y) => y * m.w + x;
+  for (let y = 4; y < 60; y++) for (let x = 0; x < 60; x++) mask[at(x, y)] = 1;          // a wood of 86 hectares
+  for (let y = 10; y < 24; y++) for (let x = 100; x < 120; x++) mask[at(x, y)] = 1;      // a park of 7
+  for (let x = 60; x < 100; x++) mask[at(x, 12)] = 1;                                    // and a row of trees between them
+  const { field, stands } = woodField({ mask, m, classes: ['forest'] });
+  assert.equal(field[at(30, 30)], 255); assert.equal(field[at(59, 30)], 255, 'to its very edge');
+  assert.equal(field[at(110, 15)], 0); assert.equal(field[at(80, 12)], 0);
+  assert.equal(stands(1600, 0, 512), false);
+  assert.equal(woodField({ mask, m, classes: ['forest'], least: 0 }).field[at(110, 15)], 255);
+});

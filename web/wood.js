@@ -28,11 +28,38 @@ export function leavesFor(eye, floor, stands, sees, out = [], split = SPLIT, fin
   return out;
 }
 
+// The groves of a town are no wood: their trees stand each by itself, and a roof over them is a lighter patch among them.
+// So the woods are told apart in squares of 64 metres that touch, and one of fewer cells than least is left out.
+const LEAST = 1200, BLOCK = 4;                   // cells of 16 m: some thirty hectares; and the cells along a square's side (>> 2 below)
+function smallOut(field, w, h, least) {
+  const W = Math.ceil(w / BLOCK), H = Math.ceil(h / BLOCK), n = new Uint8Array(W * H), id = new Uint32Array(W * H), sizes = [0], stack = [];
+  for (let y = 0, k = 0; y < h; y++) for (let x = 0, r = (y >> 2) * W; x < w; x++, k++) if (field[k]) n[r + (x >> 2)]++;
+  for (let s = 0; s < n.length; s++) {
+    if (n[s] < BLOCK * BLOCK / 2 || id[s]) continue;             // a square half in the wood is of it; a hedge joins nothing
+    const of = sizes.length; let size = 0;
+    id[s] = of; stack.push(s);
+    while (stack.length) {
+      const c = stack.pop(), x = c % W, y = (c - x) / W;
+      size += n[c];
+      for (const q of [x ? c - 1 : -1, x < W - 1 ? c + 1 : -1, y ? c - W : -1, y < H - 1 ? c + W : -1]) if (q >= 0 && !id[q] && n[q] >= BLOCK * BLOCK / 2) { id[q] = of; stack.push(q); }
+    }
+    sizes.push(size);
+  }
+  // a square on the edge of a big wood is of it as well
+  const big = c => id[c] > 0 && sizes[id[c]] >= least;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const c = y * W + x;
+    if (!n[c] || big(c) || (x && big(c - 1)) || (x < W - 1 && big(c + 1)) || (y && big(c - W)) || (y < H - 1 && big(c + W))) continue;
+    for (let j = y * BLOCK, to = Math.min(h, j + BLOCK); j < to; j++) field.fill(0, j * w + x * BLOCK, j * w + Math.min(w, x * BLOCK + BLOCK));
+  }
+}
+
 // How much wood there is in each cell of the mask, 0 to 255; bare(x, z): what is kept clear. And a pyramid of its greatest,
 // so that a piece without any is left out.
-export function woodField({ mask, m, classes, bare = null }) {
+export function woodField({ mask, m, classes, bare = null, least = LEAST }) {
   const much = [0, ...classes.map(c => (c === 'forest' || c === 'wood' ? 255 : c === 'scrub' ? 96 : 0))], field = new Uint8Array(m.w * m.h);
   for (let k = 0; k < field.length; k++) if (much[mask[k]]) field[k] = bare?.(m.x0 + (k % m.w) * m.cell, m.z0 + Math.floor(k / m.w) * m.cell) ? 0 : much[mask[k]];
+  if (least) smallOut(field, m.w, m.h, least);
   const steps = [];
   for (let side = 4; side <= 256; side *= 4) {
     const w = Math.ceil(m.w / side), h = Math.ceil(m.h / side), any = new Uint8Array(w * h), from = steps.at(-1);
@@ -139,7 +166,8 @@ const WOOD_FRAG = /* glsl */`
       float lum = dot(big, vec3(0.3, 0.59, 0.11));
       big = mix(green, big * clamp(0.062 / max(lum, 1e-3), 0.7, 1.7), smoothstep(-0.02, 0.10, (big.g - max(big.r, big.b)) / max(lum, 1e-3)) * (1.0 - smoothstep(0.10, 0.16, lum)));
     }
-    vec3 c = mix(green, mix(seen.rgb, big, max(fine, steep)), seen.a);       // one pixel of the photograph is no curtain down its edge
+    // One pixel of the photograph is no curtain down its edge. Without the photograph: the green of the single trees, which show their shaded sides.
+    vec3 c = mix(green * 0.62, mix(seen.rgb, big, max(fine, steep)), seen.a);
     vec4 q = crown(vW.xz);
     float edge = 1.0 - smoothstep(2.0, 6.5, vHigh);                 // its outermost trees, lit down to the ground
     // Leaves: clumps of a metre and a half, tufts in them, and between them the dark.
