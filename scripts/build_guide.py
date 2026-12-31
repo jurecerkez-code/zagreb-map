@@ -24,7 +24,7 @@ STOPS = [
          hr=("Katedrala", "biskupija od 1094.", "Hermann Bollé, obnova nakon 1880.", "Biskupija na Kaptolu postoji od 1094. Potres 1880. srušio je svodove, a neogotičko lice s dva tornja dala joj je Bolléova obnova. Potres 2020. oštetio je vrh južnog tornja."),
          en=("The cathedral", "a see since 1094", "Hermann Bollé, rebuilding after 1880", "Kaptol has been a bishop’s see since 1094. The earthquake of 1880 brought down the vaults, and Bollé’s rebuilding gave the church its two Gothic spires. The one of 2020 broke the tip of the southern spire."),
          src=[WIKI + "Zagreb_Cathedral", HR + "Potres_u_Zagrebu_1880."]),
-    dict(id="kamenita-vrata", at=(-152, -291, 5), dist=37, az=-106, sweep=20, el=17, photo=89872,
+    dict(id="kamenita-vrata", at=(-152, -291, 5), dist=43, az=176, sweep=12, el=32, photo=89872,
          hr=("Kamenita vrata", "13. st., nakon požara 1731.", "", "Sagrađena su između 1242. i 1266. na ulazu u Gradec. U pepelu velikog požara od 31. svibnja 1731. nađena je neoštećena slika Majke Božje, izgorio je samo okvir. Pred njom u prolazu i danas gore svijeće."),
          en=("Stone Gate", "13th century, after the fire of 1731", "", "Built between 1242 and 1266 at the way into Gradec. In the ashes of the great fire of 31 May 1731 a picture of the Virgin was found unharmed; only its frame had burned. Candles still burn before it inside the gate."),
          src=[WIKI + "Stone_Gate", "https://total-croatia-news.com/destinations/destination-zagreb/zagreb-blog/zagreb-in-history-our-lady-of-the-stone-gate/"]),

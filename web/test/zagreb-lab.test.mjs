@@ -15,25 +15,26 @@ const contrast = (a, b) => {
   return (hi + 0.05) / (lo + 0.05);
 };
 
-test('@zagreb-lab Lab is the first-run chrome while Foto is the map\'s one look', () => {
+test('@zagreb-lab Lab is the first-run chrome while the map opens in Foto', () => {
   assert.equal(DEFAULT_LOOK, 'foto');
   assert.equal(chromeKind(DEFAULT_LOOK), 'lab');
 });
 
 test('@zagreb-lab map and chrome remain separate scene/paper decisions', () => {
-  for (const look of ['arg', 'kalk', 'paper']) assert.equal(chromeKind(look), 'paper');
-  for (const look of ['foto', 'lab', 'blatimme', 'unknown']) assert.equal(chromeKind(look), 'lab');
+  for (const look of ['arg', 'kalk']) assert.equal(chromeKind(look), 'paper');
+  assert.equal(chromeTokens('paper'), PAPER_UI, 'Classic: the same controls on light ground');
+  for (const look of ['foto', 'paper', 'lab', 'blatimme', 'unknown']) assert.equal(chromeKind(look), 'lab');
   assert.equal(chromeTokens('lab'), LAB_UI);
   assert.equal(chromeTokens('arg'), PAPER_UI);
   assert.equal(chromeKind('lab'), 'lab');
 });
 
-test('@zagreb-lab shared tokens match the public reference palettes', () => {
+test('@zagreb-lab shared tokens: a neutral dark ground and the public Paper palette', () => {
   assert.deepEqual(Object.fromEntries(Object.entries(LAB_UI).filter(([key]) => [
     '--bg', '--panel', '--ink', '--muted', '--accent', '--link', '--line',
   ].includes(key))), {
-    '--bg': '#0b0d33', '--panel': '#11144a', '--ink': '#ecebf7', '--muted': '#9a9ccc',
-    '--accent': '#d8b55a', '--link': '#8f96ff', '--line': '#2b3170',
+    '--bg': '#16181b', '--panel': '#202327', '--ink': '#f2f1ed', '--muted': '#adb1b7',
+    '--accent': '#d8b55a', '--link': '#9cc3f5', '--line': '#3b4046',
   });
   assert.deepEqual(Object.fromEntries(Object.entries(PAPER_UI).filter(([key]) => [
     '--bg', '--panel', '--ink', '--muted', '--accent', '--link', '--line',

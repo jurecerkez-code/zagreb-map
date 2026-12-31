@@ -65,7 +65,7 @@ import { mountBoatTip } from './boat-tip.js';
 import { estimateTone, inkOn, rgba, luma, rgb, unknownFill } from './tone.js';
 import { THEMES, SHADING, SUN_LIGHT } from './themes.js';
 import { chromeKind, chromeTokens, labSpecification, mountLabChrome } from './zagreb-lab.js';
-import { createLooks } from './look.js';
+import { DEFAULT_LOOK, YEARS_LOOK, createLooks, opensReal as opensRealAt } from './look.js';
 import { mountSwitcher } from './switcher.js';
 import { initialCollapsed, LEGEND_KEY, photoOnlyFrom, photoOnlyHref, markPhotos, plaquesOnFrom, plaquesHref, PLAQUE_KEY,
   questsOnFrom, QUESTS_KEY } from './panel.js';
@@ -126,10 +126,22 @@ import { turnedAbout } from './names.js';
 // Nothing comes back: no convertSRGBToLinear, no manual conversions anywhere.
 THREE.ColorManagement.enabled = true;
 
-// The look (web/themes.js foto, web/look.js): one, the city as it is. THEME owns the scene; zagreb-lab.js owns the page's
-// chrome. The page's own colours and font are set here already, before the city loads, so the loading line is drawn in it;
+// The look (web/look.js): Foto, the city as it is, or Classic, the city by year (setReal). THEME owns the scene;
+// zagreb-lab.js owns the page's chrome. The page's own colours and font are set here already, before the city loads, so the loading line is drawn in it;
 // applyLook (see Looks below) gives it to everything drawn in the look's colours.
+const OPENS_REAL = opensRealAt(location.search), opensReal = () => OPENS_REAL;
 const looks = createLooks();
+// The real city opens whole: everything it is made of is in and built before the picture goes, so that nothing arrives, or
+// holds a frame, under the visitor. Measured without this (2026-12-31): 21 MB came after the opening, and the streets past the
+// centre alone held the page for 4.3 s, 2.1 s of them at once. What comes with it, and why: the houses past the centre and
+// their roofs (any turn of the view shows them), their streets and trees, the trams (the first thing the page offers), the
+// monuments, facts, cable car and tour (all of them stand on the map), the attributes (a card opens at the first click) and
+// the churches in full (the first thing people fly to). A visitor who saves data gets the first view, and the rest behind it.
+const WHOLE = OPENS_REAL && !navigator.connection?.saveData;
+// What that weighs. On a slow line the map opens after 45 s without it. Who has been here has it on the device: what still
+// takes long then is the device itself, where one picture can take 20 s, so 30 s after the page began nobody waits for more.
+const REST_BYTES = 21e6, BEEN_HERE = !!navigator.serviceWorker?.controller;
+const restWait = () => (BEEN_HERE ? Math.max(0, 30000 - performance.now()) : 45000);
 // Noncritical city work waits for the reveal, with each idle job registered once.
 const afterReveal = makeStartupQueue({
   // Everything the first picture shows, at once: the picture of the city in front of it goes when they are all in.
@@ -137,7 +149,7 @@ const afterReveal = makeStartupQueue({
   // The trams come early: the first thing the page offers is a ride on one. Then the city's edge, which nobody sees yet.
   order: ['trams', 'restPacks', 'restStreets', 'restTrees', 'restFacts', 'monuments', 'facts', 'lifts', 'tour'],
   // Neither the line nor the processor has anything else to do until the map is open.
-  until: curtain.gone,
+  until: WHOLE ? null : curtain.gone,
   onFirst: part => { net.layers = part; showProgress(); },
   idle: () => new Promise(resolve => {
     if ('requestIdleCallback' in window) requestIdleCallback(resolve, { timeout: 1500 });
@@ -152,7 +164,7 @@ function applyPageLook(name) {
   const ui = chromeTokens(name);
   for (const [k, v] of Object.entries(ui)) document.documentElement.style.setProperty(k, v);
   document.documentElement.style.setProperty('--sky', THEME.sky);
-  // Map lettering keeps the scene font; the chrome independently uses Lab Inter or Paper typography.
+  // Map lettering keeps the scene font; the chrome has its own.
   document.documentElement.style.setProperty('--font', `"${THEMES[chromeKind(name)].font}"`);
   document.documentElement.dataset.theme = name;
   document.documentElement.dataset.ui = chromeKind(name);
@@ -254,7 +266,8 @@ const layerUi = { ready: false, title: () => T('ui.layers.title'), items: () => 
 // Under its own heading, the "Quests and walks" switch: shows or hides their buttons (see Walks below), when the build has them.
 const extraUi = { title: () => T('ui.explore.title'), items: () => !layerUi.ready || !(FEATURES.quests || FEATURES.walks) ? [] : [
   { id: 'quests-walks-on', label: T('ui.questsWalks'), on: questsWalksOn, set: setQuestsWalks }] };
-const switcher = mountSwitcher({ button: document.querySelector('.look-open'), panel: document.getElementById('look'), looks, t,
+let pickLook = null;   // setReal, once the map stands
+const switcher = mountSwitcher({ button: document.querySelector('.look-open'), panel: document.getElementById('look'), looks, t, pick: id => pickLook?.(id),
   relief: reliefUi, layers: layerUi, extras: extraUi });
 const current = await getJson('data/current.json', { cache: 'no-cache' }, needed).catch(halt);
 const { version } = current;
@@ -1975,18 +1988,11 @@ function showProgress() {
   net.far = shareOf({ files: net.files.values(), houses: loaded / revealAt, layers: net.layers });
   curtain.show(net.far, LANG, weak ? null : T(net.far.got < net.far.all ? 'ui.loading.files' : 'ui.loading.build'));
 }
-// The map opens as the city is, every time, unless the address asks for something that only the coloured map shows.
-// ?real=1 and ?real=0 say it outright. A browser told so opens by year (playwright.config.mjs); the page never writes that.
-const COLOURED = ['layer', 'photos', 'scene', 'hgtshow'];
-function opensReal() {
-  if (QUERY.has('real')) return QUERY.get('real') !== '0';
-  if (COLOURED.some(k => QUERY.has(k))) return false;
-  try { return localStorage.getItem('zagreb-view') !== 'years'; } catch { return true; }
-}
 // What a visitor who comes nearer will want next: the churches in full, there before they are flown to.
 const nearAhead = () => { if (opensReal() && !navigator.connection?.saveData) ahead(['cathedral-near', 'marko-near', 'maria-near'].map(n => `models/${n}.bin.gz`)); };
 // Everything the first view is made of, on the line at once.
 function sendAhead() {
+  if (WHOLE) net.files.set('rest', [0, REST_BYTES]);
   const D = DATA, M = 'models/', real = opensReal(), foto = looks.current === 'foto';
   const files = [...[...revealNames].map(n => D + n), `${D}${config.opening ?? 'attrs.bin.gz'}`, `${D}water.bin.gz`, `${D}labels.json`, `${D}veg_trees.bin${config.treesGz ? '.gz' : ''}`, `${D}veg_mask.bin.gz`,
     ...(foto ? [...(config.opening ? [] : [`${D}roof_rgb.bin.gz`]), `${D}ground_rgb.${config.groundWebp ? 'webp' : 'bin.gz'}`] : []),
@@ -2001,6 +2007,18 @@ function sendAhead() {
   };
   send(files);
   if (STREETS) streetsIn.then(doc => { if (doc && !roadsStarted) send([STREETS + (doc.roads2?.near ?? 'roads2.bin.gz')]); });
+}
+// The bar counts the rest of the city by what the browser says has come.
+function countRest() {
+  const told = new Set([...net.files.keys()].map(k => new URL(k, location.href).href));
+  let got = 0;
+  const seen = new PerformanceObserver(list => {
+    if (!curtain.up) { seen.disconnect(); return; }
+    for (const e of list.getEntries()) if (!told.has(e.name)) got += e.encodedBodySize || 0;
+    net.files.set('rest', [Math.min(got, REST_BYTES), REST_BYTES]);
+    showProgress();
+  });
+  seen.observe({ type: 'resource' });
 }
 async function fetchPacked(name) {
   const waited = !mapRevealed && revealNames.has(name);
@@ -2029,8 +2047,8 @@ const revealAt = (() => {
 })();
 let mapRevealed = false, openedAt = 0;
 // The picture in front of the opening map goes once the map behind it is whole: its layers in, and a few frames of it drawn.
-function liftCurtain(whole) {
-  whole.then(async () => {
+function liftCurtain(first, rest) {
+  first.then(async () => {
     await compiled.idle?.();
     if (!curtain.up) return;
     // The first picture asks for the last of it (the squares' paving), and what it asked for comes in before anyone looks.
@@ -2040,6 +2058,7 @@ function liftCurtain(whole) {
     await Promise.all(alsoFirst);
     // And the photograph of the ground it stands on, or it would sharpen square by square under the visitor's eyes.
     for (const from = performance.now(); clipmap?.busy && performance.now() - from < TILES_WAIT_MS;) { stepClipmap(); await new Promise(requestAnimationFrame); }
+    if (WHOLE) await Promise.race([Promise.all([rest, everyTile.promise]), new Promise(done => setTimeout(done, restWait()))]);
     await compiled.idle?.();
     await drawn(1);
     curtain.lift();
@@ -2055,7 +2074,10 @@ const restQueue = config.tiles.filter(t => !revealNames.has(packOf(t)));
 const pumpers = [];
 // A tile the map cannot have. Before the map opens there is no city without it, and the page says so; afterwards one square
 // at the edge stays empty, and nobody is told that the city, which stands in front of them, could not be loaded.
-const tileLost = e => { if (mapRevealed) console.warn('A part of the city did not load.', e); else loadFailed(e); };
+let tilesLost = 0;
+const everyTile = Promise.withResolvers();   // every tile of the city stands, or cannot be had
+const tilesOver = () => { if (loaded + tilesLost >= config.tiles.length) everyTile.resolve(); };
+const tileLost = e => { tilesLost++; tilesOver(); if (mapRevealed) console.warn('A part of the city did not load.', e); else loadFailed(e); };
 let restOpen = false;
 // The rest of the city, centre-out: every lane takes a tile at a time, and the next pack is on its way while one is built.
 function fetchRestPacks() {
@@ -2081,6 +2103,7 @@ for (const w of pool) {
   w.onmessage = ({ data }) => {
     addTile(data);
     loaded++;
+    tilesOver();
     if (!mapRevealed) showProgress();
     if (loaded === config.tiles.length) for (const done of pool) done.terminate();   // each kept its last tile's megabytes
     if (!mapRevealed && loaded >= revealAt && !failedId) {   // a failure stays
@@ -2091,13 +2114,14 @@ for (const w of pool) {
       arrive(900);
       // Nothing stands in front of the map any more: at once without the bar, else when it goes.
       curtain.gone.then(() => { if (!failedId) document.getElementById('loading').hidden = true; });
+      if (WHOLE) { countRest(); nearAhead(); }
       const rest = afterReveal.release();
-      rest.then(() => { settled = true; nearAhead(); districtOf(0); });      // the first card names its district at once
+      rest.then(() => { settled = true; if (!WHOLE) nearAhead(); districtOf(0); });      // the first card names its district at once
       startMapUpdates();
       document.getElementById('ready').textContent = T('ui.ready');   // the live region's "done" (finding 7)
       foldCreditSoon();
       curtain.opened();
-      liftCurtain(afterReveal.firstIn);
+      liftCurtain(afterReveal.firstIn, rest);
     }
     next();
   };
@@ -5425,7 +5449,7 @@ document.querySelectorAll('.lang [data-lang]').forEach(b => b.onclick = () => se
 // ---------- Looks ----------
 // Gives the look to everything drawn in its colours:
 // the page, sky and fog, land and water, the buildings' palette, the street names (redrawn in the look's font), the
-// legend, the timeline and an open card. Called once, at startup.
+// legend, the timeline and an open card. Called at startup and by setReal; nothing reloads.
 function applyLook(name) {
   invalidate(400);   // everything drawn in the look's colours re-inks; the new sky eases for a breath (#23)
   applyPageLook(name);
@@ -5670,7 +5694,10 @@ function setReal(on, { now = false } = {}) {
     loadTrg().catch(optional('The square')), loadCathedral().catch(optional('The cathedral')), loadMarko().catch(optional('St Mark’s')), loadColumn().catch(optional('The column')), loadParks().catch(optional('The parks')), loadFountains(), loadLandmarks(), loadStadium(), loadSport().catch(optional('The pitches'))]));
   }
   wantStatues();
-  if (now || calm.matches) uniforms.uReal.value = realWant;
+  // Foto and the real city are one thing, and so are Classic and the coloured one. On the way out there is no easing: the
+  // photograph is off at once, and half a real city without it is neither.
+  if (looks.set(on ? DEFAULT_LOOK : YEARS_LOOK)) { applyLook(looks.current); applyNightSky(uniforms.uNight.value > 0.5); }
+  if (now || !on || calm.matches) uniforms.uReal.value = realWant;
   document.body.classList.toggle('real', realOn());
   document.querySelector('.modes [data-real]').setAttribute('aria-pressed', String(realOn()));
   document.querySelectorAll('.modes [data-mode]').forEach(b => b.setAttribute('aria-pressed', String(!realOn() && +b.dataset.mode === uniforms.uMode.value)));
@@ -6292,6 +6319,7 @@ function applyHover(x, y, gid) {
 // History scenes (web/scene-player.js): the Stories button and ?scene=<id>, both only with FEATURES.scenes. The year goes through the timeline's own
 // setHandle, the from-handle first to rest so the to-handle can reach the scene's year.
 setReal(opensReal(), { now: true });
+pickLook = id => { if (playing) stopPlay(); setReal(id === DEFAULT_LOOK); };
 let storyReal = false;                 // the look a story gives back: it is told in the colours of the years
 const scenePlayer = mountScenePlayer({ THREE, scene: storyGroup, faint: setFaint, camera, controls, origin: config.origin, surfaceAt, calm,
   lang: () => LANG, setLang: FEATURES.lang ? setLang : null, stopFlight: () => { flight = null; }, opening,

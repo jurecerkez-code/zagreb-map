@@ -53,7 +53,7 @@ test('the Look panel switches the weather in place, the sky changes, and the cho
   await page.goto('/');
   await settled(page);
   expect(await weather(page)).toMatchObject({ kind: 'none', snow: 0, wet: 0, particles: 0, falling: null });
-  expect(await skies(page)).toEqual({ clear: THEMES.arg.sky, fog: THEMES.arg.sky });
+  expect(await skies(page)).toEqual({ clear: THEMES.paper.sky, fog: THEMES.paper.sky });
   // a strip of sky above the far shore of the home view, the veils hidden: in a weather the top one reaches past it
   const strip = { x: 560, y: 141, width: 240, height: 8 };
   await veils(page, false);
@@ -63,7 +63,7 @@ test('the Look panel switches the weather in place, the sky changes, and the cho
   const button = page.locator('.look-open'), panel = page.locator('#look');
   await button.click();
   await expect(panel.locator('#atmos-title')).toHaveText('Weather');
-  const row = panel.locator('.look-atmos button');
+  const row = panel.locator('[data-atmos]');
   await expect(row).toHaveText(['Clear', 'Snow', 'Rain', 'Fog']);
   const pressed = async id => {
     for (const k of ['none', 'snow', 'rain', 'fog']) {
@@ -80,7 +80,7 @@ test('the Look panel switches the weather in place, the sky changes, and the cho
   const snow = await weather(page);
   expect(snow.falling).toBe('snow');
   expect(snow.particles === FLAKES.desktop || snow.particles === FLAKES.desktop / 2, `${snow.particles} flakes`).toBe(true);
-  expect(await skies(page)).toEqual({ clear: weatherSky(THEMES.arg.sky, 'snow'), fog: weatherSky(THEMES.arg.sky, 'snow') });
+  expect(await skies(page)).toEqual({ clear: weatherSky(THEMES.paper.sky, 'snow'), fog: weatherSky(THEMES.paper.sky, 'snow') });
   expect(param(page)).toBe('snow');
   expect(await stored(page)).toBe('snow');
   expect(await page.evaluate(() => window.__dbg.uniforms.uSnow.value)).toBe(1);
@@ -100,7 +100,7 @@ test('the Look panel switches the weather in place, the sky changes, and the cho
   await pressed('fog');
   await expect.poll(async () => (await weather(page)).fog, { timeout: 5_000 }).toEqual(WEATHER.fog.fog);
   expect(await weather(page)).toMatchObject({ kind: 'fog', particles: 0, falling: null });
-  expect((await skies(page)).clear).toBe(weatherSky(THEMES.arg.sky, 'fog'));
+  expect((await skies(page)).clear).toBe(weatherSky(THEMES.paper.sky, 'fog'));
   await page.keyboard.press('Escape');
   await expect(panel).toBeHidden();
   await veils(page, false);
@@ -123,7 +123,7 @@ test('the Look panel switches the weather in place, the sky changes, and the cho
   await panel.locator('[data-atmos="none"]').click();
   await pressed('none');
   await expect.poll(async () => (await weather(page)).fog, { timeout: 5_000 }).toEqual(WEATHER.none.fog);
-  expect(await skies(page)).toEqual({ clear: THEMES.arg.sky, fog: THEMES.arg.sky });
+  expect(await skies(page)).toEqual({ clear: THEMES.paper.sky, fog: THEMES.paper.sky });
   expect(param(page)).toBeNull();
   expect(await stored(page)).toBe('none');
   expect(errors).toEqual([]);
@@ -139,7 +139,7 @@ test('a ?weather= link wins over the remembered weather, and Clear takes it out 
   expect(await atStart(page)).toMatchObject({ kind: 'rain', wet: 1, snow: 0 });   // there at once, not eased in
   await settled(page);
   expect(await weather(page)).toMatchObject({ kind: 'rain', wet: 1 });
-  expect((await skies(page)).clear).toBe(weatherSky(THEMES.foto.sky, 'rain'));
+  expect((await skies(page)).clear).toBe(weatherSky(THEMES.paper.sky, 'rain'));
   expect(await stored(page)).toBe('snow');   // the link shows the sender's weather; it does not change the reader's
   await page.locator('.look-open').click();
   await expect(page.locator('#look [data-atmos="rain"]')).toHaveAttribute('aria-pressed', 'true');
@@ -160,12 +160,12 @@ test('the Weather row speaks Swedish', async ({ page }) => {
   await expect(page.locator('#loading')).toBeHidden({ timeout: 60_000 });
   await page.locator('.look-open').click();
   await expect(page.locator('#look #atmos-title')).toHaveText('Väder');
-  await expect(page.locator('#look .look-atmos button')).toHaveText(['Klart', 'Snö', 'Regn', 'Dimma']);
+  await expect(page.locator('#look [data-atmos]')).toHaveText(['Klart', 'Snö', 'Regn', 'Dimma']);
   // and switches language in place
   await page.keyboard.press('Escape');
   await page.locator('.lang [data-lang="en"]').click();
   await page.locator('.look-open').click();
-  await expect(page.locator('#look .look-atmos button')).toHaveText(['Clear', 'Snow', 'Rain', 'Fog']);
+  await expect(page.locator('#look [data-atmos]')).toHaveText(['Clear', 'Snow', 'Rain', 'Fog']);
 });
 
 // A weather's sky is darker than the look's own background, and its flakes fall behind the masthead: the top veil
@@ -215,7 +215,7 @@ test('the subtitle and the count keep 4.5:1 over every weather', async ({ page }
   const full = { snow: w => w.snow === 1 && w.falling === 'snow', rain: w => w.wet === 1 && w.falling === 'rain',
     fog: w => w.fog[0] === WEATHER.fog.fog[0] && w.falling === null };
   // the rain last: the darkest sky behind the muted ink
-  for (const look of ['foto']) {
+  for (const look of ['paper']) {
     for (const kind of ['snow', 'fog', 'rain']) {
       await panel.locator(`[data-atmos="${kind}"]`).click();
       await expect.poll(async () => full[kind](await weather(page)), { timeout: 5_000 }).toBe(true);
@@ -235,7 +235,7 @@ test('the subtitle and the count keep 4.5:1 over every weather', async ({ page }
   await expect(page.locator('#year')).toHaveClass(/named/);
   const low = await boxOf(page, '.tally-count');
   expect(low.y).toBeGreaterThan(lines.count.y);
-  const { worst, at } = await read('foto', low);
+  const { worst, at } = await read('paper', low);
   expect(worst, `rain: the count under a period's name on rgb(${at}): ${worst.toFixed(2)}:1`).toBeGreaterThanOrEqual(4.5);
   expect(errors).toEqual([]);
 });
@@ -392,7 +392,7 @@ test.describe('with reduced motion', () => {
     const w = await weather(page);
     expect(w).toMatchObject({ kind: 'snow', snow: 1, particles: 0, falling: null });
     expect(await page.evaluate(() => window.__dbg.scene.getObjectByName('weather-flakes').visible)).toBe(false);
-    expect((await skies(page)).clear).toBe(weatherSky(THEMES.arg.sky, 'snow'));
+    expect((await skies(page)).clear).toBe(weatherSky(THEMES.paper.sky, 'snow'));
     const wave = await page.evaluate(() => window.__dbg.uniforms.uWave.value);
     await frames(page, 10);
     expect(await page.evaluate(() => window.__dbg.uniforms.uWave.value)).toBe(wave);

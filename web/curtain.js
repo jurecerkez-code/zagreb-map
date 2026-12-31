@@ -4,7 +4,7 @@
 // city cannot be had, and in any case LONGEST_MS after the houses stand.
 export const LONGEST_MS = 120000;
 
-export const EXPECTED = 24e6;         // what the first view weighs, until every file has told its length
+export const EXPECTED = 29e6;         // what the city weighs, until every file has told its length
 // How far the opening is, 0 to 99. Three quarters are the files on their way, the rest is the work on them: houses, then
 // layers. It never goes back: a file whose length turns up late makes the share smaller, not the bar.
 export function shareOf({ files, houses = 0, layers = 0 }) {

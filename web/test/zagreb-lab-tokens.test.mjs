@@ -8,17 +8,17 @@ import { rgb, lin } from '../tone.js';
 const app = readFileSync(new URL('../app.js', import.meta.url), 'utf8');
 const styles = readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
 const required = {
-  '--ui-bg': '#0b0d33',
-  '--ui-glass': 'rgba(11,13,51,.72)',
-  '--ui-surface': '#11144a',
-  '--ui-line': '#2b3170',
-  '--ui-line-strong': '#3d4390',
-  '--ui-fg': '#ecebf7',
-  '--ui-muted': '#9a9ccc',
-  '--ui-faint': '#5d6199',
+  '--ui-bg': '#16181b',
+  '--ui-glass': 'rgba(22,24,27,.76)',
+  '--ui-surface': '#202327',
+  '--ui-line': '#3b4046',
+  '--ui-line-strong': '#535961',
+  '--ui-fg': '#f2f1ed',
+  '--ui-muted': '#adb1b7',
+  '--ui-faint': '#757b83',
   '--ui-gold': '#d8b55a',
   '--ui-gold-light': '#e3c46f',
-  '--ui-link': '#8f96ff',
+  '--ui-link': '#9cc3f5',
   '--ui-ok': '#6ee7a8',
   '--ui-bad': '#ff6b81',
   '--paper': '#F4EFE6', '--red': '#FE2A00',
@@ -50,17 +50,15 @@ test('@zagreb-lab Paper is an accessible alternative, not a dark transparency co
     assert.ok(contrast(PAPER_UI['--ui-link'], ground) >= 4.5);
     assert.ok(contrast(PAPER_UI['--ui-gold'], ground) >= 3, 'red is a non-text accent');
   }
-  assert.ok(!PAPER_UI['--ui-glass'].includes('11,13,51'));
+  assert.ok(!PAPER_UI['--ui-glass'].includes('22,24,27'));
 });
 
-test('@zagreb-lab default Foto scene uses Lab chrome; only Classic-family looks opt into Paper', () => {
+test('@zagreb-lab default Foto scene uses Lab chrome; Classic keeps its controls on Paper colours', () => {
   assert.equal(DEFAULT_LOOK, 'foto');
   assert.equal(chromeKind(DEFAULT_LOOK), 'lab');
   assert.equal(chromeTokens(DEFAULT_LOOK), LAB_UI);
-  for (const look of ['arg', 'paper']) {
-    assert.equal(chromeKind(look), 'paper', look);
-    assert.equal(chromeTokens(look), PAPER_UI, look);
-  }
+  assert.equal(chromeKind('paper'), 'lab');
+  assert.equal(chromeTokens('paper'), PAPER_UI);
   assert.equal(chromeKind('lab'), 'lab');
   assert.equal(chromeKind('blatimme'), 'lab');
 });

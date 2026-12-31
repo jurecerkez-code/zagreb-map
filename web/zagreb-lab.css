@@ -7,22 +7,22 @@
 /* Inter's local latin and latin-ext faces are declared once in styles.css. */
 
 :root {
-  --sky: #0b0d33;
+  --sky: #16181b;
   --radius-chip: 999px;
   --radius-ctrl: 12px;
   --radius-small: 2px;
   --radius: 12px;
   --tablk: "tnum" 1, "tabl" 1, "zero" 1, "cv08" 1, "cv10" 1, "ss01" 1;
-  --surface-overlay: rgba(236, 235, 247, 0.22);
+  --surface-overlay: rgba(242, 241, 237, 0.22);
 }
 :root[data-ui="lab"] {
-  --bg: #0b0d33;
-  --panel: #11144a;
-  --ink: #ecebf7;
-  --muted: #9a9ccc;
+  --bg: #16181b;
+  --panel: #202327;
+  --ink: #f2f1ed;
+  --muted: #adb1b7;
   --accent: #d8b55a;
-  --link: #8f96ff;
-  --line: #2b3170;
+  --link: #9cc3f5;
+  --line: #3b4046;
 }
 :root[data-ui="paper"] {
   --bg: #F4EFE6;
@@ -81,7 +81,7 @@
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }
-[data-ui="lab"] .lab-spec > span:first-child { color: var(--accent); }
+[data-ui="lab"] .lab-spec > span:first-child { color: var(--accent-content); }
 [data-ui="lab"] .lab-spec b { font-weight: 400; }
 [data-ui="lab"] .lab-spec code { color: var(--ink); font: inherit; }
 
@@ -174,7 +174,7 @@
 }
 [data-ui="lab"] [data-registration]::before {
   display: block;
-  color: var(--ui-gold);
+  color: var(--accent-content);
   font: 400 12px/1.4 var(--mono);
   letter-spacing: 0.16em;
   text-transform: uppercase;
@@ -183,13 +183,13 @@
 [data-ui="lab"] .tally [data-registration]::before {
   display: block;
   margin: 0 0 6px;
-  color: var(--ui-gold);
+  color: var(--accent-content);
   font: 400 12px/1.4 var(--mono);
   letter-spacing: 0.16em;
   white-space: normal;
 }
 [data-ui="lab"] .corner .tally-year {
-  color: var(--ui-gold);
+  color: var(--accent-content);
   font: 200 clamp(48px, 5vw, 84px)/0.98 var(--display), system-ui, sans-serif;
   font-feature-settings: var(--tablk);
   letter-spacing: -0.035em;
@@ -202,13 +202,13 @@
 [data-ui="lab"] .corner .tally-count {
   display: block;
   margin-top: 8px;
-  /* Small text stays #ECEBF7 here: muted on 72% glass over bright Foto is only 3.385:1. */
+  /* Small text stays #f2f1ed here: muted on 72% glass over bright Foto is only 3.385:1. */
   color: var(--ui-fg);
   font: 400 12px/1.5 var(--font), system-ui, sans-serif;
   font-feature-settings: var(--tablk);
 }
 [data-ui="lab"] #count {
-  color: var(--ui-gold);
+  color: var(--accent-content);
   font: 400 clamp(28px, 4vw, 56px)/1 var(--mono);
   font-feature-settings: var(--tablk);
   font-variant-numeric: tabular-nums lining-nums;
@@ -266,7 +266,7 @@
   width: auto;
   pointer-events: none;
 }
-[data-ui="lab"] .timeline .play { color: var(--accent); }
+[data-ui="lab"] .timeline .play { color: var(--accent-content); }
 [data-ui="lab"] .timeline .grip { border-color: var(--ink); }
 [data-ui="lab"] .panel {
   border: 1px solid var(--ui-line);
@@ -301,7 +301,7 @@
 [data-ui="lab"] .panel .swatch[aria-pressed="true"] .n { color: var(--ink); }
 [data-ui="lab"] .panel .swatch .n { font-feature-settings: var(--tablk); }
 [data-ui="lab"] .panel .swatch.unknown::after {
-  content: "#2B3170";
+  content: "#3b4046";
   grid-column: 1 / -1;
   justify-self: start;
   color: var(--muted);
@@ -320,7 +320,7 @@
 [data-ui="paper"] .panel .back {
   border: 0;
   background: transparent;
-  color: var(--accent);
+  color: var(--accent-content);
   font: 650 10px/1.3 Inter, Arial, sans-serif;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -368,7 +368,7 @@
 [data-ui="lab"] .search.open:focus-within .search-box { box-shadow: 0 0 0 2px var(--accent); }
 [data-ui="lab"] .search.open input { min-width: 0; color: var(--ink); font-family: Inter, Arial, sans-serif; }
 [data-ui="lab"] .search.open input::placeholder { color: var(--muted); opacity: 1; }
-[data-ui="lab"] .search.open .search-cancel { display: inline-flex; color: var(--accent); text-transform: uppercase; }
+[data-ui="lab"] .search.open .search-cancel { display: inline-flex; color: var(--accent-content); text-transform: uppercase; }
 [data-ui="lab"] .search.open .search-key { display: none; }
 [data-ui="lab"] .search.open .search-list,
 [data-ui="lab"] .search.open .search-msg,
@@ -411,11 +411,11 @@
   color: var(--ink);
   font-family: Inter, Arial, sans-serif;
 }
-[data-ui="lab"] .lab-more::backdrop { background: rgba(11, 13, 51, 0.58); }
+[data-ui="lab"] .lab-more::backdrop { background: rgba(22, 24, 27, 0.58); }
 [data-ui="lab"] .lab-more-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 [data-ui="lab"] .lab-more-head h2 {
   margin: 0;
-  color: var(--accent);
+  color: var(--accent-content);
   font: 650 11px/1.3 Inter, Arial, sans-serif;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -427,7 +427,7 @@
   border: 0;
   border-radius: var(--radius-chip);
   background: transparent;
-  color: var(--accent);
+  color: var(--accent-content);
   font-size: 24px;
 }
 [data-ui="lab"] .lab-more-items { display: grid; gap: 5px; margin-top: 8px; }
@@ -497,7 +497,7 @@
 [data-ui="lab"] .card [data-share],
 [data-ui="lab"] .card [role="tab"] {
   background: var(--bg);
-  color: var(--accent);
+  color: var(--accent-content);
   font-family: Inter, Arial, sans-serif;
   font-size: 10px;
   font-weight: 650;
@@ -536,7 +536,7 @@
 [data-ui="lab"] .look p { color: var(--muted); }
 [data-ui="lab"] .about .tabs button[aria-selected="true"] { background: var(--surface-overlay); color: var(--ink); text-decoration: none; }
 [data-ui="lab"] .about .about-close,
-[data-ui="lab"] .look .look-close { background: var(--bg); color: var(--accent); }
+[data-ui="lab"] .look .look-close { background: var(--bg); color: var(--accent-content); }
 [data-ui="lab"] .look input[type="range"] { accent-color: var(--accent); }
 
 [data-ui="paper"] .lab-control-label,
@@ -640,7 +640,7 @@
   border: 1px solid var(--ui-line-strong);
   border-radius: 2px;
   background: var(--ui-surface);
-  color: var(--ui-gold);
+  color: var(--accent-content);
 }
 [data-ui="lab"] .corner .buttons > button {
   border: 1px solid var(--ui-line);
@@ -664,7 +664,7 @@
 [data-ui="lab"] .corner .tally::before {
   top: 0;
   left: 12px;
-  background: linear-gradient(90deg, rgba(236, 235, 247, .82), transparent);
+  background: linear-gradient(90deg, rgba(242, 241, 237, .82), transparent);
 }
 [data-ui="lab"] .corner .tally::after {
   bottom: 0;
@@ -715,7 +715,7 @@
 .lab-quick-guide dl { display: grid; grid-template-columns: 100px 1fr; gap: 8px 16px; margin: 0; }
 .lab-quick-guide dt { font: 400 12px/1.4 var(--mono); text-transform: uppercase; }
 [data-ui="lab"] .lab-quick-guide dd { margin: 0; font-size: 14px; line-height: 1.45; }
-.lab-quick-guide .lab-kicker { display: block; color: var(--ui-gold); font: 400 12px/1.4 var(--mono); letter-spacing: .12em; margin-bottom: 8px; }
+.lab-quick-guide .lab-kicker { display: block; color: var(--accent-content); font: 400 12px/1.4 var(--mono); letter-spacing: .12em; margin-bottom: 8px; }
 .lab-quick-guide kbd { padding: 1px 4px; border: 1px solid var(--ui-line-strong); border-radius: 2px; font: 400 12px/1.4 var(--mono); color: var(--ui-fg); background: var(--ui-surface); }
 
 /* The status remains the feed's real status. Only its small dot may pulse. */
@@ -748,7 +748,7 @@
   margin: 4px 0 8px;
   padding: 0;
   background: transparent;
-  color: var(--ui-gold);
+  color: var(--accent-content);
   font: 200 clamp(40px, 6vw, 84px)/.95 var(--display);
   font-optical-sizing: auto;
   letter-spacing: -.035em;
@@ -756,7 +756,7 @@
 }
 [data-ui="lab"] #lab-code {
   margin: 0;
-  color: var(--ui-gold);
+  color: var(--accent-content);
   font: 400 12px/1.4 var(--mono);
   letter-spacing: 0.16em;
   text-transform: uppercase;
@@ -772,11 +772,11 @@
   font: 400 12px/1.4 var(--mono);
   letter-spacing: .04em;
 }
-[data-ui="lab"] #lab-spec-summary { display: block; color: var(--ui-gold); }
+[data-ui="lab"] #lab-spec-summary { display: block; color: var(--accent-content); }
 [data-ui="lab"] .corner .buttons > button,
 [data-ui="lab"] .modes button { background: var(--ui-surface); color: var(--ui-fg); }
 [data-ui="lab"] .modes button { font-family: var(--display); border: 1px solid transparent; }
-[data-ui="lab"] .modes button[aria-pressed="true"] { border-color: var(--ui-gold); background: var(--ui-surface); color: var(--ui-gold); }
+[data-ui="lab"] .modes button[aria-pressed="true"] { border-color: var(--ui-gold); background: var(--ui-surface); color: var(--accent-content); }
 [data-ui="lab"] .panel { top: calc(env(safe-area-inset-top, 0px) + var(--gutter) + 208px); }
 [data-ui="lab"] .panel :is(.note, p),
 [data-ui="lab"] .about :is(p, li) { color: var(--ui-fg); }
@@ -812,7 +812,7 @@
   border: 1px solid var(--ui-line);
   border-radius: 2px;
   background: var(--ui-surface);
-  color: var(--ui-gold);
+  color: var(--accent-content);
 }
 [data-ui="lab"] .card .photo figcaption,
 [data-ui="lab"] .sp-photo figcaption { font: 400 12px/1.4 var(--mono); letter-spacing: .06em; }
@@ -875,7 +875,7 @@
   padding: 2px 4px;
   border-radius: 2px;
   background: var(--ui-surface);
-  color: var(--ui-gold);
+  color: var(--accent-content);
 }
 [data-ui="lab"] .card .dating a,
 [data-ui="lab"] .card .card-wrong {

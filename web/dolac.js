@@ -54,7 +54,7 @@ const FRAG = /* glsl */`
   in vec3 vN, vW;
   in vec3 vPaint;
   out vec4 o;
-  float bandOf(float r, float at, float w) { float f = fwidth(r) + 0.004; return smoothstep(at - w - f, at - w, r) * (1.0 - smoothstep(at + w, at + w + f, r)) * (1.0 - smoothstep(0.03, 0.14, f)); }
+  float ring(float r, float from, float to, float f) { return smoothstep(from - f, from + f, r) * (1.0 - smoothstep(to - f, to + f, r)); }
   void main() {
     vec3 n = normalize(vN), eye = vW - cameraPosition, c;
     if (!gl_FrontFacing) n = -n;
@@ -64,11 +64,15 @@ const FRAG = /* glsl */`
       float laid = 1.0 - smoothstep(0.3, 0.8, max(f.x, f.y)), one = fract(sin(dot(floor(s), vec2(12.99, 78.23))) * 43758.5);
       c = vec3(0.265, 0.250, 0.228) * mix(1.0, (0.88 + 0.2 * one) * mix(0.7, 1.0, j.x * j.y), laid);
     } else if (kind < 1.5) {
-      // Red cloth with the woven bands of the Šestine umbrella towards its rim.
-      float r = vPaint.y;
-      c = mix(vec3(0.52, 0.030, 0.026), vec3(0.44, 0.026, 0.030), vPaint.z);
-      c = mix(c, vec3(0.74, 0.70, 0.60), bandOf(r, 0.66, 0.007) + bandOf(r, 0.82, 0.007));
-      c = mix(c, vec3(0.03, 0.17, 0.09), bandOf(r, 0.70, 0.012)); c = mix(c, vec3(0.70, 0.44, 0.05), bandOf(r, 0.74, 0.010)); c = mix(c, vec3(0.04, 0.09, 0.32), bandOf(r, 0.78, 0.012));
+      // The Šestine umbrella: red cloth with a broad woven border towards its rim, white, green, gold, blue and white
+      // again, and a red hem. From the air the stripes run together, but the border still shows.
+      float r = vPaint.y, f = fwidth(r) + 0.002, fine = 1.0 - smoothstep(0.03, 0.12, f);
+      c = mix(vec3(0.56, 0.026, 0.022), vec3(0.47, 0.022, 0.026), vPaint.z);
+      vec3 red = c, white = vec3(0.80, 0.76, 0.66);
+      c = mix(c, white, ring(r, 0.58, 0.61, f)); c = mix(c, vec3(0.03, 0.24, 0.10), ring(r, 0.61, 0.68, f));
+      c = mix(c, vec3(0.80, 0.50, 0.04), ring(r, 0.68, 0.74, f)); c = mix(c, vec3(0.04, 0.11, 0.42), ring(r, 0.74, 0.81, f));
+      c = mix(c, white, ring(r, 0.81, 0.84, f));
+      c = mix(mix(red, vec3(0.36, 0.20, 0.13), ring(r, 0.58, 0.84, f)), c, fine);
       if (!gl_FrontFacing) { c *= 0.8; open = 0.5; }
     } else if (kind < 2.5) {
       vec3 crop = vPaint.z < 0.2 ? vec3(0.45, 0.16, 0.02) : vPaint.z < 0.4 ? vec3(0.10, 0.22, 0.03) : vPaint.z < 0.6 ? vec3(0.42, 0.05, 0.03) : vPaint.z < 0.8 ? vec3(0.50, 0.42, 0.10) : vec3(0.30, 0.34, 0.16);

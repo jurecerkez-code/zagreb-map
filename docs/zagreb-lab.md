@@ -1,6 +1,6 @@
 # Zagreb Lab worksheet
 
-> Since 31.12.2026 the page has one look, the city as it is (`foto`), under this chrome. The other palettes in `web/themes.js` are no longer offered, remembered or reachable by `?theme=` (`web/look.js`); what follows about choosing a look is history.
+> Since 31.12.2026 the page has two looks: Foto, the city as it is (`foto`), and Classic, the city by year or by floors (`paper`). Which one is on follows from the view (`web/look.js`, `setReal` in `web/app.js`), the map opens in Foto, and neither is remembered. Both keep the control layout described here; Foto has it on a neutral dark ground (`LAB_UI`, no longer navy) and Classic on light (`PAPER_UI`). The other palettes in `web/themes.js` are not offered or reachable by `?theme=`; what follows about navy and about choosing a look is history.
 
 Issue: [zagreb-map #34](https://github.com/jurecerkez-code/zagreb-map/issues/34). The page chrome is deliberately separate from the map renderer, period gateway and elevation pipeline.
 

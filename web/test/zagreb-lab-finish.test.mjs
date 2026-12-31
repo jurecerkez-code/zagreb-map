@@ -48,7 +48,7 @@ test('the pinned record receives the restrained eight-edge frame and readable go
   assert.match(card, /var\(--ui-glass\)/);
   const year = rule('[data-ui="lab"] .card .y');
   assert.match(year, /border:\s*1px solid var\(--ui-line\)/);
-  assert.match(year, /color:\s*var\(--ui-gold\)/);
+  assert.match(year, /color:\s*var\(--accent-content\)/);
   const pressed = rule('[data-ui="lab"] .panel .swatch[aria-pressed="true"]');
   assert.match(pressed, /border-color:\s*var\(--ui-gold\)/);
   assert.match(pressed, /color:\s*var\(--ui-fg\)/);

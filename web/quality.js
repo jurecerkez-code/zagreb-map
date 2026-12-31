@@ -69,11 +69,11 @@ export const holdsPicture = ({ opened, houses, ready, cost, covered = false }) =
 export const cityFirst = (cost, open) => (cost < 40 ? 0 : Math.min(60000, (open ? 4 : 10) * cost));
 // fast: a hand, a flight or a ride moves the view, and nothing rests. arriving: a layer that just came in rises. weather,
 // people, trams: they move of their own accord, and that never takes all of a slow device: two thirds of it stay for the
-// cards and the buttons, and as long as the city loads they wait like everything else. A still map changes nothing: the GPU idles.
+// cards and the buttons, also where one picture takes seconds, and as long as the city loads they wait like everything else. A still map changes nothing: the GPU idles.
 export function restOf({ fast, loading, arriving, open, cost, steady, weather, people, trams }) {
   if (fast || (!loading && arriving)) return 0;
   if (loading) return arriving ? steady : open && (weather || people || trams()) ? Math.max(33, steady) : Infinity;
-  const ambient = ms => (cost < 60 ? ms : Math.max(ms, Math.min(3000, 3 * cost)));
+  const ambient = ms => (cost < 60 ? ms : Math.max(ms, Math.min(30000, 3 * cost)));
   return weather || people ? ambient(33) : trams() ? ambient(50) : Infinity;
 }
 

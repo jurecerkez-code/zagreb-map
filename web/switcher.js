@@ -1,4 +1,4 @@
-// The Look button and its panel: the weather over the map, what is shown on it and how high its hills stand. A popover
+// The Look button and its panel: Foto or Classic, the weather over the map, what is shown on it and how high its hills stand. A popover
 // under the button on a desktop, a bottom sheet on a phone (styles.css). A tap switches at once and the panel stays open;
 // Escape, the close button, a click outside or the focus leaving closes it. Tab or the arrow keys move along the weathers,
 // Enter or Space picks one. The atmosphere row, headed Weather (Clear, Snow, Rain, Fog: app.js
@@ -19,7 +19,7 @@ const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '
 // app.js calls markLayers() after each switch changes.
 // Returns render(), to call again when the language changes, markLayers(), and markRelief(), to call whenever the relief or the
 // terrain's state changes (app.js calls it from setRelief, a move included, so it runs once per change).
-export function mountSwitcher({ button, panel, looks, t, relief = null, layers = null, extras = null }) {
+export function mountSwitcher({ button, panel, looks, t, pick = () => {}, relief = null, layers = null, extras = null }) {
   const atmos = looks.atmospheres;
   const layerItems = () => layers?.items() ?? [];
   const extraItems = () => extras?.items() ?? [];
@@ -43,12 +43,14 @@ export function mountSwitcher({ button, panel, looks, t, relief = null, layers =
         <button class="switch" id="${L.id}" data-layer aria-pressed="${L.on}"${L.hint ? ` aria-describedby="${L.hint.id}"` : ''}><span class="toggle" aria-hidden="true"></span>${
         esc(L.label)}</button>${L.hint ? `<span class="${L.hint.cls}" id="${L.hint.id}"${L.on ? '' : ' hidden'}>${esc(L.hint.text)}</span>` : ''}</div>`).join('')}</div>`;
   function render() {
-    const focused = panel.contains(document.activeElement) && document.activeElement.dataset.atmos;
+    const { look, atmos: kind } = panel.contains(document.activeElement) ? document.activeElement.dataset : {};
     const slid = panel.contains(document.activeElement) && 'relief' in document.activeElement.dataset;
     const layerFocus = panel.contains(document.activeElement) && 'layer' in document.activeElement.dataset && document.activeElement.id;
     (button.querySelector('span') || button).textContent = t('Look');
     panel.innerHTML = `
       <header><h2 id="look-title">${t('Look')}</h2><button class="look-close" aria-label="${t('Close')}">×</button></header>
+      <div class="look-atmos" role="group" aria-labelledby="look-title">${looks.items.map(l =>
+        `<button data-look="${l.id}" aria-pressed="${l.id === looks.current}">${esc(t(l.name))}</button>`).join('')}</div>
       ${atmos.items.length > 1 ? `<h3 id="atmos-title">${t('Weather')}</h3>
       <div class="look-atmos" role="group" aria-labelledby="atmos-title">${atmos.items.map(a =>
         `<button data-atmos="${a.id}" aria-pressed="${a.id === atmos.current}">${esc(t(a.name))}</button>`).join('')}</div>` : ''}
@@ -63,14 +65,16 @@ export function mountSwitcher({ button, panel, looks, t, relief = null, layers =
         <output id="relief-value" for="relief-range" aria-hidden="true">${esc(relief.label(relief.value))}</output></div>
         <span class="relief-note" id="relief-note">${esc(relief.note())}</span></div>` : ''}`;
     markLayers();
-    if (focused) panel.querySelector(`[data-atmos="${focused}"]`)?.focus();
+    if (look || kind) panel.querySelector(look ? `[data-look="${look}"]` : `[data-atmos="${kind}"]`)?.focus();
     if (layerFocus) panel.querySelector(`#${layerFocus}`)?.focus();
     if (slid) panel.querySelector('[data-relief]')?.focus();
   }
   // A switch only moves the pressed mark, so the focused button keeps the focus.
   const mark = () => {
+    panel.querySelectorAll('[data-look]').forEach(b => b.setAttribute('aria-pressed', b.dataset.look === looks.current));
     panel.querySelectorAll('[data-atmos]').forEach(b => b.setAttribute('aria-pressed', b.dataset.atmos === atmos.current));
   };
+  looks.subscribe(mark);
   atmos.subscribe(mark);
   // The Hills slider changes in place too (a drag keeps its hold): its value, as read out and as shown, whether it can
   // be moved, and its line.
@@ -95,11 +99,12 @@ export function mountSwitcher({ button, panel, looks, t, relief = null, layers =
   panel.addEventListener('click', e => {
     const b = e.target.closest('button');
     if (!b) return;
-    if ('layer' in b.dataset) { const L = allItems().find(L => L.id === b.id); L?.set(!L.on); }
+    if (b.dataset.look) pick(b.dataset.look);
+    else if ('layer' in b.dataset) { const L = allItems().find(L => L.id === b.id); L?.set(!L.on); }
     else if (b.dataset.atmos) atmos.set(b.dataset.atmos);
     else if (b.classList.contains('look-close')) close(true);
   });
-  // Arrow keys move along the atmospheres, wrapping at the ends.
+  // Arrow keys move along the looks and along the atmospheres, wrapping at the ends.
   panel.addEventListener('keydown', e => {
     const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
     const row = e.target.closest('.look-atmos');
@@ -125,7 +130,7 @@ export function mountSwitcher({ button, panel, looks, t, relief = null, layers =
     render();
     panel.show();
     button.setAttribute('aria-expanded', 'true');
-    (panel.querySelector('[data-atmos][aria-pressed="true"]') ?? panel.querySelector('.look-close')).focus();
+    panel.querySelector('[data-look][aria-pressed="true"]')?.focus();
     document.addEventListener('keydown', onKey);
     document.addEventListener('pointerdown', outside, true);
   }

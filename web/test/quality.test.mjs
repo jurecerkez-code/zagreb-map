@@ -203,5 +203,6 @@ test('once the city is in, trams keep 20 frames a second and people 30, and a sl
   const at = over => restOf({ fast: false, loading: false, arriving: false, open: true, cost: 16, steady: 0, weather: false, people: false, trams: () => false, ...over });
   assert.deepEqual([at({ people: true }), at({ weather: true }), at({ trams: () => true }), at({ arriving: true }), at({})], [33, 33, 50, 0, Infinity]);
   assert.equal(at({ trams: () => true, cost: 300 }), 900);
-  assert.equal(at({ people: true, cost: 9000 }), 3000);
+  assert.equal(at({ people: true, cost: 2000 }), 6000);  // a picture that takes seconds leaves the buttons their two thirds too
+  assert.equal(at({ people: true, cost: 12000 }), 30000);
 });
