@@ -1,6 +1,7 @@
 // web/net.js: a file is asked for until it is here.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import { steady, RESTS } from '../net.js';
 
 // A server that answers from a list; what is left at the end stays the answer.
@@ -37,6 +38,31 @@ test('a body that breaks off half way is fetched whole, and the count starts aga
   const answer = await steady('a.bin', undefined, { rest, got: (n, all) => seen.push([n, all]) });
   assert.equal(await answer.text(), 'the city!');
   assert.deepEqual(seen.slice(-3), [[0, 9], [4, 9], [9, 9]]);
+});
+
+test('a dropped connection resumes with a Range against a real server', async () => {
+  const asks = [];
+  const server = http.createServer((req, res) => {
+    const range = req.headers.range;
+    asks.push(range || null);
+    if (!range) {
+          res.writeHead(200, { 'content-length': '9' });
+          res.write('the ');
+          setTimeout(() => res.destroy(), 200);   // four bytes read, then the socket dies
+          return;
+        }
+    res.writeHead(206, { 'content-range': 'bytes 4-8/9' });
+    res.end('city!');
+  });
+  await new Promise(done => server.listen(0, '127.0.0.1', done));
+  try {
+    const answer = await steady(`http://127.0.0.1:${server.address().port}/a.bin`);
+    assert.equal(await answer.text(), 'the city!');
+    assert.equal(asks.length, 2);
+    assert.deepEqual(asks, [null, 'bytes=4-']);
+  } finally {
+    server.close();
+  }
 });
 
 test('a file that is not there is not asked for twice, and a dead line is given up in the end', async t => {
