@@ -29,7 +29,7 @@ test('count and year keep their existing DOM, with four decorative corner edges'
 
 test('header instruments use their explicit display/mono families and lightweight numeric settings', () => {
   assert.match(rule('[data-ui="lab"] .corner .tally-year'), /font: 200 [^;]*var\(--display\), system-ui, sans-serif/);
-  assert.match(rule('[data-ui="lab"] .corner .tally-year'), /color: var\(--ui-gold\)/);
+  assert.match(rule('[data-ui="lab"] .corner .tally-year'), /color: var\(--accent-content\)/);
   assert.match(rule('[data-ui="lab"] #count'), /font:[^;]*var\(--mono\)/);
   assert.match(rule('[data-ui="lab"] #count'), /font-feature-settings: var\(--tablk\)/);
   assert.match(rule('[data-ui="lab"] .tally [data-registration]::before'), /font:[^;]*var\(--mono\)/);

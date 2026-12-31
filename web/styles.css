@@ -534,7 +534,7 @@ h1 { margin: 0; font-size: clamp(34px, 4.4vw, 56px); font-weight: 800; letter-sp
   text-align: left; border: 0; border-top: 1px solid var(--line); background: none; padding: 9px 2px; font: inherit;
   color: inherit; cursor: pointer; }
 .tour-list li:first-child button { border-top: 0; }
-.tour-list li button:hover { color: var(--accent); }
+.tour-list li button:hover { color: var(--accent-content); }
 .tour-thumb { grid-column: 1; grid-row: 1 / span 3; width: 54px; height: 46px; object-fit: cover; border-radius: 5px; background: var(--line); }
 .tour-list li button > span { grid-column: 2; }
 .tour-n { font-size: 11px; font-weight: 700; color: var(--muted); }
@@ -650,7 +650,7 @@ h1 { margin: 0; font-size: clamp(34px, 4.4vw, 56px); font-weight: 800; letter-sp
 .modes .quests-open:hover { background: #f1f3f4; }
 .q-x { display: inline-flex; gap: 1px; font-weight: 800; font-size: 15px; line-height: 1; letter-spacing: -0.02em; }
 .q-x i { font-style: normal; color: #d8dcde; }
-.q-x i.on { color: var(--accent); }
+.q-x i.on { color: var(--accent-content); }
 .q-level { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; color: var(--muted); }
 .q-level .q-x { font-size: 13px; }
 
@@ -659,7 +659,7 @@ h1 { margin: 0; font-size: clamp(34px, 4.4vw, 56px); font-weight: 800; letter-sp
 .quests h2 { margin: 0; }
 .quests .q-lede { max-width: 70ch; margin: 6px 0 0; font-size: 13px; line-height: 1.5; }
 .quests .q-score { font-size: 13px; color: var(--muted); margin: 6px 0 0; }
-.quests .q-score b { color: var(--accent); font-size: 18px; }
+.quests .q-score b { color: var(--accent-content); font-size: 18px; }
 .quests .q-grid { list-style: none; margin: 16px 0 0; padding: 0; display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
 .quests .q-tile { margin: 0; max-width: none; line-height: 1.35; }
 .q-tile { position: relative; display: flex; flex-direction: column; gap: 4px; padding: 14px 14px 12px; border-radius: 10px;
@@ -669,7 +669,7 @@ h1 { margin: 0; font-size: clamp(34px, 4.4vw, 56px); font-weight: 800; letter-sp
 .q-tile p { margin: 0; color: #4b5257; font-size: 12px; line-height: 1.4; flex: 1; }
 .q-tile footer { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; gap: 6px; }
 .q-tile .q-progress { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.q-tile.complete::after { content: "×"; position: absolute; top: 6px; right: 12px; color: var(--accent); font-weight: 800; font-size: 20px; }
+.q-tile.complete::after { content: "×"; position: absolute; top: 6px; right: 12px; color: var(--accent-content); font-weight: 800; font-size: 20px; }
 .quests .q-start { border: 0; background: var(--ink); color: var(--panel); border-radius: 999px; padding: 5px 12px; cursor: pointer; font-weight: 600; font-size: 12px; }
 .q-tile.complete .q-start { background: var(--panel); color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--ink); }
 
@@ -699,12 +699,12 @@ h1 { margin: 0; font-size: clamp(34px, 4.4vw, 56px); font-weight: 800; letter-sp
 .quest .q-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 12px 16px 14px; }
 .quest .q-actions button, .quest .q-options button { border: 1px solid var(--line); background: var(--panel); border-radius: 999px;
   padding: 6px 13px; cursor: pointer; font-weight: 600; font-size: 12px; }
-.quest .q-actions button small { color: var(--accent); font-weight: 800; }
+.quest .q-actions button small { color: var(--accent-content); font-weight: 800; }
 .quest .q-actions .primary { background: var(--ink); border-color: var(--ink); color: var(--panel); }
 .quest .q-worth { margin-left: auto; }
 .quest .q-feedback { margin: 0; padding: 8px 16px 0; font-size: 13px; color: var(--muted); min-height: 1.4em; }
 .quest .q-actions .q-feedback { padding: 0; }
-.quest .q-feedback.hot { color: var(--accent); font-weight: 600; }
+.quest .q-feedback.hot { color: var(--accent-content); font-weight: 600; }
 .quest .q-feedback.warm { color: #b45309; }
 .quest .q-feedback.cold { color: #3f6b8f; }
 .quest .q-feedback.miss { animation: q-shake .35s; }
@@ -737,7 +737,7 @@ h1 { margin: 0; font-size: clamp(34px, 4.4vw, 56px); font-weight: 800; letter-sp
 .quest .q-total { margin: 0; font-size: 15px; color: var(--muted); }
 .quest .q-total b { font-size: 48px; font-weight: 800; letter-spacing: -0.04em; color: var(--ink); }
 .quest .q-verdict { margin: 2px 0 0; font-size: 16px; font-weight: 700; }
-.quest .q-line { margin: 10px 0 0; font-size: 20px; font-weight: 800; color: var(--accent); letter-spacing: 0.04em; word-spacing: 0.3em; }
+.quest .q-line { margin: 10px 0 0; font-size: 20px; font-weight: 800; color: var(--accent-content); letter-spacing: 0.04em; word-spacing: 0.3em; }
 @keyframes q-stamp { from { transform: rotate(-20deg) scale(2); opacity: 0; } to { transform: none; opacity: 1; } }
 @keyframes q-shake { 25% { transform: translateX(-4px); } 75% { transform: translateX(4px); } }
 .quest.folded > :not(header):not(.q-close):not(.q-steps) { display: none; }
@@ -791,7 +791,7 @@ h1 { margin: 0; font-size: clamp(34px, 4.4vw, 56px); font-weight: 800; letter-sp
 .walk .w-list button { display: grid; gap: 2px; width: 100%; padding: 8px 0; border: 0; background: none; color: inherit;
   font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
 .walk .w-list button span { color: var(--muted); font-size: 12px; }
-.walk .w-list button:hover b { color: var(--accent); }
+.walk .w-list button:hover b { color: var(--accent-content); }
 /* The walk folds to its header and its Google Maps link (a tap on the header; on a phone it starts folded). */
 .walk header { cursor: pointer; position: relative; padding-right: 76px; }
 .walk header::after { content: ""; position: absolute; right: 52px; top: 50%; width: 7px; height: 7px;
