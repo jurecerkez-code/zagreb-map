@@ -61,10 +61,10 @@ test('parse reads the v2 fixture and its one real roof', () => {
   assert.equal(t.roofs[2], null);
 });
 
-test('parse rejects a buffer that is not a v1 or v2 tile', () => {
+test('parse rejects a buffer that is no tile of any kind', () => {
   const bad = fixture('tile_v1.bin');
   new DataView(bad).setUint32(0, 0x33424241, true); // upstream 'ABB3'
-  assert.throws(() => parse(bad), /not a v1 or v2 tile/);
+  assert.throws(() => parse(bad), /not a v1, v2 or v3 tile/);
   const short = fixture('tile_v1.bin').slice(0, 216);
   assert.throws(() => parse(short), /RangeError|layout says|out of bounds|Invalid/);
 });

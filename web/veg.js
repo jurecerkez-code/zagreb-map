@@ -16,7 +16,7 @@ export { gunzip } from './gz.js';
 import { REAL_GLSL, SHADOWMAP_GLSL, STILL_LAYER } from './real.js';
 import { CLIPMAP_GLSL } from './ortho-clipmap.js';
 import { MEADOW_GLSL } from './fall.js';
-import { makeTrees, KINDS, LEAF_GLSL, VIEWS } from './trees.js';
+import { makeTrees, kindOf, BROAD, EVER_GLSL, KINDS, LEAF_GLSL, VIEWS } from './trees.js';
 import { makeCanopy, parseCrowns } from './canopy.js';
 
 // The trees' seasons (#33): the crown keeps the look's own colour and takes a hue shift on top, month by month. Every
@@ -107,6 +107,44 @@ export function offTheRoad(loaded, moved) {
   return { ...loaded, trees: stay(trees, 3), scales: stay(loaded.scales, 1), items: stay(loaded.items, 1) };
 }
 
+// The City's own register of the trees in its streets and parks (pipeline/s38_green.py city_trees.bin): where each stands,
+// its crown's radius in 10 cm, its shape, and which of the older map's trees it is.
+export function parseCityTrees(buf) {
+  const v = new DataView(buf);
+  if (buf.byteLength < 12 || v.getUint32(0, true) !== 0x31455254) throw new Error('not the City’s trees');       // 'TRE1'
+  const n = v.getUint32(4, true), many = v.getUint32(8, true), up = k => Math.ceil(k / 4) * 4;
+  if (buf.byteLength !== 12 + 8 * n + 2 * up(n) + 4 * many) throw new Error(`the City’s trees are ${buf.byteLength} bytes`);
+  const dx = new Int32Array(buf, 12, n), dz = new Int32Array(buf, 12 + 4 * n, n), at = new Float32Array(2 * n);
+  for (let i = 0, x = 0, z = 0; i < n; i++) { x += dx[i]; z += dz[i]; at[2 * i] = x * 0.05; at[2 * i + 1] = z * 0.05; }
+  let last = 0;
+  return { n, at, crown: new Uint8Array(buf, 12 + 8 * n, n), kind: new Uint8Array(buf, 12 + 8 * n + up(n), n), same: Array.from(new Uint32Array(buf, 12 + 8 * n + 2 * up(n), many), d => (last += d)) };
+}
+// Where a house stands in what the map calls a wood, its garden is (s38_green.py clearings.bin): no roof of leaves closes over it.
+export function clearWoods(mask, classes, buf) {
+  const v = new DataView(buf);
+  if (buf.byteLength < 8 || v.getUint32(0, true) !== 0x31524c43 || buf.byteLength !== 8 + 4 * v.getUint32(4, true)) throw new Error('not the clearings');       // 'CLR1'
+  const garden = classes.indexOf('garden') + 1;
+  let at = 0;
+  for (const d of new Uint32Array(buf, 8)) if ((at += d) < mask.length) mask[at] = garden;
+}
+// A tree's size by its crown, for a shape WIDE metres from its middle to its edge at scale 1; null for a broad one.
+const WIDE = [0, 1.7, 2.3, 1.0];
+export const shapeScale = (kind, crown) => (kind & 7 ? Math.min(2.7, Math.max(0.45, (crown || 22) / 10 / WIDE[kind & 7])) : null);
+// The City's trees after the others, the first of them `own`. Theirs is no height: they stand on the ground as it is drawn.
+export function withCity(loaded, city, ground) {
+  if (!city) return loaded;
+  const old = loaded.trees.length / 3, n = old + city.n, trees = new Float32Array(3 * n), scales = new Float32Array(n), forms = new Uint8Array(n);
+  trees.set(loaded.trees);
+  for (let i = 0; i < old; i++) scales[i] = loaded.scales ? loaded.scales[i] : scaleOf(i, 0);
+  for (let j = 0; j < city.n; j++) {
+    const i = old + j, x = city.at[2 * j], z = city.at[2 * j + 1];
+    trees[3 * i] = x; trees[3 * i + 1] = ground(x, z); trees[3 * i + 2] = z;
+    scales[i] = shapeScale(city.kind[j], city.crown[j]) ?? scaleOf(i, city.crown[j]);
+    forms[i] = city.kind[j];
+  }
+  return { ...loaded, trees, scales, forms, own: old };
+}
+
 // Each tree's display scale from the crown the city's picture shows (pipeline/s25_trees.py: its radius in 10 cm, 0 where
 // none is seen), a tree of 1 being 9.5 m high; null where the file does not fit these trees.
 export const TALL = 9.5;
@@ -124,12 +162,12 @@ export function srgbLut(THREE, classes, palette, shade = 1) {
   return lut;
 }
 
-export async function makeVeg({ THREE, renderer = null, base, scene, uniforms, on = true, config = null, surfaceAt = null, small = false, compiled = async () => {}, moved = null, crowns = null, single = null }) {
-  const [all, seen, lone] = await Promise.all([loadVegetationData(base, config, surfaceAt), crowns, single]);
-  const loaded = offTheRoad({ ...all, scales: crownScales(seen, all.trees.length / 3) ?? all.scales }, moved);
-  const { meta, trees, scales: packedScales, mask } = loaded;
-  const nTrees = trees.length / 3;
+export async function makeVeg({ THREE, renderer = null, base, scene, uniforms, on = true, config = null, surfaceAt = null, small = false, compiled = async () => {}, moved = null, crowns = null, single = null, city = null, clear = null }) {
+  const [all, seen, lone, own, open] = await Promise.all([loadVegetationData(base, config, surfaceAt), crowns, single, city, clear]);
+  const loaded = withCity(offTheRoad({ ...all, scales: crownScales(seen, all.trees.length / 3) ?? all.scales }, own ? [...(moved ?? []), ...own.same.map(i => [i, null])] : moved), own, surfaceAt);
+  const { meta, mask } = loaded;
   const m = meta.green.mask;
+  if (open) clearWoods(mask, meta.green.classes, open);
   const classes = meta.green.classes;
 
   const group = new THREE.Group();
@@ -245,9 +283,9 @@ export async function makeVeg({ THREE, renderer = null, base, scene, uniforms, o
           bool sunView = projectionMatrix[3][3] > 0.5;
           vSunView = sunView ? 1.0 : 0.0;
           float steep = asin(clamp(viewMatrix[1][2], 0.0, 1.0)) / 0.7854;
-          vShot = vec4(floor(iPhase * ${KINDS}.0), min(floor(steep), ${VIEWS - 2}.0), 0.0, fract(iPhase * 37.0));
+          vShot = vec4(iPhase < 1.0 ? floor(iPhase * ${BROAD}.0) : ${BROAD - 1}.0 + floor(iPhase), min(floor(steep), ${VIEWS - 2}.0), 0.0, fract(iPhase * 37.0));
           vShot.z = steep - vShot.y;
-          if (iPhase > 0.5) vUv.x = 1.0 - vUv.x;
+          if (fract(iPhase) > 0.5) vUv.x = 1.0 - vUv.x;
           if (uClipOn > 0.5) {
             vec4 p = orthoAt(iOffset.xz, vec2(3.0, 0.0), vec2(0.0, 3.0));
             float lum = dot(p.rgb, vec3(0.3, 0.59, 0.11));
@@ -290,6 +328,7 @@ export async function makeVeg({ THREE, renderer = null, base, scene, uniforms, o
       ${SHADOWMAP_GLSL}
       ${REAL_GLSL}
       ${LEAF_GLSL}
+      ${EVER_GLSL}
       void main() {
         vec3 c;
         float cover = 1.0;
@@ -313,7 +352,9 @@ export async function makeVeg({ THREE, renderer = null, base, scene, uniforms, o
           vec3 n = normalize(vN);
           vec3 bark = mix(vec3(0.150, 0.125, 0.100), vec3(0.215, 0.195, 0.165), vShot.w) * (0.35 + 1.1 * t.r)
             * mix(0.80, 0.45, far);      // a bare crown afar is as much its own twigs' shade as their sunlit bark: a dark haze, no pale star
-          vec3 leaf = mix(leafOf(vShot.w, uGreen), vCrown.rgb, vCrown.a * uGreen) * (0.45 + 0.9 * t.r) * vColor;
+          bool needles = everOf(vShot.x);
+          float green = needles ? 1.0 : uGreen;
+          vec3 leaf = mix(leafOf(needles ? 0.25 * vShot.w : vShot.w, green), vCrown.rgb, vCrown.a * green) * (0.45 + 0.9 * t.r) * vColor;
           vec3 wood = mix(bark, leaf, t.g);
           wood = mix(wood, vec3(0.80, 0.84, 0.90), uSnow * smoothstep(0.45, 0.75, t.r) * 0.75);
           vec3 lit = wood * (realLight(n, mapShadow(vWorld + uSun * 3.0, n).x, 0.45 + 0.55 * t.b) + uSunE * 0.10 * t.g);
@@ -331,41 +372,67 @@ export async function makeVeg({ THREE, renderer = null, base, scene, uniforms, o
     blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor });
   const treeMat = treeMaterial(treeShader.uniforms);
   const plane = new THREE.PlaneGeometry(1, 1);
-  const offsets = new Float32Array(nTrees * 3);
-  const scales = new Float32Array(nTrees);
-  const colors = new Float32Array(nTrees * 3);
-  const phases = new Float32Array(nTrees);   // #33: each tree's own phase for the wind, so a row does not lean as one card
-  // Block by block, so that only the blocks on the screen are drawn.
-  const blockOf = i => Math.floor((trees[i * 3] + 65536) / BLOCK) * 4096 + Math.floor((trees[i * 3 + 2] + 65536) / BLOCK);
-  const order = Uint32Array.from({ length: nTrees }, (_, i) => i), blocks = Float64Array.from(order, blockOf);
-  order.sort((a, b) => blocks[a] - blocks[b] || a - b);
-  for (let j = 0; j < nTrees; j++) {
-    const i = order[j];
-    offsets.set(trees.subarray(i * 3, i * 3 + 3), j * 3);
-    scales[j] = packedScales ? packedScales[i] : scaleOf(i, 0);
-    const h = 0.86 + ((i * 13) % 17) * 0.0125;          // ... and the same per-tree hue
-    colors[j * 3] = h; colors[j * 3 + 1] = h * 1.04; colors[j * 3 + 2] = h * 0.92;
-    phases[j] = ((i * 2654435761) % 1000) / 1000;
+  let offsets = new Float32Array(0), scales = new Float32Array(0), colors = new Float32Array(0);
+  let phases = new Float32Array(0);          // #33: each tree's own phase for the wind, so a row does not lean as one card
+  const drawn = [], mapped = [];             // the blocks of trees, and the places of what stands on the City's word alone: seat() puts those on the ground
+  const longer = (was, n) => { const now = new Float32Array(was.length + n); now.set(was); return now; };
+  // Block by block, so that only the blocks on the screen are drawn. at: x, y, z a tree; those from `own` on are the City's.
+  function plant({ trees: at, scales: sizes, forms, own = Infinity }) {
+    const n = at.length / 3, first = offsets.length / 3;
+    offsets = longer(offsets, 3 * n); scales = longer(scales, n); colors = longer(colors, 3 * n); phases = longer(phases, n);
+    for (const { geometry: geo } of drawn) for (const [name, all, size] of [['iOffset', offsets, 3], ['iScale', scales, 1], ['iColor', colors, 3], ['iPhase', phases, 1]]) geo.attributes[name].array = all.subarray(geo.userData.from * size, (geo.userData.from + geo.instanceCount) * size);
+    const blockOf = i => Math.floor((at[i * 3] + 65536) / BLOCK) * 4096 + Math.floor((at[i * 3 + 2] + 65536) / BLOCK);
+    const order = Uint32Array.from({ length: n }, (_, i) => i), blocks = Float64Array.from(order, blockOf);
+    order.sort((a, b) => blocks[a] - blocks[b] || a - b);
+    for (let k = 0; k < n; k++) {
+      const i = order[k], j = first + k;
+      offsets.set(at.subarray(i * 3, i * 3 + 3), j * 3);
+      scales[j] = sizes ? sizes[i] : scaleOf(i, 0);
+      const h = 0.86 + ((i * 13) % 17) * 0.0125;          // ... and the same per-tree hue
+      colors[j * 3] = h; colors[j * 3 + 1] = h * 1.04; colors[j * 3 + 2] = h * 0.92;
+      const form = forms?.[i] ?? 0;
+      phases[j] = ((i * 2654435761) % 1000) / 1000 + (form & 7);
+      if (form & 8) { colors[j * 3] = 1.25 * h; colors[j * 3 + 1] = 0.38 * h; colors[j * 3 + 2] = 0.90 * h; }        // dark red leaves
+      else if ((form & 7) === 1 || (form & 7) === 2) for (let k = 0; k < 3; k++) colors[j * 3 + k] *= 0.8;             // needles
+      if (i >= own) mapped[j] = true;
+    }
+    const fresh = [];
+    for (let a = 0; a < n;) {
+      let b = a;
+      const box = new THREE.Box3(), p = new THREE.Vector3(), from = first + a;
+      for (; b < n && blocks[order[b]] === blocks[order[a]]; b++) box.expandByPoint(p.fromArray(offsets, (first + b) * 3));
+      const geo = new THREE.InstancedBufferGeometry();
+      geo.index = plane.index;
+      geo.setAttribute('position', plane.getAttribute('position'));
+      geo.setAttribute('uv', plane.getAttribute('uv'));
+      for (const [name, all, size] of [['iOffset', offsets, 3], ['iScale', scales, 1], ['iColor', colors, 3], ['iPhase', phases, 1]]) geo.setAttribute(name, new THREE.InstancedBufferAttribute(all.subarray(from * size, (first + b) * size), size));
+      geo.instanceCount = b - a;
+      geo.boundingSphere = box.expandByScalar(24).getBoundingSphere(new THREE.Sphere());
+      geo.userData.from = from;
+      const quads = new THREE.Mesh(geo, treeMat);
+      quads.name = 'trees';
+      quads.layers.enable(STILL_LAYER);     // it casts a shadow (web/real.js)
+      fresh.push(quads);
+      a = b;
+    }
+    drawn.push(...fresh);
+    if (fresh.length) group.add(...fresh);
   }
-  const drawn = [];
-  for (let a = 0; a < nTrees;) {
-    let b = a;
-    const box = new THREE.Box3(), p = new THREE.Vector3();
-    for (; b < nTrees && blocks[order[b]] === blocks[order[a]]; b++) box.expandByPoint(p.fromArray(offsets, b * 3));
-    const geo = new THREE.InstancedBufferGeometry();
-    geo.index = plane.index;
-    geo.setAttribute('position', plane.getAttribute('position'));
-    geo.setAttribute('uv', plane.getAttribute('uv'));
-    for (const [name, all, size] of [['iOffset', offsets, 3], ['iScale', scales, 1], ['iColor', colors, 3], ['iPhase', phases, 1]]) geo.setAttribute(name, new THREE.InstancedBufferAttribute(all.subarray(a * size, b * size), size));
-    geo.instanceCount = b - a;
-    geo.boundingSphere = box.expandByScalar(24).getBoundingSphere(new THREE.Sphere());
-    const quads = new THREE.Mesh(geo, treeMat);
-    quads.name = 'trees';
-    quads.layers.enable(STILL_LAYER);     // it casts a shadow (web/real.js)
-    group.add(quads);
-    drawn.push(quads);
-    a = b;
-  }
+  plant(loaded);
+  // The City's trees stand on the ground as it is now: it rises once at the start, and the visitor can pull it higher.
+  const seat = () => {
+    if (!mapped.length || !surfaceAt) return;
+    for (const { geometry: geo } of drawn) {
+      const box = new THREE.Box3(), p = new THREE.Vector3();
+      for (let j = geo.userData.from, k = 0; k < geo.instanceCount; j++, k++) {
+        if (mapped[j]) offsets[j * 3 + 1] = surfaceAt(offsets[j * 3], offsets[j * 3 + 2]);
+        box.expandByPoint(p.fromArray(offsets, j * 3));
+      }
+      geo.attributes.iOffset.needsUpdate = true;
+      geo.boundingSphere = box.expandByScalar(24).getBoundingSphere(new THREE.Sphere());
+    }
+    nearAt = null;
+  };
   // The woods and parks between the mapped trees, in the real look.
   const canopy = surfaceAt ? makeCanopy({ THREE, mask, m, classes, mapped: offsets, surfaceAt, scaleOf, crown: lone ? parseCrowns(lone, m) : undefined, cap: small ? 6000 : 16000,
     material: treeMaterial({ ...treeMat.uniforms, uNearAt: treeMat.uniforms.uNearAt }) }) : null;
@@ -379,12 +446,16 @@ export async function makeVeg({ THREE, renderer = null, base, scene, uniforms, o
     grown = makeTrees({ THREE, renderer, uniforms, cap: small ? 26 : 90 });
     treeMat.uniforms.uShot.value = grown.texture;
     group.add(grown.mesh);
-    for (let i = 0; i < nTrees; i++) {
+    sorted(0);
+    dressTrees();
+  }
+  // Which trees stand in which cell, from tree `i` on.
+  function sorted(i) {
+    for (; i < offsets.length / 3; i++) {
       const key = Math.floor(offsets[i * 3] / CELL) * 65536 + Math.floor(offsets[i * 3 + 2] / CELL);
       const list = cells.get(key);
       if (list) list.push(i); else cells.set(key, [i]);
     }
-    dressTrees();
   }
   // Leaves by the month: none but a few brown ones in winter, half of them in spring, all in summer.
   function dressTrees() {
@@ -433,9 +504,10 @@ export async function makeVeg({ THREE, renderer = null, base, scene, uniforms, o
   };
 
   await compiled(group);
+  seat();                                // the ground may have risen meanwhile
   scene.add(group);
   return {
-    group, trees: nTrees, triangles: nTrees * 2, maskCells: m.w * m.h, classes, mask, m,
+    group, get trees() { return offsets.length / 3; }, get triangles() { return offsets.length / 3 * 2; }, maskCells: m.w * m.h, classes, mask, m,
     setOn(v) {
       show = !!v;
       group.visible = show;
@@ -485,12 +557,13 @@ export async function makeVeg({ THREE, renderer = null, base, scene, uniforms, o
       }
       // The canopy's are numbered on from the mapped ones; it lies nearest first from where it was planted.
       const many = offsets.length / 3, tree = i => (i < many ? [offsets[i * 3], offsets[i * 3 + 1], offsets[i * 3 + 2], scales[i], phases[i]] : canopy.tree(i - many));
+      const hueOf = (i, kind, f) => { const h = (f * 37) % 1; return i < many && colors[i * 3 + 1] < 0.6 ? 1 + h : kind === BROAD || kind === BROAD + 1 ? 0.25 * h : h; };
       for (let k = 0; k < (canopy?.count ?? 0); k++) { const [x, , z] = canopy.tree(k), d = Math.hypot(x - from.x, z - from.z); if (d < NEAR) found.push([d, many + k]); }
       found.sort((p, q) => p[0] - q[0]);
       const cap = small ? 26 : 90;
       // All the trees inside one circle are grown and all outside it are pictures: the circle ends where the places do.
       u.set(from.x, from.z, 0, found.length > cap ? found[cap][0] - 0.01 : NEAR);
-      grown.place(found.slice(0, cap).map(([, i]) => { const [x, y, z, s, f] = tree(i); return [x, y, z, s, Math.floor(f * KINDS), f * 97, f, (f * 37) % 1]; }));
+      grown.place(found.slice(0, cap).map(([, i]) => { const [x, y, z, s, f] = tree(i); const kind = kindOf(f); return [x, y, z, s, kind, f * 97, f, hueOf(i, kind, f)]; }));
     },
     // the animation a render loop can call: the crowns lean in the wind
     step(dt) {
@@ -499,7 +572,17 @@ export async function makeVeg({ THREE, renderer = null, base, scene, uniforms, o
     },
     gardens(from) { canopy?.gardens(from); },
     bare(on) { canopy?.bare(on); },
-    replant() { canopy?.again(); },
+    // The rest of the City's trees, once the map stands open (parseCityTrees): they take their places beside the first.
+    more(far) {
+      if (!surfaceAt) return;
+      const i = offsets.length / 3;
+      plant({ ...withCity({ trees: new Float32Array(0) }, far, surfaceAt) });
+      canopy?.taken(offsets.subarray(3 * i));
+      if (grown) sorted(i);
+      nearAt = null;
+    },
+    beyond(crowns) { canopy?.beyond(parseCrowns(crowns, m)); },
+    replant() { seat(); canopy?.again(); },
     // A cell of the mask is 16 m wide: a flower bed on a paved square paints a lawn over it. paved(x, z) says where not.
     pave(paved, { x, z, r }) {
       const cells_ = v => Math.round(v / m.cell);

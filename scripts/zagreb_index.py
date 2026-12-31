@@ -61,6 +61,7 @@ SRC = {
     12: ("zg_facade", "City facade-renewal dating", "record", "LicenseRef-Permission", "Grad Zagreb, used with permission (email 21.10.2026)", "https://data.zagreb.hr/"),
     13: ("zg_area", "City heritage layer, dated ensemble", "area", "LicenseRef-Permission", "Grad Zagreb, used with permission (email 21.10.2026)", "https://data.zagreb.hr/"),
     14: ("zg_tipo", "City Tipologija working classes", "area", "LicenseRef-Permission", "radni materijal Grad Zagreb (not verified)", "https://data.zagreb.hr/"),
+    15: ("zg_topo", "City maps of 2012 and 2018 against the model of 2022", "record", "NOASSERTION", "Grad Zagreb, public WMS TopoOsnovna, TopoOsnovna2018 (no licence named)", "https://geoportal.zagreb.hr/"),
 }
 FLAG = {0: "exact", 1: "range", 2: "long", 3: "area", 4: "estimate", 6: "period", 7: "unknown"}
 PRECISION_TO_FLAG = {"exact": 0, "range": 1, "long": 2, "area": 3, "period": 6}

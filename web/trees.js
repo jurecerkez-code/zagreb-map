@@ -5,9 +5,15 @@
 // half way up and from above, so the two never disagree and the season is the same in both.
 import { SHADOWMAP_GLSL, REAL_GLSL } from './real.js';
 
-export const KINDS = 4, VIEWS = 3, TALL = 8.6;       // metres of a tree of scale 1 (web/veg.js)
+// Four broad ones, a spruce, a pine and one that grows like a column (pipeline/s38_green.py has every tree's species). A
+// tree's phase tells which: 0 to 1 a broad one, 1 to 2 the spruce, and so on.
+export const BROAD = 4, KINDS = 7, VIEWS = 3, TALL = 8.6;       // metres of a tree of scale 1 (web/veg.js)
+export const kindOf = phase => (phase < 1 ? Math.floor(phase * BROAD) : Math.min(KINDS - 1, BROAD - 1 + Math.floor(phase)));
+// The spruce's needles and the pine's stay out all year.
+export const EVER_GLSL = `bool everOf(float kind) { return kind > ${BROAD - 0.5} && kind < ${BROAD + 1.5}; }`;
 // A leaf's colour, from autumn (green 0) to summer (1). The greens are the crowns of the City's orthophoto.
 export const LEAF_GLSL = /* glsl */`vec3 leafOf(float hue, float green) {
+    if (hue > 1.0) return mix(vec3(0.050, 0.023, 0.025), vec3(0.084, 0.034, 0.033), hue - 1.0);              // dark red all summer
     return mix(mix(vec3(0.200, 0.110, 0.038), vec3(0.260, 0.165, 0.055), hue), mix(vec3(0.034, 0.055, 0.023), vec3(0.086, 0.108, 0.043), hue * hue), green);
   }`;
 const W = 1024;
@@ -65,6 +71,39 @@ export function growTree(seed) {
   return { segs: segs.map(fit), leaves: leaves.map(fit) };
 }
 
+// The others, [segs, leaves] as growTree gives them: a trunk to the top, and round it whorls of drooping boughs that end in
+// a cone (0), limbs above a bare trunk under a dark, broken dome (1), or many steep limbs close to it (2).
+export function growOther(which, seed = 5) {
+  const r = stream(seed * 7919 + 31 * which + 5), segs = [], leaves = [], T = TALL;
+  const trunk = (top, thick) => { const n = 8; for (let i = 0; i < n; i++) { const a = i / n, b = (i + 1) / n; segs.push([0.05 * Math.sin(3 * a), top * a - (i ? 0 : 0.15), 0.05 * Math.sin(5 * a), thick * (1 - 0.86 * a), 0.05 * Math.sin(3 * b), top * b, 0.05 * Math.sin(5 * b), thick * (1 - 0.86 * b)]); } };
+  // A bough from the trunk at height y, `len` long out at the angle t, climbing `up` a metre and bending by `bend`.
+  const bough = (y, t, len, up, bend, thick, step, size, wide) => {
+    const n = 3, c = Math.cos(t), s = Math.sin(t), P = q => [c * len * q, y + len * (up * q + bend * q * q), s * len * q];
+    for (let i = 0; i < n; i++) segs.push([...P(i / n), thick * (1 - 0.8 * i / n), ...P((i + 1) / n), thick * (1 - 0.8 * (i + 1) / n)]);
+    for (let d = 0.12 * len + 0.08; d < len; d += step) {
+      const q = d / len, p = P(q), w = wide * (1 - 0.75 * q) * len;
+      for (const e of [-1, 0, 1]) { const o = e * w * (0.6 + 0.5 * r()); leaves.push([p[0] - s * o, p[1] - 0.10 * Math.abs(e) * len * wide + 0.05 * (r() - 0.5), p[2] + c * o, size * (0.8 + 0.4 * r())]); }
+    }
+    leaves.push([...P(1), size * 0.8]);
+  };
+  if (which === 0) {
+    trunk(T, 0.12);
+    for (let y = 0.55, k = 0; y < T - 0.12; y += 0.30 + 0.12 * (1 - y / T), k++) { const len = 0.12 + 1.62 * (1 - y / T) ** 0.86, many = y > T * 0.8 ? 5 : 8; for (let j = 0; j < many; j++) bough(y + 0.1 * r(), (j + 0.5 * (k % 2) + 0.3 * r()) / many * 6.2832, len * (0.74 + 0.42 * r()), -0.10 - 0.18 * (1 - y / T), 0.12, 0.022, 0.30, 0.09 + 0.20 * (1 - y / T) ** 0.6, 0.26); }
+    for (const q of [0.955, 0.975, 0.99, 1.005]) leaves.push([0, T * q, 0, 0.09]);
+  } else if (which === 1) {
+    trunk(T * 0.94, 0.16);
+    for (let k = 0; k < 44; k++) { const q = (k + r()) / 44, y = T * (0.36 + 0.56 * q), len = 0.6 + 1.75 * Math.sin(Math.PI * Math.min(1, 0.30 + 0.72 * q)) * (0.7 + 0.45 * r()); bough(y, k * 2.4 + 0.6 * r(), len, 0.05 + 0.35 * q, 0.16, 0.045, 0.30, 0.36, 0.30); }
+    leaves.push([0, T * 0.97, 0, 0.36]);
+  } else {
+    trunk(T * 0.96, 0.15);
+    for (let k = 0; k < 92; k++) { const q = (k + r()) / 92, y = T * (0.10 + 0.80 * q); bough(y, k * 2.4 + 0.5 * r(), 0.30 + 0.62 * Math.sin(Math.PI * (0.16 + 0.80 * q)) * (0.8 + 0.35 * r()), 1.7, 0.4, 0.028, 0.20, 0.24, 0.24); }
+    leaves.push([0, T * 0.985, 0, 0.22]);
+  }
+  let top = 0; for (const s of leaves) top = Math.max(top, s[1] + s[3] * 0.6);
+  const k = T / top, fit = s => s.map(v => v * k);
+  return { segs: segs.map(fit), leaves: leaves.map(fit) };
+}
+
 const COMMON = /* glsl */`
   precision highp float;
   precision highp int;
@@ -72,6 +111,12 @@ const COMMON = /* glsl */`
   uniform ivec4 uKinds[${KINDS}];         // first row's segment, how many, first leaf, how many
   uniform float uLeaf;                    // the share of the leaves that is out: a few single ones, or whole sprays of them
   float tHash(float v) { return fract(sin(v * 12.9898) * 43758.5453); }
+  ${EVER_GLSL}
+  // How far out in its crown a place is, 0 the middle.
+  float outOf(int kind, vec3 p) {
+    if (kind < ${BROAD}) return clamp(length((p - vec3(0.0, 5.4, 0.0)) / vec3(3.6, 3.2, 3.6)), 0.0, 1.0);
+    return clamp(length(p.xz) / (kind == ${BROAD} ? 0.15 + 0.215 * (8.6 - p.y) : kind == ${BROAD + 1} ? 2.2 : 1.05), 0.12, 1.0);
+  }
   // Piece i of a tree of a kind, as a strip facing the eye (both in the tree's own space): where its corner is, the way
   // across, and what it is.
   void piece(int kind, int i, int corner, vec3 eye, bool flatView, vec3 look, out vec3 p, out vec3 across, out vec3 facing, out vec2 uv, out float leaf) {
@@ -89,15 +134,17 @@ const COMMON = /* glsl */`
       facing = normalize(cross(across, along));
     } else if (i < k.y + k.w) {
       int n = i - k.y, at = k.z + n;
-      if (tHash(float(at)) > uLeaf) return;
+      bool needles = everOf(float(kind));
+      float out_ = needles ? 1.0 : uLeaf;
+      if (tHash(float(at)) > out_) return;
       vec4 a = texelFetch(uWood, ivec2(at % ${W}, at / ${W}), 0);
       facing = flatView ? -look : normalize(eye - a.xyz);
       float t = tHash(float(at) + 0.5) * 6.2832;
       vec3 u = normalize(cross(abs(facing.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), facing)), v = cross(facing, u);
       across = u * cos(t) + v * sin(t);
       vec3 on = v * cos(t) - u * sin(t);
-      p = a.xyz + (across * c.x * 0.62 + on * (c.y * 2.0 - 1.0)) * a.w * mix(0.30, 1.25, smoothstep(0.1, 0.5, uLeaf));
-      leaf = 1.0; uv = vec2(c.x, c.y * 2.0 - 1.0);
+      p = a.xyz + (across * c.x * 0.62 + on * (c.y * 2.0 - 1.0)) * a.w * mix(0.30, 1.25, smoothstep(0.1, 0.5, out_));
+      leaf = needles ? 2.0 : 1.0; uv = vec2(c.x, c.y * 2.0 - 1.0);
     }
   }
 `;
@@ -108,7 +155,7 @@ const NEAR_VERT = /* glsl */`
   uniform float uTime, uWind;
   out vec3 vWorld, vAcross, vFacing, vBall;
   out vec2 vUv;
-  flat out vec3 vHow;     // leaf, hue, how deep in the crown
+  flat out vec3 vHow;     // leaf (2 needles), hue, how deep in the crown
   void main() {
     float s = aAt.w, c = cos(aHow.y), q = sin(aHow.y);
     mat3 turn = mat3(c, 0.0, q, 0.0, 1.0, 0.0, -q, 0.0, c);
@@ -118,7 +165,7 @@ const NEAR_VERT = /* glsl */`
     float high = max(0.0, p.y - 2.0) / 6.6, w = uTime * 1.3 + aHow.z * 6.2832;
     p.xz += uWind * high * high * vec2(sin(w) + 0.4 * sin(w * 2.7 + p.x), 0.6 * cos(w * 0.8 + p.z)) * 0.16;
     vBall = turn * normalize(p - vec3(0.0, 5.2, 0.0)) ;
-    vHow = vec3(leaf, aHow.w, clamp(length((p - vec3(0.0, 5.4, 0.0)) / vec3(3.6, 3.2, 3.6)), 0.0, 1.0));
+    vHow = vec3(leaf, aHow.w, outOf(int(aHow.x + 0.5), p));
     vAcross = turn * across; vFacing = turn * facing;
     vWorld = aAt.xyz + turn * p * s;
     gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0);
@@ -126,8 +173,9 @@ const NEAR_VERT = /* glsl */`
 `;
 // A spray of leaves on its strip: nine pointed leaves, or the one leaf that stayed.
 const SPRAY = /* glsl */`
-  bool noLeaf(vec2 q, float seed) {
+  bool noLeaf(vec2 q, float seed, bool needles) {
     if (dot(q, q) > 1.0) return true;
+    if (needles) return fract(q.x * 3.5 + abs(q.y) * 2.0 + seed) > 0.62 - 0.25 * abs(q.x) || fract(sin(dot(floor(q * 5.0), vec2(12.99, 78.23)) + seed) * 43758.5) < 0.12;
     if (uLeaf < 0.3) return abs(q.x) > 0.55 * (1.0 - q.y * q.y);
     vec2 g = q * 1.7 + 0.5 * seed, c = floor(g), f = fract(g) - 0.5;
     float a = fract(sin(dot(c, vec2(12.99, 78.23)) + seed * 40.0) * 43758.5) * 6.2832;
@@ -159,9 +207,9 @@ const NEAR_FRAG = /* glsl */`
   out vec4 pc_fragColor;
   #define gl_FragColor pc_fragColor
   void main() {
-    if (vHow.x > 0.5 && noLeaf(vUv, vHow.y + vHow.z)) discard;
+    if (vHow.x > 0.5 && noLeaf(vUv, vHow.y + vHow.z, vHow.x > 1.5)) discard;
     vec3 n = vHow.x > 0.5 ? normalize(vBall + normalize(vFacing) * 0.4) : normalize(vAcross * vUv.x + vFacing * sqrt(max(0.05, 1.0 - vUv.x * vUv.x)));
-    vec3 c = vHow.x > 0.5 ? leafOf(vHow.y, uGreen) * (0.75 + 0.35 * vHow.z) : barkOf(vHow.y, 0.5 + 0.5 * n.y);
+    vec3 c = vHow.x > 0.5 ? leafOf(vHow.y, vHow.x > 1.5 ? 1.0 : uGreen) * (0.75 + 0.35 * vHow.z) : barkOf(vHow.y, 0.5 + 0.5 * n.y);
     float close = vHow.x < 0.5 ? 1.0 - smoothstep(25.0, 70.0, distance(vWorld, cameraPosition)) : 0.0;
     if (close > 0.0) {
       // Bark, near enough to see it: a plane tree sheds it in pale patches, the others' is cracked along the trunk.
@@ -198,7 +246,7 @@ const SHOT_VERT = /* glsl */`
     piece(kind, gl_VertexID / 6, gl_VertexID % 6, vec3(0.0), true, look, p, across, facing, vUv, leaf);
     vec3 q = p - vec3(0.0, 4.3, 0.0);
     vN = vec3(across.y, facing.y, 0.0);
-    vHow = vec3(leaf, tHash(float(gl_VertexID / 6)), clamp(length((p - vec3(0.0, 5.4, 0.0)) / vec3(3.6, 3.2, 3.6)), 0.0, 1.0));
+    vHow = vec3(leaf, tHash(float(gl_VertexID / 6)), outOf(kind, p));
     vec2 at = clamp(vec2(q.x, dot(q, up)) / 4.75, -0.995, 0.995);
     gl_Position = vec4((vec2(kind, view) + at * 0.5 + 0.5) / vec2(${KINDS}.0, ${VIEWS}.0) * 2.0 - 1.0, 0.5 + dot(q, look) / 40.0, 1.0);
   }
@@ -212,14 +260,14 @@ const SHOT_FRAG = /* glsl */`
   in vec3 vN;
   out vec4 o;
   void main() {
-    if (vHow.x > 0.5 && noLeaf(vUv, vHow.y + vHow.z)) discard;
+    if (vHow.x > 0.5 && noLeaf(vUv, vHow.y + vHow.z, vHow.x > 1.5)) discard;
     float up = vN.x * vUv.x + vN.y * sqrt(max(0.05, 1.0 - vUv.x * vUv.x));
-    o = vec4(0.5 + 0.3 * up + 0.2 * (vHow.y - 0.5), vHow.x, vHow.z, 1.0);
+    o = vec4(0.5 + 0.3 * up + 0.2 * (vHow.y - 0.5), min(vHow.x, 1.0), vHow.z, 1.0);
   }
 `;
 
 export function makeTrees({ THREE, renderer, uniforms, cap = 90 }) {
-  const trees = Array.from({ length: KINDS }, (_, i) => growTree(i + 3));
+  const trees = Array.from({ length: KINDS }, (_, i) => (i < BROAD ? growTree(i + 3) : growOther(i - BROAD)));
   const woods = trees.reduce((n, t) => n + t.segs.length * 2, 0), total = woods + trees.reduce((n, t) => n + t.leaves.length, 0);
   const data = new Float32Array(W * Math.ceil(total / W) * 4), kinds = [];
   let at = 0, leafAt = woods;

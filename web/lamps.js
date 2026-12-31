@@ -54,6 +54,14 @@ export const HEAD = [8.7, 4.4, 3.5, 4.35, 11.9, 2.7];       // metres: how high 
 // photograph of 2022, their height (12.3 m) from their shadows in it. Every other one carries globes, those between a flag.
 export const MASTS = [[-34.3, 5.4], [-9.8, 11.0], [14.6, 16.3], [39.0, 21.9], [63.2, 27.5], [-42.0, -21.1], [-26.5, -26.3], [-1.5, -20.6], [21.9, -15.2], [46.4, -9.7], [70.3, -4.0]];
 export const FLAGS = [[-22.1, 8.3], [2.2, 13.5], [26.5, 19.2], [50.9, 24.7], [-15.2, -24.2], [33.7, -13.0], [57.9, -7.2]];
+// Flags elsewhere: on a staff that leans out of a front, or on a pole. x, z of the staff's tip, metres over the ground, the way
+// the hoist runs from there (radians on the map, then how steeply it falls), which one (web/posts.js FLAG), hoist and fly in
+// metres, how stiffly it stands out. Parliament's two hang where its photograph has them; the government's are typical; of
+// the five poles before the President's Office two carried one in the City's photograph, whose shadows show how high they are.
+export const HUNG = [
+  [-252.7, -334.1, 8.3, 0.127, -0.95, 'flown', 1.25, 2.5, 0.0], [-252.6, -328.4, 8.3, -0.35, -0.95, 'union', 1.25, 2.5, 0.0],
+  [-303.1, -344.9, 7.6, 3.28, -0.95, 'flown', 1.1, 2.2, 0.0], [-302.5, -348.9, 7.6, 3.28, -0.95, 'union', 1.1, 2.2, 0.0],
+  [-1515.9, -2711.7, 6.4, 2.6, -Math.PI / 2, 'flown', 1.0, 2.0, 0.85], [-1515.4, -2708.9, 6.4, 2.6, -Math.PI / 2, 'union', 1.0, 2.0, 0.85]];
 // The clock people meet under, at the square's west end: two legs a metre apart and a round head six metres up, as its
 // shadow in the same photograph has it.
 export const CLOCK = { x: -52.2, z: -16.05, high: 6.0 };

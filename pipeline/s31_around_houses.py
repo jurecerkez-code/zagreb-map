@@ -29,8 +29,8 @@ from .s29_sport import colour, local
 
 OUT = Path("web/models/around.bin.gz")
 SQUARE = 2048
-# What web/venues.js and web/stadium.js build themselves: x, z, metres round it.
-BUILT = [(7948, 7998, 175), (-2651, 4627, 110), (4857, 281, 30), (3170, -605, 170)]
+# What web/venues.js, web/stadium.js and web/shores.js build themselves: x, z, metres round it.
+BUILT = [(7948, 7998, 175), (-2651, 4627, 110), (4857, 281, 30), (3170, -605, 170), (-119, 3284, 20), (-2707, -10284, 5), (-2190, -9720, 5)]
 # What a machine took for houses and is not: the white skid pads of the driving ground by the airport.
 NONE = [(7213, 6782, 20), (7102, 6720, 12)]
 LIVED = {"apartments", "residential", "hotel", "office", "school", "kindergarten", "hospital", "university", "dormitory", "house"}

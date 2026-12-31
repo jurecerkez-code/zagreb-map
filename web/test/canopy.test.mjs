@@ -3,8 +3,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from './unpack.mjs';
-import { woodCells, gardenShare, streetCells, parseCrowns, GARDEN } from '../canopy.js';
-import { crownScales, scaleOf, TALL } from '../veg.js';
+import { makeCanopy, woodCells, gardenShare, streetCells, parseCrowns, GARDEN } from '../canopy.js';
+import { clearWoods, crownScales, scaleOf, TALL } from '../veg.js';
+import * as THREE from '../vendor/three.module.js';
 
 const classes = ['grass', 'forest', 'park'];
 const m = { w: 40, h: 40, cell: 16, x0: 0, z0: 0 };
@@ -100,4 +101,39 @@ test('the published crowns: Zrinjevac\'s lawns have some, the paving before the 
   const near = (x, z, r) => all.filter(c => Math.hypot(c.x - x, c.z - z) < r).length;
   assert.equal(near(111.7, 828, 9), 0);                         // King Tomislav has the sky over him
   assert.ok(near(-1500, -1500, 100) > 40);                      // Tuškanac
+});
+test('the towns past the centre: their crowns are asked only where the first file has none, and Sesvete has gardens', () => {
+  const current = JSON.parse(readFileSync(new URL('../data/current.json', import.meta.url)));
+  const mask = JSON.parse(readFileSync(new URL(`../data/${current.version}/veg.json`, import.meta.url))).green.mask;
+  const read = f => { const raw = gunzipSync(readFileSync(new URL(f, import.meta.url))); return parseCrowns(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.length), mask); };
+  const centre = read('../data/canopy.bin.gz'), round = read('../data/outskirts.bin.gz');
+  const cell = (x, z) => Math.round((z - mask.z0) / mask.cell) * mask.w + Math.round((x - mask.x0) / mask.cell);
+  const many = (x0, z0) => { let n = 0; for (let z = z0 - 400; z < z0 + 400; z += 16) for (let x = x0 - 400; x < x0 + 400; x += 16) n += round(cell(x, z)) ? 1 : 0; return n; };
+  assert.ok(many(11000, -1950) > 150, `Sesvete ${many(11000, -1950)}`);
+  for (let v = -4800; v < 4900; v += 97) assert.ok(centre(cell(v, 0)) !== undefined && round(cell(v, 0)) === undefined, `the two overlap at ${v}`);
+});
+test('crowns that come in later fill what the first did not know', () => {
+  const c = makeCanopy({ THREE, mask: field(0), m, classes, mapped: [], material: null, surfaceAt: () => 0, crown: cell => (cell % 40 < 20 ? null : undefined) });
+  c.look(320, 320, 400, true);
+  const before = c.count;
+  c.beyond(cell => (cell % 40 >= 20 ? { x: (cell % 40) * 16, z: Math.floor(cell / 40) * 16, r: 4 } : { x: 0, z: 0, r: 4 }));
+  c.look(320, 320, 400, true);
+  assert.ok(before === 0 && c.count > 100);
+  for (let i = 0; i < c.count; i++) assert.ok(c.tree(i)[0] >= 320, 'where the first file says there is no tree none comes');
+});
+test('a house in the woods stands in its garden: no wood is left in its cell, and the file fits the map', () => {
+  const mask = field(2), buf = new Uint32Array([0x31524c43, 3, 5, 1, 700]).buffer;
+  clearWoods(mask, ['grass', 'forest', 'garden'], buf);
+  assert.deepEqual([5, 6, 706].map(i => mask[i]), [3, 3, 3]);
+  assert.equal(mask.reduce((n, v) => n + (v === 3), 0), 3);
+  assert.throws(() => clearWoods(mask, classes, buf.slice(0, 16)), /clearings/);
+  const current = JSON.parse(readFileSync(new URL('../data/current.json', import.meta.url))), dir = new URL(`../data/${current.version}/`, import.meta.url);
+  const { mask: m_, classes: names } = JSON.parse(readFileSync(new URL('veg.json', dir))).green, all = new Uint8Array(gunzipSync(readFileSync(new URL('veg_mask.bin.gz', dir)))), was = all.slice();
+  const raw = gunzipSync(readFileSync(new URL('../data/clearings.bin.gz', import.meta.url)));
+  clearWoods(all, names, raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.length));
+  const cell = (x, z) => Math.round((z - m_.z0) / m_.cell) * m_.w + Math.round((x - m_.x0) / m_.cell);
+  for (const [x, z] of [[-2425, -9474], [-2440, -9462], [-2400, -9468]]) assert.equal(names[all[cell(x, z)] - 1], 'garden', 'the hotel Tomislavov dom');
+  let n = 0;
+  for (let i = 0; i < all.length; i++) if (all[i] !== was[i]) { n++; assert.ok(['forest', 'wood'].includes(names[was[i] - 1])); }
+  assert.ok(n > 8000 && n < 60000, `${n}`);
 });

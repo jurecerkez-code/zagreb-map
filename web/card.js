@@ -18,7 +18,7 @@ export const band = b => Math.max(b.year - b.yearFrom, b.yearTo - b.year);
 export const decadeOnly = b => b.yflag === YFLAG.RANGE && b.year === b.yearFrom && b.yearTo === b.yearFrom + 9
   && b.yearFrom % 10 === 0;
 const SRC = { [YSRC.RAA]: 'raa', [YSRC.RAA_OLD]: 'raa_old', [YSRC.WIKIDATA]: 'wikidata', [YSRC.OSM]: 'osm', [YSRC.READER]: 'reader', [YSRC.ZBSM]: 'zbsm',
-  [YSRC.KD]: 'kd', [YSRC.ZG_HER]: 'zg_her', [YSRC.ZG_FACADE]: 'zg_facade', [YSRC.ZG_AREA]: 'zg_area', [YSRC.ZG_TIPO]: 'zg_tipo' };
+  [YSRC.KD]: 'kd', [YSRC.ZG_HER]: 'zg_her', [YSRC.ZG_FACADE]: 'zg_facade', [YSRC.ZG_AREA]: 'zg_area', [YSRC.ZG_TIPO]: 'zg_tipo', [YSRC.ZG_TOPO]: 'zg_topo' };
 const EST_FLAGS = [YFLAG.AREA, YFLAG.ESTIMATE, YFLAG.PERIOD];
 export const isEstimate = b => EST_FLAGS.includes(b.yflag);
 
@@ -37,6 +37,7 @@ export function yearLine(b, periodLabel, T) {
   // A private house keeps its own year and its own bounds (owner's call, 2026-11-03): no coarsening to a decade,
   // which hid real years from 1,800 buildings. An estimated or area-dated one says "≈".
   if (decadeOnly(b)) return decade(b.year, T.lang);
+  if (b.ysrc === YSRC.ZG_TOPO) return span(b.yearFrom, b.yearTo);       // two maps tell the years between them, not one of them
   return b.yflag === YFLAG.AREA || b.yflag === YFLAG.ESTIMATE ? `≈ ${b.year}` : String(b.year);
 }
 

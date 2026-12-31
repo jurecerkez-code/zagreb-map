@@ -7,13 +7,15 @@ Source: Ortofoto 2022, the City of Zagreb's public WMS (layer ZG_CDOF2022, EPSG:
 the City's permission (pipeline/sources.yml). What is fetched is kept under data/raw/ortho2022, so a second run asks
 the City's server for nothing.
 
-Three pictures, each wider and coarser than the last:
+Four pictures, each wider and coarser than the last:
   the centre   5 x 4 km at 25 cm, every roof put back over its house and the shadows lifted (pipeline/true_ortho.py)
   the trams    19 x 13 km at 1 m, and at 50 cm where a line runs or a landmark stands, the roofs put back too
+  the towns    Sesvete, Podsused, Markuševac, Lučko and wherever else houses stand, at 1 m, the big ones at 50 cm, as the
+               camera took them (--towns: only these anew)
   the city     all of it at 4 m
 
 Output: web/data/ortho/index.json and <level>/<tx>_<tz>.avif, 512 px each; tile (0, 0) has its north-west corner at the
-map's origin. web/ortho-clipmap.js reads them. Some 96 MB, in git beside the map
+map's origin. web/ortho-clipmap.js reads them. Some 130 MB, in git beside the map
 (git add -f: web/data is ignored); scripts/ortho_on.py names them in data/current.json.
 """
 import argparse
@@ -28,7 +30,7 @@ import numpy as np
 from PIL import Image
 from scipy import ndimage
 
-from . import city, flights, true_ortho as true
+from . import city, dense, flights, true_ortho as true
 
 RAW = Path("data") / "raw" / "ortho2022"
 WEB = Path("web") / "data"
@@ -49,12 +51,26 @@ SHARP = [(x, z) for z, xs in {-6: (-1, 0), -5: (-1,), -4: (-1,), -3: (-1, 0, 5),
 # The cable car to Sljeme and the summit: 1 m over it all, and as sharp as beside the rails where it runs, with the pistes.
 SLJEME = (-4, -11, 2, -6)
 UP = [(x, z) for z, xs in {-7: (-1, 0), -8: (-2, -1), -9: (-3, -2, -1), -10: (-4, -3, -2), -11: (-3,)}.items() for x in xs]
+# Everywhere else that people live: a block with this many houses at 1 m, with this many as sharp as beside the rails.
+LIVED_IN, TOWN = 30, 450
 LEVELS = {"q": (0.25, 50), "h": (0.5, 46), "1": (1, 38), "4": (4, 40), "s": (16, 44)}     # name: metres a pixel, AVIF quality
 
 
 def blocks(area):
     x0, z0, x1, z1 = area
     return [(x, z) for z in range(z0, z1) for x in range(x0, x1)]
+
+
+def towns(version: Path, have: set) -> dict[tuple[int, int], int]:
+    """The blocks beyond `have` where houses stand, and the holes between them: how many pixels a side each is asked for."""
+    a = np.frombuffer(dense.read(version / "attrs.bin.gz"), np.dtype({"names": ["x", "z"], "formats": ["<f4", "<f4"], "offsets": [12, 16], "itemsize": 24}))
+    at, n = np.unique(np.floor(np.c_[a["x"], a["z"]] / 1024).astype(int), axis=0, return_counts=True)
+    out = {(int(x), int(z)): 2048 if k >= TOWN else 1024 for (x, z), k in zip(at, n, strict=True) if k >= LIVED_IN and (x, z) not in have}
+    full = have | set(out)
+    for x, z in {(x + i, z + j) for x, z in out for i in (-1, 0, 1) for j in (-1, 0, 1)} - full:
+        if sum((x + i, z + j) in full for i in (-1, 0, 1) for j in (-1, 0, 1)) >= 6:
+            out[x, z] = 1024
+    return out
 
 
 def source(bx: int, bz: int, metres: int, px: int) -> Path:
@@ -162,7 +178,16 @@ def hills(bx: int, bz: int, metres: int, px: int) -> np.ndarray:
 
 def hill(job) -> list[tuple]:
     bx, bz, _, out = job
-    n = 2048 if (bx, bz) in UP else 1024
+    return camera(bx, bz, 2048 if (bx, bz) in UP else 1024, out)
+
+
+def town(job) -> list[tuple]:
+    bx, bz, n, out = job
+    return camera(bx, bz, n, out)
+
+
+def camera(bx: int, bz: int, n: int, out: Path) -> list[tuple]:
+    """A block as the camera took it, its haze and its flight evened out."""
     a = hills(bx, bz, 1024, n)
     return cut(shrunk(a, n // 1024), "1", bx, bz, out) + (cut(a, "h", bx, bz, out) if n == 2048 else [])
 
@@ -204,8 +229,12 @@ def main(argv=None) -> int:
     ap.add_argument("--only", help="bx,bz: one block of the centre, to look at")
     ap.add_argument("--more", action="store_true", help="the 5 x 4 km of the centre are cut already: all but them")
     ap.add_argument("--hills", action="store_true", help="only what lies on Medvednica anew: the summit, the cable car and the 4 m tiles")
+    ap.add_argument("--towns", action="store_true", help="only the towns and villages round the city anew")
     args = ap.parse_args(argv)
     version = WEB / json.loads((WEB / "current.json").read_text())["version"]
+    lived = {} if args.only else towns(version, set(blocks(TRAMS) + blocks(ROUND) + blocks(SLJEME) + UP))
+    if args.towns:
+        return only_towns(args.out, lived)
     core = [tuple(int(v) for v in args.only.split(","))] if args.only else blocks(CENTRE) + PLACES
     core = [] if args.hills else PLACES if args.more else core
     wide = [] if args.only or args.hills else [b for b in blocks(TRAMS) if b not in blocks(CENTRE) + PLACES]
@@ -217,6 +246,8 @@ def main(argv=None) -> int:
     if not args.only:
         jobs += [(airport, [] if args.hills else [b for b in blocks(AIRPORT) if b not in blocks(TRAMS)], 1024, 2048, 3), (round_, beyond, 1024, 1024, 4)]
         jobs += [(hill, [b for b in blocks(SLJEME) if b not in UP], 1024, 1024, 4), (hill, UP, 1024, 2048, 3)]
+    for b, px in lived.items():
+        source(*b, 1024, px)
     for _, squares, metres, px, _ in jobs:
         for b in squares:
             source(*b, metres, px)
@@ -233,17 +264,41 @@ def main(argv=None) -> int:
             for tiles in ex.map(work, [(*b, version, args.out) for b in squares]):
                 done += tiles
         print(f"{work.__name__}: {len(squares)} blocks, {sum(t[3] for t in done) / 1e6:.1f} MB so far", flush=True)
+    done += in_towns(args.out, lived)
     if not args.only:
         x0, z0, x1, z1 = (v // 2 for v in CITY)
         done += [t for z in range(z0, z1 + 1) for x in range(x0, x1 + 1) for t in far((x, z, version, args.out))]
+    index(args.out, done)
+    return 0
+
+
+def in_towns(out: Path, lived: dict) -> list[tuple]:
+    done = []
+    with ProcessPoolExecutor(3, mp_context=get_context("spawn")) as ex:
+        for tiles in ex.map(town, [(*b, px, out) for b, px in lived.items()]):
+            done += tiles
+    print(f"town: {len(lived)} blocks, {sum(t[3] for t in done) / 1e6:.1f} MB", flush=True)
+    return done
+
+
+def only_towns(out: Path, lived: dict) -> int:
+    """All the rest is as it was."""
+    for b, px in lived.items():
+        source(*b, 1024, px)
+    old = [(v["dir"], x, z, (out / v["dir"] / f"{x}_{z}.avif").stat().st_size)
+           for v in json.loads((out / "index.json").read_text())["levels"] for x, z in v["tiles"]]
+    index(out, old + in_towns(out, lived))
+    return 0
+
+
+def index(out: Path, done: list[tuple]) -> None:
     done = list({t[:3]: t for t in done}.values())
     x0, z0, x1, z1 = (v * 1024 for v in TRAMS)
-    index = {"format": "zagreb-ortho-tiles", "tilePx": TILE, "ext": "avif", "true": [x0, z0, x1, z1],
+    doc = {"format": "zagreb-ortho-tiles", "tilePx": TILE, "ext": "avif", "true": [x0, z0, x1, z1],
              "credit": "Ortofoto 2022, Grad Zagreb", "origin": list(city.ORIGIN), "crs": city.CRS,
              "levels": [{"dir": name, "res": res, "bytes": sum(t[3] for t in done if t[0] == name),
                          "tiles": sorted([t[1], t[2]] for t in done if t[0] == name)} for name, (res, _) in LEVELS.items()]}
-    (args.out / "index.json").write_text(json.dumps(index, separators=(",", ":")))
-    return 0
+    (out / "index.json").write_text(json.dumps(doc, separators=(",", ":")))
 
 
 if __name__ == "__main__":

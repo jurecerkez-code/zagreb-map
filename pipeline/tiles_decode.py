@@ -10,6 +10,7 @@ from . import dense
 
 MAGIC = 0x31484648  # 'HFH1' read as a little-endian u32
 MAGIC2 = 0x32484648  # 'HFH2': v1 plus each building's own roof triangles (issue #32)
+MAGIC3 = 0x33484648  # 'HFH3': v1 plus the wings of the roofs over its parts (s39_roofs)
 HEADER = struct.Struct("<5I2f")  # magic, nB, nP, nR, nV, originX, originZ (28 bytes)
 
 
@@ -18,7 +19,7 @@ def parse(buf: bytes | memoryview, offset: int = 0) -> dict:
     if bytes(buf[offset:offset + 4]) == dense.MAGIC:
         buf, offset = dense.undense(bytes(buf[offset:])), 0
     magic, nB, nP, nR, nV, ox, oz = HEADER.unpack_from(buf, offset)
-    if magic not in (MAGIC, MAGIC2):
+    if magic not in (MAGIC, MAGIC2, MAGIC3):
         raise ValueError(f"bad tile magic {magic:#010x} at offset {offset}")
     o = offset + HEADER.size
 
@@ -44,7 +45,10 @@ def parse(buf: bytes | memoryview, offset: int = 0) -> dict:
     t["vertStart"] = take("<u4", nR + 1)
     t["hole"] = take("u1", nR)
     t["xz"] = take("<i2", 2 * nV).reshape(-1, 2)
-    t["v"] = 2 if magic == MAGIC2 else 1
+    t["v"] = {MAGIC2: 2, MAGIC3: 3}.get(magic, 1)
+    if t["v"] == 3:
+        t["wings"] = take("u1", nP)
+        t["rows"] = take("<i2", 8 * int(t["wings"].sum())).reshape(-1, 8)
     if t["v"] == 2:
         t["roofStart"] = take("<u4", nB + 1)
         base = o

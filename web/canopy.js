@@ -96,8 +96,8 @@ export function makeCanopy({ THREE, mask, m, classes, mapped, material, surfaceA
   const mesh = new THREE.Mesh(g, material);
   mesh.name = 'canopy'; mesh.frustumCulled = false; mesh.visible = false;
   const cellOf = (x, z) => Math.round((z - m.z0) / m.cell) * m.w + Math.round((x - m.x0) / m.cell);
-  const taken = new Set();
-  for (let i = 0; i < mapped.length; i += 3) taken.add(cellOf(mapped[i], mapped[i + 2]));
+  const taken = new Set(), take = at => { for (let i = 0; i < at.length; i += 3) taken.add(cellOf(at[i], at[i + 2])); };
+  take(mapped);
   const tall = classes.map(c => TALL[c] ?? 1);
   // Under a closed roof of leaves the picture shows no single crown: there the cells' own order would show, so they are strewn.
   const dense = classes.map(c => c === 'forest' || c === 'wood'), apart = v => (dense[v] ? 0.5 : 0.8);
@@ -140,6 +140,10 @@ export function makeCanopy({ THREE, mask, m, classes, mapped, material, surfaceA
     },
     // Where nothing grows, whatever the mask or the photograph says: on(x, z), the pitches (web/sport.js).
     bare(on) { bare = on; last = null; },
+    // The crowns of the towns past the centre, once somebody has gone there: at(cell) as parseCrowns gives it.
+    beyond(at) { const near = crown; crown = cell => { const seen = near(cell); return seen === undefined ? at(cell) : seen; }; last = null; },
+    // More trees of the map, x, y, z each: where one stands none is planted.
+    taken(at) { take(at); last = null; },
     // The ground has moved: every tree is put on it anew at the next look.
     again() { last = null; },
     // What the gardens are read from, once it is all in: the photograph's means ({ w, h, rgba, x0, z0, cell }) and the streets.

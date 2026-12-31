@@ -79,7 +79,7 @@ class Packer:
 
 
 def tile(b: bytes) -> bytes:
-    """A tile of the city, v1 or v2 (web/tile.js parse)."""
+    """A tile of the city, v1, v2 or v3 (web/tile.js parse)."""
     p = Packer(b)
     n_b, n_p, n_r, n_v = struct.unpack_from("<4I", b, 4)
     p.raw(28)
@@ -89,6 +89,10 @@ def tile(b: bytes) -> bytes:
         p.even()
     if b[:4] == b"HFH2":
         p.roofs(n_b)
+    if b[:4] == b"HFH3":
+        wings = p.rows(1, 1, n_p, 0)
+        p.even()
+        p.rows(2, 8, int(wings.sum()), 2)
     return p.done()
 
 

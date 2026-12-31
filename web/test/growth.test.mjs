@@ -30,17 +30,21 @@ test('the film guesses only what has no year, and says so', () => {
     if (r.yflag === YFLAG.BOUND) assert.ok(r.year <= 1968 ? y < 1971 : y > 1965, `${i}: ${r.year}, comes in ${y}`);
     if (r.yflag === YFLAG.LONG) assert.ok(y > r.yearFrom - 45 && y < r.yearTo + 5, `${i}: ${r.yearFrom} to ${r.yearTo}, comes in ${y}`);
   }
-  assert.ok(own > 3000 && own < 5000, `${own}`);
+  assert.ok(own > 6000 && own < 8000, `${own}`);
 });
 
 test('the town spreads from the two hills, and by today every house stands', () => {
   const all = comes(g.houses, i => row(i).year), stands = standsBy(all, g.n), n = y => stands(paceTime(y));
   assert.ok(n(1200) < 60, `${n(1200)} in 1200`);
-  assert.ok(n(1850) > 1000 && n(1850) < 3000 && n(1914) < 16000 && n(1945) > 40000 && n(1991) > 230000, [1850, 1914, 1945, 1991].map(n).join());
+  assert.ok(n(1850) > 1000 && n(1850) < 3000 && n(1914) < 16000 && n(1945) > 30000 && n(1991) > 230000, [1850, 1914, 1945, 1991].map(n).join());
   assert.equal(stands(1), g.n);
   const [hill, main, now] = at(-230, -330);
   assert.ok(paceYear(hill / CLOCK) < 1700 && main <= hill && now > hill, 'the Upper Town is town early, and as today much later');
   assert.ok(paceYear(at(-960, 4450)[0] / CLOCK) > 1930, 'Trnsko was fields');
+  // What the satellites saw (pipeline/s41_satellite.py): Dugave was fields in 1976 and stood by 1985, the Zapruđe flats stood before.
+  const by = (x, z, r, y) => { let k = 0, m = 0; for (let i = 0; i < g.n; i++) { const q = row(i); if (Math.abs(q.x - x) < r && Math.abs(q.z - z) < r) { k++; m += comesAt(all[i]) < paceTime(y); } } return m / k; };
+  assert.ok(by(1500, 5830, 250, 1976) < 0.4 && by(1500, 5830, 250, 1991) > 0.8, `${by(1500, 5830, 250, 1976)}, ${by(1500, 5830, 250, 1991)}`);
+  assert.ok(by(1250, 3700, 250, 1976) > 0.6, `${by(1250, 3700, 250, 1976)}`);
   assert.equal(at(-14000, 14000)[0], 255, 'and some land still is');
 });
 

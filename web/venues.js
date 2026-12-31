@@ -7,9 +7,10 @@ import { CLIPMAP_GLSL } from './ortho-clipmap.js';
 import { CENTAR, AVENUE, centarMesh, avenueMesh } from './malls.js';
 import { PAVILION, MSU, pavilionMesh, msuMesh } from './museums.js';
 import { LOTRSCAK, ART, NSK, lotrscakMesh, artMesh, nskMesh } from './sights.js';
+import { VILLA, SABOR, villaMesh, saborMesh } from './government.js';
 import { LOWER, ANGLE, BRESTOVAC, SUMMIT, TOWER, lowerMesh, angleMesh, brestovacMesh, summitMesh, towerMesh } from './sljeme.js';
 
-export const KIND = { CONCRETE: 0, SKIN: 1, GLASS: 2, MEMBRANE: 3, METAL: 4, SKYLIGHT: 5, PAINT: 6, LAMP: 7, ROOF: 8, PANEL: 9, PHOTO: 10, PANE: 11, FOLD: 12, BEACON: 13, INDOOR: 14, GROUND: 15, STONE: 16, WATER: 17, PLASTER: 18, TILES: 19, LIGHTS: 20 };
+export const KIND = { CONCRETE: 0, SKIN: 1, GLASS: 2, MEMBRANE: 3, METAL: 4, SKYLIGHT: 5, PAINT: 6, LAMP: 7, ROOF: 8, PANEL: 9, PHOTO: 10, PANE: 11, FOLD: 12, BEACON: 13, INDOOR: 14, GROUND: 15, STONE: 16, WATER: 17, PLASTER: 18, TILES: 19, LIGHTS: 20, CURTAIN: 21 };
 const FAR = 12000;                                                     // metres: drawn until, and made within
 
 // Geometry in metres from the building's own middle, y over its ground.
@@ -42,7 +43,9 @@ export function mason() {
     for (const [a, b, c, d] of [[[1, -1, -1], [1, 1, -1], [1, 1, 1], [1, -1, 1]], [[-1, -1, 1], [-1, 1, 1], [-1, 1, -1], [-1, -1, -1]], [[-1, 1, -1], [-1, 1, 1], [1, 1, 1], [1, 1, -1]], [[-1, -1, 1], [-1, -1, -1], [1, -1, -1], [1, -1, 1]], [[-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]], [[1, -1, -1], [-1, -1, -1], [-1, 1, -1], [1, 1, -1]]])
       quad(p(...a), p(...b), p(...c), p(...d), kind, [a, b, c, d].map(q => [q[0] * l + q[2] * w, q[1] * h]), tone);
   }
-  return { quad, sheet, box, vertex, tri, out: () => ({ pos: new Float32Array(pos), nor: new Float32Array(nor), tint: new Uint8Array(tint), uv: new Float32Array(uv), idx: new Uint32Array(idx) }) };
+  // Every height since the point numbered from, put through f: what is drawn level, laid on a street that falls.
+  const bend = (from, f) => { for (let i = 3 * from + 1; i < pos.length; i += 3) pos[i] = f(pos[i]); };
+  return { quad, sheet, box, vertex, tri, bend, count: () => pos.length / 3, out: () => ({ pos: new Float32Array(pos), nor: new Float32Array(nor), tint: new Uint8Array(tint), uv: new Float32Array(uv), idx: new Uint32Array(idx) }) };
 }
 
 // ---------- Arena Zagreb ----------
@@ -198,7 +201,7 @@ export function ringMesh() {
 
 export const VENUES = [{ name: 'arena', at: ARENA, since: 2008, build: () => arenaMesh() }, { name: 'terminal', at: TERMINAL, since: 2017, build: terminalMesh }, { name: 'biocentar', at: RING, since: 2015, build: ringMesh },
   { name: 'centar', at: CENTAR, since: 2010, build: () => centarMesh(mason(), KIND) }, { name: 'avenue', at: AVENUE, since: 2007, build: () => avenueMesh(mason(), KIND) },
-  ...[['lotrscak', LOTRSCAK, 0, lotrscakMesh], ['art', ART, 1898, artMesh], ['nsk', NSK, 1995, nskMesh], ['pavilion', PAVILION, 1938, pavilionMesh], ['msu', MSU, 2009, msuMesh], ['zicara-lower', LOWER, 2022, lowerMesh], ['zicara-angle', ANGLE, 2022, angleMesh], ['zicara-brestovac', BRESTOVAC, 2022, brestovacMesh], ['zicara-summit', SUMMIT, 2022, summitMesh], ['tv-tower', TOWER, 1976, towerMesh]]
+  ...[['villa', VILLA, 1964, villaMesh], ['sabor', SABOR, 1911, saborMesh], ['lotrscak', LOTRSCAK, 0, lotrscakMesh], ['art', ART, 1898, artMesh], ['nsk', NSK, 1995, nskMesh], ['pavilion', PAVILION, 1938, pavilionMesh], ['msu', MSU, 2009, msuMesh], ['zicara-lower', LOWER, 2022, lowerMesh], ['zicara-angle', ANGLE, 2022, angleMesh], ['zicara-brestovac', BRESTOVAC, 2022, brestovacMesh], ['zicara-summit', SUMMIT, 2022, summitMesh], ['tv-tower', TOWER, 1976, towerMesh]]
     .map(([name, at, since, mesh]) => ({ name, at, since, build: () => { const m = mason(); mesh(m, KIND); return m.out(); } }))];
 // The city model's own blocks that go while one of these stands, by their numbers: their places in uGoneMore. The one
 // between them is the pedestal's (web/statues.js).
@@ -269,7 +272,13 @@ const FRAG = /* glsl */`
     else if (vKind < 5.5) { c = mix(vec3(0.05, 0.06, 0.07), vec3(0.30), max(every(p.x + p.y, 1.4, 0.10), every(p.x - p.y, 1.4, 0.10))); gloss = 0.5; glow = vec3(1.0, 0.86, 0.62) * uNight * 0.5; }
     else if (vKind < 6.5) { gloss = 0.07; }
     else if (vKind < 7.5) glow = vec3(1.0, 0.95, 0.85) * uNight * 5.0;
-    else if (vKind > 19.5) {
+    else if (vKind > 20.5) {
+      // A tall pane with a pale curtain drawn behind it.
+      float fold = 0.5 + 0.5 * sin(p.x * 34.0 + 2.0 * n2(vec2(p.x * 3.0, 1.0)));
+      c = mix(vec3(0.20, 0.235, 0.23), vec3(0.33, 0.375, 0.37), mix(0.5, fold, near)) * (0.9 + 0.2 * h2(floor(p / vec2(1.95, 9.0))));
+      gloss = 0.30;
+      glow = vec3(1.0, 0.84, 0.60) * uNight * 0.62 * (0.75 + 0.25 * fold);
+    } else if (vKind > 19.5) {
       // Glass on slender iron: small panes, some of the bars stouter than the rest.
       float bars = max(max(every(p.x, 0.72, 0.045), every(p.y, 0.95, 0.045)), max(every(p.x, 4.32, 0.13), every(p.y, 1.9, 0.09))), pane = h2(floor(p / vec2(0.72, 0.95)));
       c = mix(vec3(0.050, 0.068, 0.080) * (0.75 + 0.5 * pane), vec3(0.30, 0.34, 0.37), bars);

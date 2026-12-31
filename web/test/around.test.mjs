@@ -13,7 +13,7 @@ test('the houses past the border: thousands of them, Velika Gorica among them, a
   assert.ok(houses.n > 30000, `${houses.n}`);
   assert.equal(houses.squares.reduce((n, s) => n + s.count, 0), houses.n);
   assert.ok(near(7000, 10200, 900) > 300, 'Velika Gorica');
-  assert.ok(near(791, 6355, 130) > 0, 'the shopping centre at Buzin');
+  assert.equal(near(791, 6355, 60), 0, 'the shopping centre at Buzin stands in the city itself, as high as it is (pipeline/s39_roofs.py twins)');
   assert.ok(near(8308, 1048, 60) > 0, 'the hotel at Sesvete\'s end');
   assert.equal(near(0, 0, 500), 0, 'the old centre is whole in the model');
   assert.equal(near(4857, 281, 30), 0, 'web/venues.js builds that one');

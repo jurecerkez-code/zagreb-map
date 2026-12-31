@@ -14,7 +14,7 @@ EXACT, RANGE, LONG, AREA, ESTIMATE, PERIOD, UNKNOWN, BOUND = 0, 1, 2, 3, 4, 6, 7
 
 # ysrc: where it came from. Pairs with yflag (s99 checks it): SRC_NONE <-> UNKNOWN; SRC_RAA_AREA <-> AREA;
 # SRC_ESTIMATE <-> ESTIMATE or PERIOD; SRC_ZBSM <-> BOUND or EXACT/RANGE/LONG (its measured spans);
-# every other source except an area source <-> EXACT, RANGE or LONG.
+# SRC_ZG_TOPO <-> RANGE; every other source except an area source <-> EXACT, RANGE or LONG.
 SRC_NONE, SRC_CURATED, SRC_RAA, SRC_RAA_AREA, SRC_WIKIDATA, SRC_ESTIMATE = 0, 1, 2, 3, 4, 5
 SRC_RAA_OLD, SRC_OSM = 6, 7
 # SRC_READER: a reader's report the owner checked and accepted (pipeline/contributions.py); EXACT, RANGE or LONG.
@@ -29,6 +29,9 @@ SRC_ZBSM = 9
 # SRC_ZG_AREA: KULTURA_ZASTITA, a dated ensemble (CJELINA / SKLOP): AREA, like SRC_RAA_AREA.
 # SRC_ZG_TIPO: Tipologija_certifikat_02, working data (radni materijal, not verified), a period class: AREA.
 SRC_KD, SRC_ZG_HER, SRC_ZG_FACADE, SRC_ZG_AREA, SRC_ZG_TIPO = 10, 11, 12, 13, 14
+# SRC_ZG_TOPO: the City's maps of 2012 and 2018 against its model of 2022 (pipeline/s40_years.py): the years between two of
+# them, RANGE, year = year_to.
+SRC_ZG_TOPO = 15
 # fsrc: floors source.
 FLOORS_OSM, FLOORS_HEIGHT = 0, 1
 # rating (Stadsmuseet klassificering): 0 none, 1 Blått, 2 Grönt, 3 Gult
