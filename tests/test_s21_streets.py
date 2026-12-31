@@ -69,7 +69,10 @@ def test_the_shipped_streets_run_through_no_house_that_stands_whole():
 def test_the_shipped_houses_stand_on_the_ground():
     ground = terrain.unpack(gzip.decompress((STREETS / "terrain.bin.gz").read_bytes()))
     old = terrain.unpack(gzip.decompress((DATA / CURRENT["version"] / "terrain.bin.gz").read_bytes()))
-    assert ground["grid"] == old["grid"] and ground["levels"].tolist() == old["levels"].tolist()
+    assert ground["grid"] == old["grid"]
+    moved = np.flatnonzero(np.abs(ground["levels"] - old["levels"]) > 0.05)
+    waters = g.waters(DATA / CURRENT["version"])
+    assert len(moved) < 30 and all(waters[i].area < g.POOL for i in moved)      # a fountain goes with its hill, no lake does
     new = ground["cls"] != old["cls"]           # the water and its shores as they were; past the border more land (s30)
     assert np.isin(old["cls"][new], (terrain.OUTSIDE, terrain.EDGE)).all() and (ground["cls"][new] == terrain.LAND).all()
     before = list(terrain.read_rings(old["rings"], old["n_edge"]))
@@ -105,3 +108,34 @@ def test_a_storey_on_a_roof_is_not_the_ground():
     hall, storey = (1, 13.6, 21.2, box(0, 0, 100, 100)), (2, 32.3, 23.0, box(10, 10, 30, 30))
     uphill, beside = (3, 20.0, 9.0, box(100, 0, 30, 30)), (4, 32.3, 10.0, box(300, 0, 30, 30))
     assert g.on_ground([hall, storey, uphill, beside]).tolist() == [True, False, True, True]
+
+
+def test_several_houses_that_agree_are_a_hills_edge_and_one_alone_is_a_mistake():
+    mid = np.array([[0, 0], [20, 0], [0, 20], [400, 0], [420, 0], [10, 10]], float)
+    foot, off = np.array([50, 51, 49, 50, 50, 70.0]), np.array([9, 8, 7, 9, 0.2, 9.0])
+    assert g.one_mind(mid, foot, off, np.ones(6, bool)).tolist() == [2, 2, 2, 0, 0, 0]      # the last stands on another level
+    assert g.one_mind(mid, foot, off, np.array([1, 0, 1, 1, 1, 1], bool)).tolist() == [1, 0, 1, 0, 0, 0]
+
+
+def test_a_new_ground_counts_only_where_it_brings_the_houses_nearer():
+    grid = terrain.Grid(0.0, 0.0, 40.0, 12, 12)
+    mid = np.array([[80, 80], [90, 90], [360, 360], [370, 370]], float)
+    share = g.better(grid, mid, np.array([8, 8, 1, 1.0]), np.array([1, 1, 5, 5.0]))
+    assert share[2, 2] == 1 and share[9, 9] == 0 and share[2, 11] == 0
+
+
+def test_a_fountain_goes_up_with_the_ground_and_a_calm_one_stays():
+    grid = terrain.Grid(0.0, 0.0, 40.0, 6, 6)
+    before, h = np.full((6, 6), 45.0), np.full((6, 6), 45.0)
+    h[:, 3:] = 55.0
+    pools = [(0, shapely.box(150, 100, 156, 106)), (1, shapely.box(20, 20, 26, 26))]
+    assert g.lifted(grid, before, h, pools, np.array([44.7, 44.9])).round(1).tolist() == [54.7, 44.9]
+
+
+def test_the_edge_of_the_upper_town_is_where_the_city_measured_it():
+    t = terrain.unpack(gzip.decompress((STREETS / "terrain.bin.gz").read_bytes()))
+    # x, z and the foot of the house there in the City's model, metres above the map's zero: Saint Catherine's front, the
+    # monastery beside it, the Stone Gate's hill and, below, Tkalciceva.
+    for x, z, foot in [(-236, -189, 53.8), (-238, -270, 56.5), (-225, -259, 54.6), (-218, -337, 55.8), (-40, -164, 28.7)]:
+        assert abs(terrain.bilinear(t["grid"], t["h"], np.array([x]), np.array([z]))[0] - foot) < 3.1, (x, z)
+    assert len(t["levels"]) == len(g.waters(DATA / CURRENT["version"]))

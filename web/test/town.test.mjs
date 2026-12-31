@@ -1,4 +1,4 @@
-// The town's great houses, drawn as one mesh: web/theatre.js, galleries.js, academy.js, towers.js, churches.js, houses.js, and the set of web/venues.js.
+// The town's great houses, drawn as one mesh: web/theatre.js, galleries.js, academy.js, towers.js, skyline.js, churches.js, houses.js, and the set of web/venues.js.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -13,7 +13,7 @@ const reach = (m, k) => { let lo = Infinity, hi = -Infinity; for (let i = k; i <
 
 test('each is as high as the City measured it, stands round its own place, and is cheap', () => {
   // The highest roof of each over its ground in the City's model, metres; masts, domes' lanterns, flags and statues go over it.
-  const high = { hnk: 26, mimara: 22, muo: 21, etno: 13, hazu: 21, moderna: 19, hnb: 22, arhiv: 24, westin: 62, lisinski: 29.7, hall: 28.7, dubrovnik: 37, vjesnik: 61.9, zagrepcanka: 91, cibona: 86, eurotower: 97.3, hoto: 68, kockica: 49.5, ibler: 42.8, station: 23.6, preobrazenje: 32, basilica: 40, blaz: 46.6, katarina: 25.9, mosque: 50, mirogoj: 30.8, teachers: 22.9, starcevic: 23.3, post: 29 };
+  const high = { hnk: 26, mimara: 22, muo: 21, etno: 13, hazu: 21, moderna: 19, hnb: 22, arhiv: 24, westin: 62, lisinski: 29.7, hall: 28.7, dubrovnik: 37, vjesnik: 61.9, zagrepcanka: 91, cibona: 86, eurotower: 97.3, hoto: 68, kockica: 49.5, ibler: 42.8, station: 23.6, preobrazenje: 32, basilica: 40, blaz: 46.6, katarina: 25.9, mosque: 50, mirogoj: 30.8, teachers: 22.9, starcevic: 23.3, post: 29, sky: 85.4, zagrebtower: 78.9, drazen: 20.4 };
   let all = 0;
   for (const [name, top] of Object.entries(high)) {
     const v = of(name), m = v.build(), [, y] = reach(m, 1), [x0, x1] = reach(m, 0), [z0, z1] = reach(m, 2);
@@ -23,7 +23,7 @@ test('each is as high as the City measured it, stands round its own place, and i
     assert.ok(v.at.gids.length > 0 && v.since > 1600, name);
   }
   for (const v of TOWN) all += v.build().idx.length / 3;
-  assert.ok(all < 320000, `${all} triangles`);
+  assert.ok(all < 330000, `${all} triangles`);
 });
 test('Mirogoj’s arcades follow the street down: a dome between every two stretches, none over a gap', () => {
   assert.equal(PAVILIONS.length, 12); assert.equal(ARCADES.length, 11);

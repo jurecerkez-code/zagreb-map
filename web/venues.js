@@ -15,6 +15,7 @@ import { HAZU, MODERNA, HNB, ARHIV, hazuMesh, modernaMesh, hnbMesh, arhivMesh } 
 import { TRANSFIGURATION, BASILICA, BLAISE, CATHERINE, MOSQUE, MIROGOJ, transfigurationMesh, basilicaMesh, blaiseMesh, catherineMesh, mosqueMesh, mirogojMesh } from './churches.js';
 import { TEACHERS, STARCEVIC, POST, teachersMesh, starcevicMesh, postMesh } from './houses.js';
 import { WESTIN, LISINSKI, HALL, DUBROVNIK, VJESNIK, ZAGREPCANKA, CIBONA, EUROTOWER, HOTO, KOCKICA, IBLER, STATION, westinMesh, lisinskiMesh, hallMesh, dubrovnikMesh, vjesnikMesh, zagrepcankaMesh, cibonaMesh, eurotowerMesh, hotoMesh, kockicaMesh, iblerMesh, stationMesh } from './towers.js';
+import { SKY, skyMesh, ZAGREBTOWER, zagrebtowerMesh, DRAZEN, drazenMesh } from './skyline.js';
 import { LOWER, ANGLE, BRESTOVAC, SUMMIT, TOWER, lowerMesh, angleMesh, brestovacMesh, summitMesh, towerMesh } from './sljeme.js';
 
 export const KIND = { CONCRETE: 0, SKIN: 1, GLASS: 2, MEMBRANE: 3, METAL: 4, SKYLIGHT: 5, PAINT: 6, LAMP: 7, ROOF: 8, PANEL: 9, PHOTO: 10, PANE: 11, FOLD: 12, BEACON: 13, INDOOR: 14, GROUND: 15, STONE: 16, WATER: 17, PLASTER: 18, TILES: 19, LIGHTS: 20, CURTAIN: 21, WINDOW: 22, RAIL: 23, SHEET: 24, OFFICE: 25, BLUE: 26, BRONZE: 27 };
@@ -217,6 +218,7 @@ export const VENUES = [{ name: 'arena', at: ARENA, since: 2008, build: () => are
     ['cibona', CIBONA, 1987, cibonaMesh, 'town'], ['eurotower', EUROTOWER, 2006, eurotowerMesh, 'town'], ['hoto', HOTO, 2004, hotoMesh, 'town'],
     ['kockica', KOCKICA, 1968, kockicaMesh, 'town'], ['ibler', IBLER, 1958, iblerMesh, 'town'], ['station', STATION, 1987, stationMesh, 'town'],
     ['preobrazenje', TRANSFIGURATION, 1866, transfigurationMesh, 'town'], ['basilica', BASILICA, 1902, basilicaMesh, 'town'], ['blaz', BLAISE, 1914, blaiseMesh, 'town'], ['katarina', CATHERINE, 1632, catherineMesh, 'town'],
+    ['sky', SKY, 2012, skyMesh, 'town'], ['zagrebtower', ZAGREBTOWER, 2006, zagrebtowerMesh, 'town'], ['drazen', DRAZEN, 1987, drazenMesh, 'town'],
     ['mosque', MOSQUE, 1987, mosqueMesh, 'town'], ['mirogoj', MIROGOJ, 1927, mirogojMesh, 'town'],
     ['teachers', TEACHERS, 1889, teachersMesh, 'town'], ['starcevic', STARCEVIC, 1895, starcevicMesh, 'town'], ['post', POST, 1904, postMesh, 'town']]
     .map(([name, at, since, mesh, set]) => ({ name, at, since, set, build: () => { const m = mason(); mesh(m, KIND); return m.out(); } }))];

@@ -210,6 +210,25 @@
   modified: true
   status: pending-O1   # the service states no licence; ask the City before a release
 
+# The City's cemeteries (Gradska groblja public WMS): the lawns that are mown, drawn round every grave. pipeline/s43_graves.py
+# reads the graves' outlines out of the gaps; the service has no names in it, and none are shown. It names no licence:
+# "Fees NONE" and "AccessConstraints NONE" (31.12.2026).
+- id: gz_groblja
+  url: https://geoportal.zagreb.hr/Public/GradskaGroblja_Public/MapServer/WMSServer
+  local_copy: data/raw/groblja
+  downloaded: 2026-12-31
+  publisher: Grad Zagreb
+  product: Gradska groblja (public WMS)
+  dataset: Grad Zagreb cemeteries
+  licence: LicenseRef-NoConstraints
+  licence_url: https://geoportal.zagreb.hr/Public/GradskaGroblja_Public/MapServer/WMSServer
+  licence_note: {en: "public service, no constraints stated", sv: "javna usluga, bez navedenih ograničenja"}
+  credit_as: {en: "Grad Zagreb", sv: "Grad Zagreb"}
+  terms: "The service's own capabilities state Fees NONE and AccessConstraints NONE and name no licence; the City's open data are otherwise under the Croatian Open Licence. To be asked of opendata@zagreb.hr before a release"
+  attribution: "Grad Zagreb cemeteries (Gradska groblja), © Grad Zagreb; the outlines of the graves derived from it (modified)"
+  modified: true
+  status: pending-O1   # the service states no licence; ask the City before a release
+
 # The City's basic topographic map as surveyed in 2012 and in 2018 (two public WMS): the outlines of the buildings that stood
 # at each time. pipeline/s40_years.py compares them with the model of 2022: built between the two, or after the second. The
 # services name no licence: "Fees NONE" and "AccessConstraints NONE" (31.12.2026).

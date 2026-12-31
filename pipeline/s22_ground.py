@@ -6,11 +6,12 @@ under most of them, and the page stood them on stone towers. The feet are 290,00
 the surface is drawn through them instead: the lowest corner of a footprint meets its house's foot (the model's Z_Min),
 and between the houses the surface keeps the shape of Copernicus' GLO-30, opened so that woods and roofs do not count.
 Feet that no slope explains (a tower on a podium, a hall in a pit) weigh little. The water, its levels and its shores
-stay as they were, and so does the ground beside them.
+stay as they were, and so does the ground beside them; only a pool or a fountain at the edge of a hill moves with it (--rims).
 
     uv run python -m pipeline.s21_streets --src v20261110-roofs2 --dst v20261227-streets
     uv run python -m pipeline.s22_ground --src v20261110-roofs2 --dst v20261227-streets
     uv run python -m pipeline.s22_ground --src v20261231-dense --dst v20261231-first --mend
+    uv run python -m pipeline.s22_ground --src v20261231-town --dst v20261231-rims --rims
 """
 from __future__ import annotations
 
@@ -37,6 +38,9 @@ SHARP = 0.8                             # metres: a foot further off than this w
 STOREY = 3.0                            # metres: a foot this far over the one below it may be on that one's roof
 CROWNS = 6.0                            # metres: how far over the ground the radar saw a wood
 REACH = 200                             # metres round such a foot in which --mend draws the ground anew
+MATES, FAR = 45, 4.0                    # metres: houses this near, their feet this close, stand on one piece of ground
+RIM, FADE = 100, 80                     # metres round houses of one mind in which --rims draws the ground anew, and fades it
+POOL = 2000                             # square metres: a smaller water (a fountain, a pool) goes up and down with the ground
 LEVELS = (4, 2, 1)                      # the grid, coarse to fine
 
 
@@ -108,8 +112,21 @@ def surface(grid, x, z, y, w, start=None, stiff=STIFF):
     return field
 
 
-def fit(grid, base, houses, keep=None, rounds=4, stiff=STIFF):
-    """The ground through the feet: base (the shape of the land) plus a calm difference."""
+def one_mind(mid, foot, off, keep, lim=1.5) -> np.ndarray:
+    """For each house the ground misses by more than `lim`: how many neighbours at its own height it misses the same way.
+    One such house may be wrong; several are a hill's edge that the surface has cut off."""
+    of = np.flatnonzero(keep)
+    tree, count = cKDTree(mid[of]), np.zeros(len(foot), int)
+    miss = np.flatnonzero(keep & (np.abs(off) > lim))
+    for i, near in zip(miss, tree.query_ball_point(mid[miss], MATES), strict=True):
+        n = of[near]
+        count[i] = ((np.abs(foot[n] - foot[i]) < FAR) & (np.sign(off[n]) == np.sign(off[i])) & (np.abs(off[n]) > 1)).sum() - 1
+    return count
+
+
+def fit(grid, base, houses, keep=None, rounds=4, stiff=STIFF, mid=None):
+    """The ground through the feet: base (the shape of the land) plus a calm difference. With the houses' middles (`mid`)
+    those of one mind keep their weight, however far off they are."""
     at = np.concatenate([c for *_, c in houses])
     own = np.repeat(np.arange(len(houses)), [len(c) for *_, c in houses])
     foot = np.array([f for _, f, *_ in houses])
@@ -127,6 +144,8 @@ def fit(grid, base, houses, keep=None, rounds=4, stiff=STIFF):
         h = base + diff[:grid.nz, :grid.nx]
         off = foot - terrain.bilinear(grid, h, p[:, 0], p[:, 1])
         w = full / (1 + (off / SHARP) ** 2)
+        if mid is not None:
+            w = np.where(one_mind(mid, foot, off, full > 0) >= 2, full / np.maximum(1, np.abs(off) / 3), w)
     return h.astype(np.float32), off
 
 
@@ -161,6 +180,40 @@ def wet_nodes(cls: np.ndarray) -> np.ndarray:
     return binary_dilation(nodes)
 
 
+def better(grid, mid, was, now) -> np.ndarray:
+    """How far to trust a new ground at each node, 0 to 1: by how much nearer it brings the houses round it to their feet.
+    A slope steeper than the grid can draw would else swing the nodes behind it."""
+    i, j = np.rint((mid[:, 0] - grid.x0) / grid.cell).astype(int), np.rint((mid[:, 1] - grid.z0) / grid.cell).astype(int)
+    here = (i >= 0) & (j >= 0) & (i < grid.nx) & (j < grid.nz)
+    def over(v):
+        field = np.zeros((grid.nz, grid.nx))
+        np.add.at(field, (j[here], i[here]), v[here])
+        return gaussian_filter(field, 1.0)
+    gain = over(np.minimum(was, 10) - np.minimum(now, 10)) / np.maximum(over(np.ones(len(mid))), 0.02)
+    return np.clip((gain - 0.3) / 0.7, 0, 1)
+
+
+def waters(version: Path) -> list:
+    """The version's waters, in the order of the terrain's levels."""
+    raw = gzip.decompress((version / "water.bin.gz").read_bytes())
+    n, rings, points = np.frombuffer(raw, "<u4", 3)
+    of, at = np.frombuffer(raw, "<u4", n + 1, 12), np.frombuffer(raw, "<u4", rings + 1, 16 + 4 * n)
+    xz = np.frombuffer(raw, "<f4", 2 * points, 20 + 4 * (n + rings)).reshape(-1, 2).astype(float)
+    ring = [xz[a:b] for a, b in zip(at[:-1], at[1:], strict=True)]
+    return [shapely.Polygon(ring[a], ring[a + 1:b]) for a, b in zip(of[:-1], of[1:], strict=True)]
+
+
+def lifted(grid, before, h, pools, levels) -> np.ndarray:
+    """The levels of the pools once the ground round them has moved from `before` to `h`: just under their lowest shore."""
+    out = np.array(levels, float)
+    for i, p in pools:
+        c = shapely.get_coordinates(shapely.segmentize(p.exterior, 5.0))
+        was, now = (np.percentile(terrain.bilinear(grid, f, c[:, 0], c[:, 1]), 5) for f in (before, h))
+        if abs(now - was) > 0.3:
+            out[i] = max(now - 0.3, city.TERRAIN["water_z"])
+    return out
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--src", required=True)
@@ -169,6 +222,7 @@ def main(argv=None):
     ap.add_argument("--stiff", type=float, nargs="+", default=[STIFF], help="the stiffnesses to check")
     ap.add_argument("--cell", type=float, help="check with nodes this far apart")
     ap.add_argument("--mend", action="store_true", help="only where a storey on a roof was taken for a house on the ground: the rest of dst's terrain stays")
+    ap.add_argument("--rims", action="store_true", help="only at the edges of hills, where several houses agree that the ground is wrong: the rest of dst's terrain stays")
     args = ap.parse_args(argv)
     src, dst = DATA / args.src, DATA / args.dst
     # The version's own terrain knows the land past the city's border (pipeline/s30_around.py); the border is no shore there.
@@ -205,17 +259,35 @@ def main(argv=None):
         return
     down = on_ground(houses)
     print(f"{(~down).sum():,} parts stand on another one's roof")
-    h, _ = fit(grid, base, houses, keep=down)
+    mid = np.array([c.mean(0) for *_, c in houses]) if args.rims else None
+    h, _ = fit(grid, base, houses, keep=down, mid=mid)
+    wet, levels = wet_nodes(old["cls"]), old["levels"]
+    if args.rims:
+        at = np.concatenate([c for *_, c in houses])
+        first = np.r_[0, np.cumsum([len(c) for *_, c in houses])[:-1]]
+        off, then = (foot - np.minimum.reduceat(terrain.bilinear(grid, f, at[:, 0], at[:, 1]), first) for f in (before, h))
+        wrong = (one_mind(mid, foot, off, down) >= 3) & (np.abs(off) > 2)
+        far, _ = cKDTree(mid[wrong]).query(np.c_[nx.ravel(), nz.ravel()], distance_upper_bound=RIM + FADE)
+        share = np.clip((RIM + FADE - far) / FADE, 0, 1).reshape(before.shape) * better(grid, mid[down], np.abs(off[down]), np.abs(then[down]))
+        print(f"{wrong.sum():,} houses of one mind; {(share > 0).sum():,} nodes move, by {np.max((h - before) * share):.1f} m up and {np.max((before - h) * share):.1f} m down at most")
+        h = before + (h - before) * share
+        # A fountain is no lake: in the Upper Town one of thirty square metres held the ground under a church ten metres down.
+        lakes = shapely.STRtree([w for w in waters(src) if w.area >= POOL])
+        i, j = np.nonzero(wet & (share > 0))
+        _, d = lakes.query_nearest(shapely.points(grid.x0 + j * grid.cell, grid.z0 + i * grid.cell), return_distance=True, all_matches=False)
+        free = d > 1.5 * grid.cell
+        wet[i[free], j[free]] = False
+        levels = lifted(grid, before, h, [(k, w) for k, w in enumerate(waters(src)) if w.area < POOL], levels)
+        print(f"{free.sum()} nodes by small waters move too; {(np.abs(levels - old['levels']) > 0.05).sum()} pools with them")
     if args.mend:
         high = np.array([c.mean(0) for (*_, c), d in zip(houses, down, strict=True) if not d])
         far, _ = cKDTree(high).query(np.c_[nx.ravel(), nz.ravel()], distance_upper_bound=REACH)
         near = np.isfinite(far).reshape(before.shape) & (h < before - 0.5)
         print(f"{near.sum():,} nodes sink, by up to {np.max(before - h, where=near, initial=0):.1f} m")
         h = np.where(near, h, before)
-    wet = wet_nodes(old["cls"])
     h = np.where(wet, before, np.maximum(h, city.TERRAIN["water_z"] + city.TERRAIN["ground_min"]))
     report("after", h)
-    raw = terrain.pack(grid, h, old["cut"], old["levels"], old["water_z"], old["cls"], old["rings"], old["n_edge"], old["shore"], old["n_shore"], old["source"])
+    raw = terrain.pack(grid, h, old["cut"], levels, old["water_z"], old["cls"], old["rings"], old["n_edge"], old["shore"], old["n_shore"], old["source"])
     (dst / "terrain.bin.gz").write_bytes(gzip.compress(raw, 9, mtime=0))
     about = json.loads((dst / "streets.json").read_text(encoding="utf-8"))
     about["ground"] = "terrain.bin.gz"                             # web/app.js then takes the ground from here
